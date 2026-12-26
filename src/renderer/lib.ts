@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { reloader } from "./reloader";
 
 /**
  * Small helpers shared by the pages: calling the engine, live-reloading data on push topics,
@@ -18,15 +19,20 @@ export async function call<T = unknown>(cmd: string, args?: unknown): Promise<T>
 export const LIVE = ["work.changed", "branch.changed", "needs.changed", "config.changed", "app.ready"];
 
 /**
- * Loads a command's result and reloads it (debounced) when any of `topics` is pushed. `deps`
- * changes reload too. `every` adds a slow timer for figures that age without events.
+ * Loads a command's result and reloads it when any of `topics` is pushed (at most every 200 ms, and
+ * never two at once). Other arguments load again; until their answer is in, `data` is null rather
+ * than the last arguments' answer. With `keep` that one stays on screen instead: for lists that
+ * grow or are searched as you type. A string keeps it only while the string stays the same: say what
+ * the list is about, and only its length may change. `every` adds a slow timer for figures that age without events.
  */
-export function useCall<T>(cmd: string | null, args?: unknown, topics: string[] = LIVE, every = 0) {
-  const [data, setData] = useState<T | null>(null);
+export function useCall<T>(cmd: string | null, args?: unknown, topics: string[] = LIVE, every = 0, { keep = false }: { keep?: boolean | string } = {}) {
+  const key = JSON.stringify(args ?? null);
+  const forArgs = `${cmd} ${key}`;
+  const [held, setHeld] = useState<{ of: string; kept: boolean | string; data: T | null }>({ of: forArgs, kept: keep, data: null });
+  const data = held.of === forArgs || (keep !== false && held.kept === keep) ? held.data : null;
+  const setData = useCallback((v: T | null) => setHeld({ of: forArgs, kept: keep, data: v }), [forArgs, keep]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const key = JSON.stringify(args ?? null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seq = useRef(0);
   const load = useCallback(async () => {
     if (!cmd) return;
@@ -42,44 +48,52 @@ export function useCall<T>(cmd: string | null, args?: unknown, topics: string[] 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cmd, key]);
   useEffect(() => {
-    void load();
-    const soon = () => {
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void load(), 200);
-    };
-    const offs = topics.map((t) => window.nightShift.on(t, soon));
-    const slow = every ? setInterval(() => void load(), every) : null;
+    const again = reloader(load, 200);
+    again.now();
+    const offs = topics.map((t) => window.nightShift.on(t, again.soon));
+    const slow = every ? setInterval(again.soon, every) : null;
     return () => {
       offs.forEach((off) => off());
       if (slow) clearInterval(slow);
-      if (timer.current) clearTimeout(timer.current);
+      again.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, topics.join(",")]);
   return { data, error, loading, reload: load, setData };
 }
 
-/** Runs an action, keeping its busy flag and error for the button that started it. */
+/** How an action went: its answer, or why it failed. */
+export type Outcome<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/**
+ * Runs an action, keeping its busy flag and error for the button that started it. `run` gives its
+ * answer, or undefined when it failed; `attempt` says which, for what must only happen after it
+ * worked (an action that answers nothing gives undefined either way).
+ */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const run = useCallback(async <T,>(fn: () => Promise<T>, ok?: string | ((r: T) => string)): Promise<T | undefined> => {
+  const attempt = useCallback(async <T,>(fn: () => Promise<T>, ok?: string | ((r: T) => string)): Promise<Outcome<T>> => {
     setBusy(true);
     setError(null);
     setDone(null);
     try {
       const r = await fn();
       if (ok) setDone(typeof ok === "function" ? ok(r) : ok);
-      return r;
+      return { ok: true, value: r };
     } catch (e) {
       setError((e as Error).message);
-      return undefined;
+      return { ok: false, error: (e as Error).message };
     } finally {
       setBusy(false);
     }
   }, []);
-  return { busy, error, done, run, setError, setDone };
+  const run = useCallback(async <T,>(fn: () => Promise<T>, ok?: string | ((r: T) => string)): Promise<T | undefined> => {
+    const r = await attempt(fn, ok);
+    return r.ok ? r.value : undefined;
+  }, [attempt]);
+  return { busy, error, done, run, attempt, setError, setDone };
 }
 
 // ── navigation ──

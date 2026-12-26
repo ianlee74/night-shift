@@ -6,12 +6,13 @@ import type { UpdateState } from "../src/shared/update.js";
 type Mem = { pending?: string; declined?: string };
 
 function setup(
-  o: { auto?: boolean | null; idle?: boolean; running?: number; confirm?: boolean; current?: string; memory?: Mem; ask?: boolean; backup?: () => string } = {},
+  o: { auto?: boolean | null; idle?: boolean; running?: number; confirm?: boolean; current?: string; memory?: Mem; ask?: boolean; backup?: () => string; enabled?: () => Promise<boolean>; stopEngine?: () => Promise<void> } = {},
 ) {
   const order: string[] = [];
   const ev = new EventEmitter();
   const u = Object.assign(ev, {
     autoDownload: true,
+    autoInstallOnAppQuit: true,
     checkForUpdates: vi.fn(async (): Promise<unknown> => undefined),
     downloadUpdate: vi.fn(async () => undefined),
     quitAndInstall: vi.fn(() => void order.push("quitAndInstall")),
@@ -21,7 +22,8 @@ function setup(
   const writes: Mem[] = [];
   const d = {
     idle: vi.fn(async () => o.idle ?? true),
-    enabled: vi.fn(async () => (o.auto === undefined ? true : o.auto)),
+    enabled: vi.fn(o.enabled ?? (async () => (o.auto === undefined ? true : o.auto))),
+    ...(o.stopEngine ? { stopEngine: o.stopEngine } : {}),
     current: o.current ?? "1.0.0",
     memory: {
       get: () => stored,
@@ -117,6 +119,15 @@ describe("UpdateController", () => {
     expect(s.published.at(-1)?.phase).toBe("installing");
     expect(s.u.quitAndInstall).toHaveBeenCalledTimes(1);
     expect(s.u.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it("asks before it closes a window with unsaved changes, though nothing runs", async () => {
+    const s = setup({ confirm: false });
+    Object.assign(s.d, { unsaved: () => true });
+    s.ev.emit("update-downloaded", { version: "2.0.0" });
+    await s.c.install();
+    expect(s.d.confirm).toHaveBeenCalledWith([]);
+    expect(s.u.quitAndInstall).not.toHaveBeenCalled();
   });
 
   it("declined confirm leaves everything alone", async () => {
@@ -406,8 +417,8 @@ describe("UpdateController backups", () => {
   it("beforeQuit on ready backs up once; again does nothing; after start does nothing", async () => {
     const s = setup();
     ready(s);
-    s.c.beforeQuit();
-    s.c.beforeQuit();
+    await s.c.beforeQuit();
+    await s.c.beforeQuit();
     expect(s.d.backup).toHaveBeenCalledTimes(1);
     const t = setup();
     ready(t);
@@ -446,17 +457,41 @@ describe("UpdateController backups", () => {
     expect(s.d.backup).toHaveBeenCalledTimes(2);
   });
 
-  it("after a failed backup, beforeQuit tries again", () => {
+  it("after a failed backup, beforeQuit tries again", async () => {
     const s = setup();
     ready(s);
     s.d.backup.mockImplementationOnce(() => {
       throw new Error("no");
     });
-    s.c.beforeQuit();
-    s.c.beforeQuit();
+    await s.c.beforeQuit();
+    await s.c.beforeQuit();
     expect(s.d.backup).toHaveBeenCalledTimes(2);
-    s.c.beforeQuit();
+    await s.c.beforeQuit();
     expect(s.d.backup).toHaveBeenCalledTimes(2);
+  });
+
+  it("with Update automatically off, a downloaded update doesn't install on quit; with it on it does", async () => {
+    let auto = true;
+    const s = setup({ enabled: async () => auto });
+    ready(s);
+    auto = false;
+    await s.c.beforeQuit();
+    expect(s.u.autoInstallOnAppQuit).toBe(false);
+    expect(s.d.backup).not.toHaveBeenCalled();
+    auto = true;
+    await s.c.beforeQuit();
+    expect(s.u.autoInstallOnAppQuit).toBe(true);
+    expect(s.d.backup).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the engine before the installer starts", async () => {
+    const order: string[] = [];
+    const s = setup({ stopEngine: async () => void order.push("stopped") });
+    s.u.quitAndInstall.mockImplementation(() => void order.push("install"));
+    ready(s);
+    await s.c.install();
+    await flush();
+    expect(order).toEqual(["stopped", "install"]);
   });
 });
 

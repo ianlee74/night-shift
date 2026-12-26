@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { defineConnector, type CallCtx, type CallOrigin, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem, type ToolDef, type IntakeTrust } from "../sdk/index.js";
 import { SharedStore } from "../core/shared-calls.js";
 import { shared as forAll } from "../core/call-signal.js";
+import { cant } from "../core/step-errors.js";
 import { mergeKey, searchUnion, splitFor, uniqueRepos } from "../github/search-merge.js";
-import { sharedGitHub, type GitHub, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest, type CommitChecks } from "../github/client.js";
+import { sharedGitHub, type GitHub, type Edit, type Issue, type IssueRelation, type LabelEvent, type LastEdit, type PullRequest, type CommitChecks } from "../github/client.js";
 import { fullRef, gateFailures, mergeSubject, parseRef, refOf } from "../github/pr.js";
 import type { Priority } from "../shared/priority.js";
-import { isAdvanced, parseSearch, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
+import { isAdvanced, parseSearch, qualifiers, reposIn, scopeOf, splitList, triggerQuery } from "../shared/github-search.js";
+import { atCommit } from "../codehost/commit.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type LinkHost, type LinkInput } from "../codehost/links.js";
 import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, createIssues, repoArg, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
@@ -387,9 +389,10 @@ export default defineConnector({
     };
     /** Label events and the last edit of an issue, read once for every trigger of the connection (by issue and its last update). */
     const eventsOf = (g: GitHub, ref: string, repo: string, n: number, updated: string | undefined): Promise<LabelEvent[]> =>
-      shared.once(`events:${ref.toLowerCase()}@${updated ?? ""}`, FACTS_TTL_MS, () => g.labelEvents(repo, n).catch((e) => (ctx.log(`label events of ${ref}: ${(e as Error).message}`), [] as LabelEvent[])));
+      // A read that failed isn't kept: the next check asks again.
+      shared.once(`events:${ref.toLowerCase()}@${updated ?? ""}`, FACTS_TTL_MS, () => g.labelEvents(repo, n)).catch((e) => (ctx.log(`label events of ${ref}: ${(e as Error).message}`), [] as LabelEvent[]));
     const editOf = (g: GitHub, ref: string, repo: string, n: number, updated: string | undefined): Promise<LastEdit | null> =>
-      shared.once(`edit:${ref.toLowerCase()}@${updated ?? ""}`, FACTS_TTL_MS, () => g.lastEdit(repo, n).catch((e) => (ctx.log(`last edit of ${ref}: ${(e as Error).message}`), null)));
+      shared.once(`edit:${ref.toLowerCase()}@${updated ?? ""}`, FACTS_TTL_MS, () => g.lastEdit(repo, n)).catch((e) => (ctx.log(`last edit of ${ref}: ${(e as Error).message}`), null));
 
     /** What a check knows about who wrote an issue or PR, and who vouched for it with a label. */
     async function trustOf(g: GitHub, issue: Issue, pub: boolean, me: string, groups: string[][]): Promise<IntakeTrust> {
@@ -461,11 +464,13 @@ export default defineConnector({
       if (!origin) return okAuthor ? out : { ...out, trusted: false as const };
       if (sameRef(origin.ref, ref)) {
         if (origin.trust === "trusted") return out;
-        // Edited since a person said OK (or since it was taken in): the text it was taken with, unless someone who can write edited it.
-        const threshold = origin.approvedAt ?? origin.takenAt;
-        const e = await g.lastEdit(repo, number).catch(() => null);
-        const edited = !e || (!!e.editedAt && Date.parse(e.editedAt) > threshold);
-        if (edited && !(e?.editor && (await canWrite(g, repo, e.editor)))) return { ...out, title: origin.title, body: origin.body, editedSinceOk: true as const, trusted: false as const };
+        if (out.title === origin.title && (out.body ?? "") === (origin.body ?? "")) return out;
+        // Edited since a person said OK (or since it was taken in): the text it was taken with, unless everyone who
+        // edited it can write. The last editor alone doesn't do: what a stranger put in before them is still there.
+        const edits: Edit[] | null = await g.editsSince(repo, number, origin.approvedAt ?? origin.takenAt).catch(() => null);
+        let fine = !!edits;
+        for (const e of edits ?? []) fine &&= !!e.by && (await canWrite(g, repo, e.by));
+        if (!fine) return { ...out, title: origin.title, body: origin.body, editedSinceOk: true as const, trusted: false as const };
         return out;
       }
       if (okAuthor || origin.trust === "untrusted") return okAuthor ? out : { ...out, trusted: false as const };
@@ -634,11 +639,37 @@ export default defineConnector({
       const base = await defaultBranch(r);
       const pr = await g.getPR(r.repo, number);
       const fails = pr.state !== "OPEN" ? [pr.state === "MERGED" ? "already merged" : "closed"] : gateFailures(pr, { defaultBranch: base });
-      if (a.sha && !pr.headRefOid.startsWith(a.sha)) fails.push("new commits since it was approved");
-      if (fails.length) throw new Error(`Can't merge ${refOf(r.repo, number)}: ${fails.join(", ")}`);
+      const moved = !atCommit(pr.headRefOid, a.sha);
+      if (moved) fails.push(`new commits since ${a.sha!.slice(0, 12)} was checked`);
+      // Trying again can't bring the old head back.
+      if (fails.length) throw Object.assign(new Error(`Can't merge ${refOf(r.repo, number)}: ${fails.join(", ")}`), moved ? { retry: false } : {});
       const { sha } = await g.mergePR(r.repo, number, { method: a.method ?? cfg.mergeMethod, subject: mergeSubject(pr), sha: pr.headRefOid });
-      await g.deleteBranch(r.repo, pr.headRefName).catch((e) => ctx.log(`deleting branch ${pr.headRefName}: ${(e as Error).message}`));
+      // A fork's branch is in the fork: one of the same name here is someone else's.
+      if (!pr.isCrossRepository) await deleteAt(g, r.repo, pr.headRefName, pr.headRefOid).catch((e) => ctx.log(`deleting branch ${pr.headRefName}: ${(e as Error).message}`));
       return { ref: refOf(r.repo, number), url: pr.url, title: pr.title, merged: true, sha };
+    }
+
+    /** Deletes a branch while it is at `sha`: commits pushed to it since would be lost with it. */
+    async function deleteAt(g: GitHub, repo: string, branch: string, sha: string) {
+      const head = await g.branchHead(repo, branch);
+      if (head !== null && !atCommit(head, sha)) return { repo, deleted: null, kept: branch, head };
+      if (head !== null) await g.deleteBranch(repo, branch);
+      return { repo, deleted: branch };
+    }
+
+    /** Issues in one repo matching a search. The words may come from an item, so what would reach another repo is refused, and dropped if it gets through. */
+    async function searchIn(g: GitHub, repo: string, query: string): Promise<Issue[]> {
+      const words = query.replace(/"[^"]*"/g, '""');
+      let depth = 0;
+      for (const ch of words) if ((depth += ch === "(" ? 1 : ch === ")" ? -1 : 0) < 0) break;
+      if (depth !== 0) throw cant("The search's brackets don't match");
+      const other = qualifiers(query.replace(/[()]/g, " ")).find((x) => !x.neg && (["org", "user", "owner"].includes(x.name) || (x.name === "repo" && x.value.toLowerCase() !== repo.toLowerCase())));
+      if (other) throw cant(`This search is of ${repo} only: take ${other.name}:${other.value} out of it`);
+      const found = await g.searchIssues(`repo:${repo} is:issue is:open ${isAdvanced(query) ? `(${query})` : query}`);
+      const here = (i: Issue, name: string) => i.repo.toLowerCase() === name.toLowerCase();
+      // A renamed repo answers under its new name.
+      const now = found.some((i) => !here(i, repo)) ? (await g.repo(repo)).full_name : repo;
+      return found.filter((i) => !i.isPR && (here(i, repo) || here(i, now))).map((i) => ({ ...i, repo }));
     }
 
     const impl: ConnectorImpl = {
@@ -738,7 +769,7 @@ export default defineConnector({
             return (await g.listIssues(repoOf(a.repo).repo, { label: a.label, state: a.state ?? "open" })).map(issueSummary);
           case "search_issues": {
             const r = repoOf(a.repo);
-            return (await g.searchIssues(`repo:${r.repo} is:issue is:open ${isAdvanced(a.query) ? `(${a.query})` : a.query}`, r.repo)).filter((i) => !i.isPR).map(issueSummary);
+            return (await searchIn(g, r.repo, a.query)).map(issueSummary);
           }
           case "get_pr": {
             const { repo, number } = refIn(a.ref);
@@ -799,8 +830,10 @@ export default defineConnector({
           case "remove_label": {
             const { repo, number } = refIn(a.ref);
             const i = await g.getIssue(repo, number);
-            if (i.labels.includes(a.label)) await g.removeLabel(repo, number, a.label);
-            return { ref: refOf(repo, number), removed: i.labels.includes(a.label) ? a.label : null };
+            // GitHub's labels are the same whatever their case.
+            const worn = i.labels.find((l) => l.toLowerCase() === String(a.label).toLowerCase());
+            if (worn) await g.removeLabel(repo, number, worn);
+            return { ref: refOf(repo, number), removed: worn ?? null };
           }
           case "set_issue_type": {
             const { repo, number } = refIn(a.ref);
@@ -870,6 +903,7 @@ export default defineConnector({
           case "delete_branch": {
             const r = repoOf(a.repo);
             if (a.branch === (await defaultBranch(r))) throw new Error(`${a.branch} is ${r.repo}'s default branch`);
+            if (a.sha) return deleteAt(g, r.repo, a.branch, a.sha);
             await g.deleteBranch(r.repo, a.branch);
             return { repo: r.repo, deleted: a.branch };
           }
@@ -894,8 +928,10 @@ export default defineConnector({
           case "approve_pr": {
             const { repo, number } = refIn(a.ref);
             const p = await g.getPR(repo, number);
-            await g.submitReview(repo, number, { event: "APPROVE", ...(a.body ? { body: a.body } : {}) });
-            return { ref: refOf(repo, number), url: p.url, title: p.title, approved: true };
+            if (!atCommit(p.headRefOid, a.sha)) throw cant(`Can't approve ${refOf(repo, number)}: new commits since ${String(a.sha).slice(0, 12)} was checked`);
+            // Named, so a push that lands meanwhile isn't what gets approved.
+            await g.submitReview(repo, number, { event: "APPROVE", sha: p.headRefOid, ...(a.body ? { body: a.body } : {}) });
+            return { ref: refOf(repo, number), url: p.url, title: p.title, approved: true, sha: p.headRefOid };
           }
           case "merge_pr":
             return mergePR(a as { ref: string; sha?: string });

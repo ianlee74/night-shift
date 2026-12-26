@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { JOBS, jobLabel, planOf, withFallback, withFirst, type Plan, type Step } from "../../../shared/plan";
-import { capsFor, Err, Field, Loading, Modal, type ModelInfoLite, type ModelsByProvider } from "../../components";
+import { capsFor, Err, Field, Loading, Modal, Toggle, type ModelInfoLite, type ModelsByProvider } from "../../components";
 import { call, money, useAction, useCall } from "../../lib";
+import { rove } from "../../roving";
+import { clearUnsaved, leaving, useUnsaved } from "../../unsaved";
+import { sameConfig } from "../../draft";
 import { AccountsView } from "./Providers";
 import "./settings.css";
 
@@ -30,9 +33,9 @@ export function AiTab({ view, initial }: { view?: string; initial?: string }) {
   return (
     <div className="stack">
       <div className="row">
-        <div className="set-seg" role="radiogroup" aria-label="View">
+        <div className="set-seg" role="radiogroup" aria-label="View" onKeyDown={(e) => rove(e, "radio")}>
           {VIEWS.map((x) => (
-            <button key={x.id} role="radio" aria-checked={v === x.id} onClick={() => setV(x.id)} data-testid={`ai-view-${x.id}`}>
+            <button key={x.id} role="radio" aria-checked={v === x.id} tabIndex={v === x.id ? 0 : -1} onClick={() => leaving(() => setV(x.id))} data-testid={`ai-view-${x.id}`}>
               {x.label}
             </button>
           ))}
@@ -45,8 +48,25 @@ export function AiTab({ view, initial }: { view?: string; initial?: string }) {
       </div>
       {v === "plan" && <PlanView go={setV} />}
       {v === "jobs" && <JobsView />}
+      {v !== "accounts" && <Describing />}
       {v === "accounts" && <AccountsView initial={initial} />}
     </div>
+  );
+}
+
+/** The one AI job that runs without a pipeline asking for it: describing steps that have no description. */
+export function Describing() {
+  const set = useCall<{ auto: boolean }>("describe.settings", {}, ["config.changed", "app.ready"]);
+  const act = useAction();
+  if (!set.data) return set.error ? <Err error={set.error} /> : null;
+  return (
+    <section className="card" data-testid="ai-describe">
+      <Toggle on={set.data.auto} disabled={act.busy} onChange={(auto) => void act.attempt(() => call("describe.set", { auto })).then(set.reload)} label="Write missing step descriptions" />
+      <p className="field-help dim">
+        AI writes a description for each step that has none, a few seconds after a pipeline is saved and every ten minutes. Each time costs a small AI call. Off, only <span className="mono">ns pipeline describe</span> does it.
+      </p>
+      <Err error={act.error} />
+    </section>
   );
 }
 
@@ -108,7 +128,7 @@ function StepSelect({ task, value, models, label, onChange, extra, selected }: {
 function PlanView({ go }: { go(v: AiView): void }) {
   const { models, routing, reload } = useAiData();
   const act = useAction();
-  if (routing.error) return <Err error={routing.error} />;
+  if (routing.error && !routing.data) return <Err error={routing.error} />;
   if (!routing.data || !models.data) return <Loading />;
   const r = routing.data;
   if (!Object.keys(models.data).length)
@@ -212,7 +232,7 @@ function JobsView() {
   const { models, routing, reload } = useAiData();
   const [editing, setEditing] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
-  if (routing.error) return <Err error={routing.error} />;
+  if (routing.error && !routing.data) return <Err error={routing.error} />;
   if (!routing.data || !models.data) return <Loading />;
   const r = routing.data;
   const card = (task: string) => {
@@ -233,7 +253,7 @@ function JobsView() {
               Try a question
             </button>
           )}
-          <button className="link small" onClick={() => setEditing(task)}>
+          <button className="link small" onClick={() => leaving(() => setEditing(task))}>
             Edit
           </button>
         </div>
@@ -302,7 +322,13 @@ function ChainEditor({ task, saved, chain, models, onDone }: { task: string; sav
   const add = (s: Step) => (setRows([...rows, { k: next, s }]), setNext(next + 1));
   // Step 1 is never a stand-in: no cap or switch-back.
   const choices = () => v.map((s, i) => (i === 0 ? { provider: s.provider, ...(s.model ? { model: s.model } : {}) } : s));
-  const save = (args: object) => void act.run(() => call("models.set-routing", { task, ...args })).then((ok) => ok && onDone());
+  useUnsaved(`chain:${task}`, !sameConfig(v, chain), `the chain of ${j.label}`);
+  const save = async (args: object) => {
+    const r = await act.attempt(() => call("models.set-routing", { task, ...args }));
+    if (!r.ok) return;
+    clearUnsaved(`chain:${task}`);
+    onDone();
+  };
   return (
     <div className="ai-job ai-editing" data-testid={`job-edit-${task}`}>
       <div className="row">
@@ -311,7 +337,7 @@ function ChainEditor({ task, saved, chain, models, onDone }: { task: string; sav
         <span className="dim small">{j.help}</span>
         <span className="grow" />
         <button onClick={onDone}>Cancel</button>
-        <button className="primary" disabled={act.busy || !v.length} onClick={() => save({ choices: choices() })}>
+        <button className="primary" disabled={act.busy || !v.length} onClick={() => void save({ choices: choices() })}>
           Save
         </button>
       </div>
@@ -332,12 +358,12 @@ function ChainEditor({ task, saved, chain, models, onDone }: { task: string; sav
         <StepSelect task={task} label="Add a step" value={null} models={models} onChange={(x) => x && add(dec(x))} extra={[{ value: "", label: v.length ? "Add a fallback…" : "Choose…" }]} />
         <span className="grow" />
         {task !== "default" && saved && (
-          <button disabled={act.busy} onClick={() => save({ choices: [] })}>
+          <button disabled={act.busy} onClick={() => void save({ choices: [] })}>
             {j.optIn ? "Remove" : "Use Most work's chain"}
           </button>
         )}
         {task !== "default" && !j.optIn && !(saved && !saved.length) && (
-          <button disabled={act.busy} onClick={() => save({ off: true })}>
+          <button disabled={act.busy} onClick={() => void save({ off: true })}>
             Turn off
           </button>
         )}

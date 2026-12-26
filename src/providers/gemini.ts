@@ -1,5 +1,5 @@
 import { defineProvider, type Capability, type ImageResult, type ModelInfo, type ProviderError, type Usage } from "../sdk/index.js";
-import { callJson } from "./http.js";
+import { billed, callJson } from "./http.js";
 import { GEMINI_PRICES_COPY, readGeminiPrices, withGeminiPrices } from "./price-pages.js";
 
 /**
@@ -76,13 +76,18 @@ export function nextPacificMidnight(now: number): string {
   return new Date(now + (86_400 - n("hour") * 3600 - n("minute") * 60 - n("second")) * 1000).toISOString();
 }
 
-/** What a Gemini API error means to routing: a refused key, a used-up quota or credit, or only a message. */
+/**
+ * What a Gemini API error means to routing: a refused key, a used-up quota or credit, or only a
+ * message. A 403 counts as a refused key only when it's about the key itself (blocked, restricted, or
+ * its service turned off); a model or feature the key may not use fails just that call.
+ */
 export function explainError(status: number, body: any, now = Date.now()): { message: string; code?: ProviderError["code"]; resetsAt?: string; waitS?: number } | undefined {
   const err = body?.error;
   if (!err) return undefined;
   const message = String(err.message ?? err.status ?? err.code ?? "error");
   const details: any[] = Array.isArray(err.details) ? err.details : [];
-  if (status === 401 || status === 403 || details.some((d) => d?.reason === "API_KEY_INVALID")) return { message, code: "signed_out" };
+  const reasons = details.map((d) => String(d?.reason ?? ""));
+  if (status === 401 || reasons.some((r) => /^(API_KEY_\w+|SERVICE_DISABLED|CONSUMER_(INVALID|SUSPENDED))$/.test(r)) || (status === 403 && /\bapi key\b/i.test(message))) return { message, code: "signed_out" };
   if (status === 402 || (status === 429 && /credits?\b.*\bdeplet/i.test(message))) return { message, code: "usage_limit" };
   if (status === 429) {
     const quotas = details.flatMap((d) => (Array.isArray(d?.violations) ? d.violations : [])).map((v: any) => String(v?.quotaId ?? ""));
@@ -210,14 +215,16 @@ export default defineProvider({
           },
           req.signal,
         );
+        // Whatever comes of it from here, the call was made: a failure says what it used.
+        const failed = (why: string) => billed(new Error(why), { ...usageOf(r?.usageMetadata), costSource: "price" }, bare(r?.modelVersion ?? model));
         const c = r?.candidates?.[0];
         const text = (c?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? "").join("");
-        if (!text || c?.finishReason === "MAX_TOKENS") throw new Error(emptyReason(r));
+        if (!text || c?.finishReason === "MAX_TOKENS") throw failed(emptyReason(r));
         let value: unknown;
         try {
           value = JSON.parse(text);
         } catch {
-          throw new Error(`${ctx.name}'s answer wasn't JSON`);
+          throw failed(`${ctx.name}'s answer wasn't JSON`);
         }
         return { value, model: bare(r.modelVersion ?? model), usage: { ...usageOf(r.usageMetadata), costSource: "price" } };
       },
@@ -243,11 +250,15 @@ export default defineProvider({
         );
         // Images already made are paid for, so they're returned even when another request failed.
         const failed = done.find((d) => d.status === "rejected");
-        if (!images.length) throw failed ? failed.reason : new Error(replies[0]?.candidates?.[0]?.finishReason === "STOP" ? `${ctx.name} returned no image` : emptyReason(replies[0]!));
-        if (failed) ctx.log(`${images.length} of ${req.n} images made: ${(failed.reason as Error).message}`);
         const used = replies.map((r) => usageOf(r.usageMetadata));
         const sum = (k: "inputTokens" | "outputTokens" | "cacheReadTokens") => used.reduce((n, u) => n + (u?.[k] ?? 0), 0);
-        return { images, model, usage: { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheReadTokens: sum("cacheReadTokens"), images: images.length, costSource: "price" } };
+        const usage: Usage = { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheReadTokens: sum("cacheReadTokens"), images: images.length, costSource: "price" };
+        if (!images.length) {
+          const e: Error = failed ? failed.reason : new Error(replies[0]?.candidates?.[0]?.finishReason === "STOP" ? `${ctx.name} returned no image` : emptyReason(replies[0]!));
+          throw replies.length ? billed(e, usage, model) : e;
+        }
+        if (failed) ctx.log(`${images.length} of ${req.n} images made: ${(failed.reason as Error).message}`);
+        return { images, model, usage };
       },
 
       async listModels(): Promise<ModelInfo[]> {

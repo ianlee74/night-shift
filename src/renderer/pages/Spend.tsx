@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { cls, useNav } from "../lib";
+import { rove } from "../roving";
 import { ProjectNote } from "./home/ProjectNote";
 import { ApiUsage } from "./spend/ApiUsage";
 import { Calls } from "./spend/Calls";
@@ -43,9 +44,9 @@ export function Spend() {
   return (
     <div className="spend-page" data-testid="spend">
       <ProjectNote />
-      <div className="tabs" role="tablist" aria-label="Spend">
+      <div className="tabs" role="tablist" aria-label="Spend" onKeyDown={(e) => rove(e, "tab")}>
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={t.id === tab} className={cls("tab", t.id === tab && "on")} data-testid={`spend-tab-${t.id}`} onClick={() => press(t.id)}>
+          <button key={t.id} role="tab" aria-selected={t.id === tab} tabIndex={t.id === tab ? 0 : -1} className={cls("tab", t.id === tab && "on")} data-testid={`spend-tab-${t.id}`} onClick={() => press(t.id)}>
             {t.label}
           </button>
         ))}

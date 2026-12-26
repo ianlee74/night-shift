@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Err, Field, Modal } from "../../../components";
+import { Err, Field, Modal, ProgramsToApprove, type ProgramToApprove } from "../../../components";
 import { call, fileToBase64, useAction, useNav, useProject } from "../../../lib";
 import { ConnectorIcon } from "../ConnectorIcon";
 import { StepBody, StepRail, WizardNav } from "./Frame";
@@ -17,12 +17,20 @@ interface Need {
   repo?: string;
   connector?: string;
 }
+/** Something the file's project would allow on this PC. Left out unless ticked. */
+interface Power {
+  key: string;
+  kind: "setup" | "shell" | "folder" | "env";
+  text: string;
+  warning?: string;
+}
 interface Plan {
   project: { id: string; name: string; description?: string; freeId: string };
   pipelines: { id: string; name: string; freeId: string; connectors: string[]; steps: number }[];
   projectConnectors: string[];
   connectors: { id: string; name: string; type: string; key: string | null; installed: boolean; freeId: string; candidates: { id: string; name: string; strong: boolean }[]; usedBy: string[]; runsProgram: boolean }[];
   needs: Need[];
+  powers: Power[];
   models: { pipeline: string; step: string; provider: string }[];
   icon: string | null;
   notes: string[];
@@ -37,6 +45,8 @@ interface Result {
   project: { id: string; name: string };
   pipelines: { id: string; name: string; problems: Problem[] }[];
   connectors: { made: string[]; used: { fileId: string; id: string }[] };
+  programs: ProgramToApprove[];
+  refused: Power[];
   presets: string[];
   secrets: { scope: string; id: string; name: string }[];
   missing: Need[];
@@ -53,6 +63,8 @@ const STEPS = [
   { id: "secrets", label: "Secrets" },
   { id: "done", label: "Done" },
 ];
+
+const POWER_KIND: Record<Power["kind"], string> = { setup: "Setup command", shell: "Shell command agents may run", folder: "Writable folder", env: "Environment setting" };
 
 const needLabel = (n: Need, plan: Plan) => {
   const m = /^connector:([^.]+)\.config\.(.+)$/.exec(n.at);
@@ -80,6 +92,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [values, setValues] = useState<Record<string, string>>({});
   const [models, setModels] = useState<Record<string, string>>({});
+  const [allow, setAllow] = useState<string[]>([]);
   const [review, setReview] = useState<Result | null>(null);
   const [done, setDone] = useState<Result | null>(null);
   const [saved, setSaved] = useState<string[]>([]);
@@ -101,6 +114,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
       setChoice(Object.fromEntries(p.connectors.map((c) => [c.id, c.installed && c.candidates[0]?.strong ? c.candidates[0].id : "new"])));
       setValues({});
       setModels({});
+      setAllow([]);
       return p;
     });
 
@@ -132,6 +146,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
     map: Object.fromEntries(needed.map((c) => [c.id, choice[c.id] ?? "new"])),
     values,
     models,
+    allow,
   });
   const toReview = () =>
     act.run(async () => {
@@ -187,7 +202,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
             </button>
           </div>
           {plan && (
-            <p className="ok-text small" data-testid="project-import-found">
+            <p role="status" className="ok-text small" data-testid="project-import-found">
               {plan.project.name}: {plan.pipelines.length} pipeline{plan.pipelines.length === 1 ? "" : "s"} and {plan.connectors.length} connection{plan.connectors.length === 1 ? "" : "s"}.
             </p>
           )}
@@ -267,7 +282,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
                   <input type="radio" name={`c-${c.id}`} checked={cur === "new"} disabled={!c.installed} onChange={() => setChoice({ ...choice, [c.id]: "new" })} />
                   Make a new one <span className="small dim">(id {c.freeId})</span>
                 </label>
-                {cur === "new" && c.runsProgram && <p className="small bad">This runs a program on your computer. You choose the program on the "This computer" step, and it only runs when a pipeline or you use the connection.</p>}
+                {cur === "new" && c.runsProgram && <p className="small bad">This runs a program on your computer. You choose the program on the "This computer" step, and it starts only once you approve the whole command in Settings → Connectors.</p>}
               </fieldset>
             );
           })}
@@ -277,7 +292,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
       return (
         <StepBody help={<p>These only make sense on one computer, so the file doesn't hold them. You can leave one empty and set it later; the pipeline check flags what's missing.</p>}>
           <h3>Where things are on this computer</h3>
-          {asks.length === 0 && modelAsks.length === 0 && <p className="dim">Nothing to fill in.</p>}
+          {asks.length === 0 && modelAsks.length === 0 && plan.powers.length === 0 && <p className="dim">Nothing to fill in.</p>}
           {asks.map((n) => (
             <Field key={n.at} label={needLabel(n, plan)}>
               <input value={values[n.at] ?? ""} placeholder={n.kind === "checkout" ? "Folder the repo is cloned into" : n.kind === "folder" ? "A folder that exists" : n.kind === "args" ? "Arguments, separated by spaces" : "Program"} onChange={(e) => setValues({ ...values, [n.at]: e.target.value })} data-testid={`import-need-${n.at}`} />
@@ -296,6 +311,22 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
               </select>
             </Field>
           ))}
+          {plan.powers.length > 0 && (
+            <fieldset className="card" style={{ margin: "10px 0" }} data-testid="import-powers">
+              <legend>What the file's project asks to do on this computer</legend>
+              <p className="small dim">Tick only what you understand and want. The rest is left out; you can add it later in the project's settings.</p>
+              {plan.powers.map((x) => (
+                <label key={x.key} className="row" style={{ gap: 6, alignItems: "flex-start" }}>
+                  <input type="checkbox" checked={allow.includes(x.key)} onChange={() => setAllow((s) => (s.includes(x.key) ? s.filter((k) => k !== x.key) : [...s, x.key]))} data-testid={`import-power-${x.key}`} />
+                  <span>
+                    <span className="small dim">{POWER_KIND[x.kind]}: </span>
+                    <span className="mono small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{x.text}</span>
+                    {x.warning && <span className="small bad"> {x.warning}</span>}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
         </StepBody>
       );
     if (at === 5)
@@ -322,7 +353,18 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
                     Left empty: {needLabel(m, plan)}
                   </li>
                 ))}
+                {plan.powers.filter((x) => allow.includes(x.key)).map((x) => (
+                  <li key={x.key}>
+                    {POWER_KIND[x.kind]}, allowed: <span className="mono">{x.text}</span>
+                  </li>
+                ))}
+                {review.refused.map((x) => (
+                  <li key={x.key} className="dim">
+                    {POWER_KIND[x.kind]}, left out: <span className="mono">{x.text}</span>
+                  </li>
+                ))}
               </ul>
+              <ProgramsToApprove list={review.programs} />
               {review.pipelines.flatMap((p) => p.problems.map((m, i) => <p key={p.id + i} className={m.level === "error" ? "bad small" : "dim small"}>{p.id}{m.at ? ` · ${m.at}` : ""}: {m.message}{m.level === "error" ? " (it can't start until this is fixed)" : ""}</p>))}
             </>
           )}
@@ -344,6 +386,7 @@ export function ProjectImport({ initialYaml = "", onClose }: { initialYaml?: str
           <h3 data-testid="project-import-done">
             Imported {done.project.name}, {done.pipelines.length} pipeline{done.pipelines.length === 1 ? "" : "s"}, stopped
           </h3>
+          <ProgramsToApprove list={done.programs} />
           {left.length > 0 && (
             <>
               <p className="small">Still to set:</p>
@@ -403,7 +446,7 @@ function SecretField({ s, saved, onSaved }: { s: { scope: string; id: string; na
       ) : (
         <>
           <input type="password" autoComplete="off" aria-label={`Value for ${s.name} of ${s.id}`} value={value} onChange={(e) => setValue(e.target.value)} />
-          <button disabled={!value || act.busy} onClick={() => void act.run(() => call("secret.set", { ...s, value })).then((r) => r !== undefined && (setValue(""), onSaved()))}>
+          <button disabled={!value || act.busy} onClick={() => void act.attempt(() => call("secret.set", { ...s, value })).then((r) => r.ok && (setValue(""), onSaved()))}>
             Save
           </button>
         </>

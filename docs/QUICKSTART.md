@@ -33,7 +33,7 @@ big folder.
 
 ## 4. Add an AI provider
 
-On Home, under **Three things before the first shift**, press **Set up a provider**. This opens
+On Home, under **Four steps to the first shift**, press **Set up a provider**. This opens
 Settings → AI → Accounts & models. Pick **Claude Code** (signed in on this computer) and check that it
 shows as ready. If it doesn't, sign in to Claude Code, then press **Check again**.
 

@@ -9,7 +9,7 @@ It suits a repo whose tests you trust, because passing checks are what let a cha
 1. **SDLC 1 Intent (triage)** reads the issue and the code, changing nothing. It posts what is asked and why as a comment, and sets the issue type to Bug or Feature. An issue that holds several independent changes is split instead (see below).
 2. **SDLC 2 Spec and plan** first reads the issue's blocked-by links: with an open blocker it stops there and takes the issue again once every blocker is closed. Otherwise it assigns the issue to you (see below), then decides whether to go on. It closes an issue that needs no change, links the issues that block it and waits for them in the same way (if they have all closed meanwhile, it goes on to the spec), splits one that holds several independent changes, or writes a spec and plan under `docs/specs/<n>/` and opens a draft pull request. If it isn't sure a change is needed, it asks you.
 3. **SDLC 3 Build** follows the plan on the same branch, with tests. It writes a short decision record in `docs/decisions/`, removes the spec, marks the pull request ready and turns on auto-merge. If it changed other repos, it opens a pull request in each and leaves auto-merge off.
-4. **SDLC 4 Keep PRs mergeable** follows the pull request until it merges. It brings the branch up to date, resolves conflicts and fixes failing checks, with three tries at each before it asks you. After the merge it looks at the base branch's checks.
+4. **SDLC 4 Keep PRs mergeable** follows the pull request until it merges. It brings the branch up to date, resolves conflicts and fixes failing checks, with three tries at each before it asks you. Checks that look flaky are run again instead, three times at most per issue; after that they get a fix like any other. After the merge it looks at the base branch's checks.
 
 ### Who it's assigned to
 
@@ -87,7 +87,7 @@ When SDLC 3 can't finish without another command, its question names the entry t
 ## Set it up
 
 1. Add the pipelines to one project, with the same GitHub connection and repo. The connection needs Merge access, because SDLC 3 and 4 push and merge. Add any other repos a change may need to the project too, each with its **Local checkout** and Merge access; with Open PR access, SDLC 4 asks you when it's time to merge there.
-2. On each pipeline, press **Setup…** to check the labels and create the missing ones.
+2. On each pipeline, press **More ▾ → Setup…** to check the labels and create the missing ones.
 3. Allow auto-merge in the repo's GitHub settings if you can. Without it, SDLC 4 merges the pull request itself.
 4. If the project isn't built with npm, add its commands to **Tools it may use** on the build and fix steps.
 5. Open each pipeline, review every step and press **Mark reviewed** (a pipeline can't start until then), then start SDLC 1. Try it on one small issue, with `review:spec` and `review:code` on it, before you start the rest.

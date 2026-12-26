@@ -142,7 +142,7 @@ and cost.
   transcripts, linked to the step).
 - **Every connector call** (from Actions and from granted reads) records its input, result and
   duration.
-- **Secrets are never logged.** Values from Settings are replaced with `[secret]` before writing.
+- **Secrets are never logged.** Values from Settings are replaced with `[secret]` before writing (`scrub`), an error before it becomes `{{error}}`.
 - **Cost is measured per step.** The canvas and a step's inspector show the average and 90th
   percentile cost and time per run of that step; the pipeline shows the average cost per
   finished run. There are no per-step or per-run cost caps. Budgets in Settings (app, pipeline,
@@ -358,8 +358,10 @@ an item silently), worker prompt history and prompt files, a pipeline's per-conn
   aside, columns by longest path then pulled right, a slot held for each line that skips a column,
   columns ordered by barycentre sweeps and swaps to cut crossings, heights settled toward each box's
   neighbours keeping order and gaps), drag from a port onto a step to draw a line, edit the selected step, trigger
-  or line in the inspector (`pipeline/Inspector.tsx`, every step kind), problems checked as you
-  type (`pipeline.check`); Save stores it (`pipeline.put`). Test item, File (export) and Delete.
+  or line in the inspector (`pipeline/inspector/`, a file per step kind), undo and redo
+  (`pipeline/draft-state.ts`), problems checked as you type (`pipeline.check`); Save stores it
+  (`pipeline.put`). Zoom, the arrow keys between boxes and an outline list are in both modes
+  (`pipeline/canvas-view.ts`). Test item, and Setup, Versions, File (export) and Delete under **More**.
 - Work: the item page shows the path it took, where its branches are (a paused one has "Let it go
   on", `work.release`), every step run (opened in full with `work.step`: input, output, each AI
   request and response, each tool call), the Ask me card (`ask.*`, one button per output, a note

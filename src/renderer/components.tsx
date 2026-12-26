@@ -1,10 +1,14 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { FieldText } from "./FieldText";
 import type { FieldOffer } from "./template";
 import { applies, choicesOf, choicesWithSaved, isOptional, labelOf, unwrap, widgetOf, type JsonSchema } from "../shared/form";
 import { cls } from "./lib";
 import { trendOf, type TrendInfo } from "../shared/trend";
+import { objectToRows, pairRow, repeatedNames, rowsToObject, type PairRow } from "./pairs";
+import { rove } from "./roving";
 import { Toggle } from "./toggle";
+import { useUnsaved } from "./unsaved";
+import { WindowControls } from "./WindowControls";
 export { CheckField, Toggle } from "./toggle";
 
 /** Small shared pieces: states, dialogs, tabs, a JSON Schema form and a ranked model list. */
@@ -14,8 +18,9 @@ export function TrendArrow({ cur, prev, lowerIsBetter, flatBelowPct, title, test
   const t = trendOf(cur, prev, { lowerIsBetter, flatBelowPct });
   if (!t || t.dir === "flat") return null;
   const text = title(t);
+  // Up from nothing is neither better nor worse, so it takes no colour.
   return (
-    <span className={cls("trend", t.tone)} role="img" title={text} aria-label={text} data-testid={testId}>
+    <span className={cls("trend", t.pct === null ? null : t.tone)} role="img" title={text} aria-label={text} data-testid={testId}>
       {t.dir === "up" ? "▲" : "▼"}
     </span>
   );
@@ -38,17 +43,54 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty dim">{children}</div>;
 }
 
-/** A dialog. `sticky` ones close only from their ✕ (not Escape or a click outside), for flows where losing your place costs. */
-export function Modal({ title, onClose, children, wide, full, sticky }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; full?: boolean; sticky?: boolean }) {
-  useEffect(() => {
-    if (sticky) return;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose, sticky]);
+/**
+ * A dialog: the browser's own, so the page behind it can't be reached, Escape closes only the
+ * topmost one, and closing gives the focus back to what opened it. It starts on `focus`, else on its
+ * first field, else on the dialog itself (so it's read out). `sticky` ones close only from their ✕
+ * (not Escape or a click outside), for flows where losing your place costs.
+ */
+export function Modal({ title, onClose, children, wide, full, sticky, focus, testId }: { title: string; onClose(): void; children: ReactNode; wide?: boolean; full?: boolean; sticky?: boolean; focus?: RefObject<HTMLElement | null>; testId?: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    d.showModal();
+    const first = focus?.current ?? box.current?.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)") ?? box.current;
+    first?.focus({ preventScroll: true });
+    // Closing it before it leaves the page is what gives the focus back.
+    return () => d.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
-    <div className="overlay" onMouseDown={(e) => !sticky && e.target === e.currentTarget && onClose()}>
-      <div className={cls("modal", wide && "wide", full && "full")} role="dialog" aria-modal="true" aria-label={title}>
+    <dialog
+      ref={dialog}
+      className="overlay"
+      aria-label={title}
+      data-testid={testId}
+      onMouseDown={(e) => !sticky && e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        // Only this dialog's: not the one it was opened from, nor a list in it that has just closed.
+        e.stopPropagation();
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        if (!sticky) onClose();
+      }}
+      onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        if (!sticky) onClose();
+      }}
+      onClose={(e) => {
+        // The browser may close it on a second Escape whatever we say.
+        if (e.target !== e.currentTarget || dialog.current?.open) return;
+        if (sticky) dialog.current?.showModal();
+        else onClose();
+      }}
+    >
+      <WindowControls inDialog />
+      <div ref={box} tabIndex={-1} className={cls("modal", wide && "wide", full && "full")}>
         <header className="modal-head">
           <h2>{title}</h2>
           <span className="grow" />
@@ -58,15 +100,123 @@ export function Modal({ title, onClose, children, wide, full, sticky }: { title:
         </header>
         {children}
       </div>
+    </dialog>
+  );
+}
+
+/**
+ * Asks before something that can't be taken back. Starts on the button that changes nothing.
+ * `confirm` says what will happen ("Uninstall"), never just "OK".
+ */
+export function ConfirmDialog({
+  title,
+  children,
+  confirm,
+  keep = "Cancel",
+  busy,
+  error,
+  onConfirm,
+  onClose,
+  testId,
+}: {
+  title: string;
+  children: ReactNode;
+  confirm: string;
+  keep?: string;
+  busy?: boolean;
+  error?: string | null;
+  onConfirm(): void;
+  onClose(): void;
+  testId?: string;
+}) {
+  const safe = useRef<HTMLButtonElement>(null);
+  return (
+    <Modal title={title} onClose={onClose} focus={safe} testId={testId}>
+      {children}
+      <Err error={error} />
+      <div className="row">
+        <span className="grow" />
+        <button ref={safe} onClick={onClose}>
+          {keep}
+        </button>
+        <button className="danger" disabled={busy} onClick={onConfirm} data-testid={testId && `${testId}-yes`}>
+          {confirm}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/** How the last action went ("Saved."), read out by screen readers when it changes and gone after a while. */
+export function StatusText({ text, stay, className, testId }: { text: string | null | undefined; stay?: boolean; className?: string; testId?: string }) {
+  const [gone, setGone] = useState<string | null>(null);
+  useEffect(() => {
+    setGone(null);
+    if (!text || stay) return;
+    const t = setTimeout(() => setGone(text), 8000);
+    return () => clearTimeout(t);
+  }, [text, stay]);
+  // Always on the page: a live region that arrives with its text isn't read out.
+  return (
+    <span role="status" className={className ?? "ok-text small"} data-testid={testId}>
+      {text && gone !== text ? text : ""}
+    </span>
+  );
+}
+
+/** Shown on a form whose saved copy was changed elsewhere while it had edits. Saving waits for the choice. */
+export function ConflictNote({ what, draft }: { what: string; draft: { conflict: boolean; revert(): void; keepMine(): void } }) {
+  if (!draft.conflict) return null;
+  return (
+    <div className="warn-box row" role="alert" data-testid="draft-conflict">
+      <span className="grow">{what} was changed somewhere else while you were editing it here.</span>
+      <button onClick={draft.revert}>Load that version</button>
+      <button onClick={draft.keepMine}>Keep my changes</button>
     </div>
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readonly { id: T; label: string }[]; value: T; onChange(v: T): void }) {
+/** A menu under the button that opened it: the arrow keys move through it, Escape and a click elsewhere close it, and the focus goes back to the button. */
+export function Menu({ label, className, testId, onClose, children }: { label: string; className?: string; testId?: string; onClose(): void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    const el = box.current!;
+    el.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
+    // The opener's own click is left to it: it closes the menu itself.
+    const away = (e: MouseEvent) => !el.contains(e.target as Node) && !from?.contains(e.target as Node) && close.current();
+    window.addEventListener("mousedown", away);
+    return () => {
+      window.removeEventListener("mousedown", away);
+      if (el.contains(document.activeElement) || document.activeElement === document.body) from?.focus();
+    };
+  }, []);
   return (
-    <div className="tabs" role="tablist">
+    <div
+      ref={box}
+      role="menu"
+      aria-label={label}
+      className={className}
+      data-testid={testId}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" || e.key === "Tab") {
+          if (e.key === "Escape") (e.preventDefault(), e.stopPropagation());
+          onClose();
+        } else rove(e, "menuitem");
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: readonly { id: T; label: string }[]; value: T; onChange(v: T): void; label?: string }) {
+  return (
+    <div className="tabs" role="tablist" aria-label={label} onKeyDown={(e) => rove(e, "tab")}>
       {tabs.map((t) => (
-        <button key={t.id} role="tab" aria-selected={t.id === value} className={cls("tab", t.id === value && "on")} onClick={() => onChange(t.id)}>
+        <button key={t.id} role="tab" aria-selected={t.id === value} tabIndex={t.id === value ? 0 : -1} className={cls("tab", t.id === value && "on")} onClick={() => onChange(t.id)}>
           {t.label}
         </button>
       ))}
@@ -77,6 +227,7 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readon
 /** The small tag a form puts after the label of a field you may leave empty. */
 const Optional = () => <span className="field-opt dim">optional</span>;
 
+/** One control with its label: a click on the label or the help goes to the control. For several controls use FieldGroup. */
 export function Field({ label, help, optional, children }: { label: string; help?: ReactNode; optional?: boolean; children: ReactNode }) {
   return (
     <label className="field">
@@ -90,18 +241,61 @@ export function Field({ label, help, optional, children }: { label: string; help
   );
 }
 
+/** Several controls under one name (boxes to tick, a list with buttons). A click on the name does nothing, unlike a Field's. */
+export function FieldGroup({ label, help, optional, children }: { label: string; help?: ReactNode; optional?: boolean; children: ReactNode }) {
+  return (
+    <fieldset className="field field-group">
+      <legend className="field-label">
+        {label}
+        {optional && <Optional />}
+      </legend>
+      {children}
+      {help ? <span className="field-help dim">{help}</span> : null}
+    </fieldset>
+  );
+}
+
 // ───────────────────────── JSON ─────────────────────────
+
+/**
+ * What stops a form from being saved: the JSON boxes in it that don't parse yet. A form wraps its
+ * fields in `<FormProblems.Provider value={problems.report}>` and keeps Save off while `problems.list`
+ * has any, so the last text that did parse is never saved in place of the one on screen.
+ */
+export const FormProblems = createContext<((id: string, problem: string | null) => void) | null>(null);
+export function useFormProblems() {
+  const [bad, setBad] = useState<Record<string, string>>({});
+  const report = useCallback((id: string, problem: string | null) => {
+    setBad((b) => {
+      if ((b[id] ?? null) === problem) return b;
+      const { [id]: _, ...rest } = b;
+      return problem === null ? rest : { ...rest, [id]: problem };
+    });
+  }, []);
+  const list = useMemo(() => Object.values(bad), [bad]);
+  return { report, list };
+}
 
 /** Edits any value as JSON text; reports a parse error instead of a value until it's valid. */
 export function JsonField({ value, onChange, rows = 6, label }: { value: unknown; onChange(v: unknown): void; rows?: number; label?: string }) {
   const [text, setText] = useState(() => JSON.stringify(value ?? null, null, 2));
   const [bad, setBad] = useState<string | null>(null);
+  const id = useId();
+  const report = useContext(FormProblems);
+  const problem = bad === null ? null : `${label ?? "The JSON"} isn't valid JSON yet`;
+  useEffect(() => {
+    report?.(id, problem);
+    return () => report?.(id, null);
+  }, [report, id, problem]);
+  // What was typed exists only here, so leaving would lose it.
+  useUnsaved(`json:${id}`, bad !== null, label ?? "JSON that isn't valid yet");
   useEffect(() => {
     // Follow outside changes unless the text already means the same thing.
     try {
       if (JSON.stringify(JSON.parse(text)) === JSON.stringify(value ?? null)) return;
     } catch {}
     setText(JSON.stringify(value ?? null, null, 2));
+    setBad(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(value ?? null)]);
   return (
@@ -681,10 +875,33 @@ function RowsField({ label, help, optional, items, value, onChange }: { label: s
   );
 }
 
+/**
+ * The rows of a set of named values while they're edited. They're kept as rows, not rebuilt from the
+ * value on every key: a name on its way to `NODE_ENV` may pass through one that's taken, and must not
+ * swallow that row's value.
+ */
+export function usePairRows(value: unknown, onChange: (v: Record<string, unknown> | undefined) => void) {
+  const [state, setState] = useState(() => ({ rows: objectToRows(value), of: JSON.stringify(value ?? {}) }));
+  const now = JSON.stringify(value ?? {});
+  let rows = state.rows;
+  // Another value than the rows' own: it was changed or loaded somewhere else.
+  if (now !== state.of) {
+    rows = objectToRows(value);
+    setState({ rows, of: now });
+  }
+  const save = (next: PairRow[]) => {
+    const v = rowsToObject(next);
+    setState({ rows: next, of: JSON.stringify(v ?? {}) });
+    onChange(v);
+  };
+  return { rows, save };
+}
+
 /** Names with values, e.g. environment variables or headers. */
 function PairsField({ label, help, optional, value, onChange }: { label: string; help?: string; optional?: boolean; value: unknown; onChange(v: unknown): void }) {
-  const pairs = Object.entries((value && typeof value === "object" ? value : {}) as Record<string, unknown>);
-  const save = (ps: [string, unknown][]) => onChange(ps.length ? Object.fromEntries(ps) : undefined);
+  const { rows, save } = usePairRows(value, onChange);
+  const repeated = repeatedNames(rows);
+  const put = (id: number, patch: Partial<PairRow>) => save(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   return (
     <fieldset className="sub">
       <legend>
@@ -692,16 +909,24 @@ function PairsField({ label, help, optional, value, onChange }: { label: string;
         {optional && <Optional />}
       </legend>
       {help && <p className="field-help dim">{help}</p>}
-      {pairs.map(([k, v], i) => (
-        <div className="row" key={i}>
-          <input aria-label={`${label} name ${i + 1}`} placeholder="Name" value={k} onChange={(e) => save(pairs.map((p, j) => (j === i ? [e.target.value, p[1]] : p)))} />
-          <input className="grow" aria-label={`${label} value ${i + 1}`} placeholder="Value" value={v && typeof v === "object" ? JSON.stringify(v) : String(v ?? "")} onChange={(e) => save(pairs.map((p, j) => (j === i ? [p[0], e.target.value] : p)))} />
-          <button type="button" className="ghost" onClick={() => save(pairs.filter((_, j) => j !== i))}>
+      {rows.map((r, i) => (
+        <div className="row" key={r.id}>
+          <input aria-label={`${label} name ${i + 1}`} placeholder="Name" value={r.name} onChange={(e) => put(r.id, { name: e.target.value })} />
+          <input
+            className="grow"
+            aria-label={`${label} value ${i + 1}`}
+            placeholder="Value"
+            value={r.value && typeof r.value === "object" ? JSON.stringify(r.value) : String(r.value ?? "")}
+            onChange={(e) => put(r.id, { value: e.target.value })}
+          />
+          <button type="button" className="ghost" aria-label={`Remove ${label} ${r.name || i + 1}`} onClick={() => save(rows.filter((x) => x.id !== r.id))}>
             Remove
           </button>
         </div>
       ))}
-      <button type="button" onClick={() => save([...pairs, [pairs.some(([k]) => k === "") ? `name${pairs.length + 1}` : "", ""]])}>
+      {repeated.length > 0 && <p className="field-help bad">Two rows are named {repeated.join(", ")}: only the last one is kept.</p>}
+      {rows.some((r) => !r.name.trim() && r.value !== "") && <p className="field-help bad">A value without a name isn't saved.</p>}
+      <button type="button" onClick={() => save([...rows, pairRow()])}>
         Add
       </button>
     </fieldset>
@@ -873,6 +1098,30 @@ export function ModelOverrides({ value, onChange, models, tasks }: { value: Reco
           />
         </div>
       ))}
+    </div>
+  );
+}
+
+/** A program a new connection starts, which waits for the owner's approval. */
+export interface ProgramToApprove {
+  id: string;
+  name: string;
+  line: string;
+}
+
+/** What the connections of an import would start on this PC, word for word. */
+export function ProgramsToApprove({ list }: { list: ProgramToApprove[] }) {
+  if (!list.length) return null;
+  return (
+    <div className="warn-box" data-testid="programs-to-approve">
+      <p style={{ margin: 0 }}>{list.length === 1 ? "A connection in this file starts a program" : "Connections in this file start programs"} on your PC. Nothing starts until you approve it in Settings → Connectors:</p>
+      <ul className="small">
+        {list.map((p) => (
+          <li key={p.id}>
+            <b>{p.name}</b>: <span className="mono" style={{ wordBreak: "break-all" }}>{p.line}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

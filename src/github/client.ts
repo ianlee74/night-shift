@@ -128,6 +128,12 @@ export interface LastEdit {
   editor: string | null;
 }
 
+/** One change of an issue's or PR's title or body: when, and by whom (null: an account that's gone). */
+export interface Edit {
+  at: string;
+  by: string | null;
+}
+
 /** The links Night Shift makes between issues, from the one that is blocked, the sub-issue, or either of two related. */
 export type IssueRelation = "parent" | "blocked_by" | "related";
 
@@ -264,8 +270,10 @@ export interface GitHub {
   permission(repo: string, login: string): Promise<Permission>;
   /** Who added each label on an issue or PR, newest event per label (from its events). */
   labelEvents(repo: string, n: number): Promise<LabelEvent[]>;
-  /** When an issue's or PR's title or body was last edited, and by whom (GraphQL `lastEditedAt`, `editor`). */
+  /** When an issue's or PR's title or body was last edited, and by whom (GraphQL `lastEditedAt` and `editor`, and the last `renamed` event). */
   lastEdit(repo: string, n: number): Promise<LastEdit>;
+  /** Every change of the title or body after a time (ms). Throws when GitHub can't list them all. */
+  editsSince(repo: string, n: number, since: number): Promise<Edit[]>;
 
   listOpenPRs(repo: string): Promise<PullRequest[]>;
   getPR(repo: string, n: number): Promise<PullRequest>;
@@ -275,6 +283,8 @@ export interface GitHub {
     opts: { method: "merge" | "squash" | "rebase"; subject: string; sha: string },
   ): Promise<{ sha: string }>;
   deleteBranch(repo: string, branch: string): Promise<void>;
+  /** The commit a branch is at, or null when there is no such branch. */
+  branchHead(repo: string, branch: string): Promise<string | null>;
   /** Makes the branch from the default branch's head if it isn't there. */
   ensureBranch(repo: string, branch: string): Promise<void>;
   /** Creates a file on a branch (content is base64). */
@@ -293,7 +303,8 @@ export interface GitHub {
   commitChecks(repo: string, ref: string): Promise<CommitChecks>;
   /** Reviews on a PR, oldest first. */
   listReviews(repo: string, n: number): Promise<Review[]>;
-  submitReview(repo: string, n: number, o: { event: "APPROVE" | "COMMENT"; body?: string }): Promise<void>;
+  /** Reviews a PR; `sha` is the commit the review is of (default: its newest). */
+  submitReview(repo: string, n: number, o: { event: "APPROVE" | "COMMENT"; body?: string; sha?: string }): Promise<void>;
 
   /** When GitHub's rate limit has REST or GraphQL calls paused, the time they resume. */
   blockedUntil?(): Date | null;
@@ -477,7 +488,6 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
   const tokenOf = async () => fixed ?? (await opts.auth!.token());
   const doFetch = opts.fetch ?? fetch;
   const now = opts.now ?? Date.now;
-  const permCache = new Map<string, { p: Permission; at: number }>();
   const slots: Record<RateBucket, Slots> = {
     search: new Slots(CONCURRENCY.search),
     graphql: new Slots(CONCURRENCY.graphql),
@@ -516,13 +526,19 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     if (res.status !== 429 && res.status !== 403) return;
     const retryAfter = Number(res.headers.get("retry-after"));
     const remaining = res.headers.get("x-ratelimit-remaining");
-    const reset = Number(res.headers.get("x-ratelimit-reset"));
     let message = "";
     try {
       message = ((await res.clone().json()) as { message?: string }).message ?? "";
     } catch {}
     const limited = res.status === 429 || retryAfter > 0 || remaining === "0" || /rate limit/i.test(message);
-    if (!limited) return;
+    if (limited) pause(res, bucket, message);
+  }
+
+  /** Pauses the bucket for as long as GitHub's headers say, and throws. */
+  function pause(res: Response, bucket: RateBucket, message: string): never {
+    const retryAfter = Number(res.headers.get("retry-after"));
+    const remaining = res.headers.get("x-ratelimit-remaining");
+    const reset = Number(res.headers.get("x-ratelimit-reset"));
     const strike = (strikes.get(bucket) ?? 0) + 1;
     strikes.set(bucket, strike);
     let until = now() + Math.min(DEFAULT_COOLDOWN_MS * 2 ** (strike - 1), MAX_COOLDOWN_MS);
@@ -593,7 +609,10 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
   }
 
   async function json<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await request(method, path, { body });
+    return parsed<T>(await request(method, path, { body }), method, path);
+  }
+
+  async function parsed<T>(res: Response, method: string, path: string): Promise<T> {
     if (!res.ok) {
       let detail = "";
       try {
@@ -619,7 +638,11 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
   }
 
   async function gql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-    const r = await json<{ data?: T; errors?: { message: string }[] }>("POST", "/graphql", { query, variables });
+    const res = await request("POST", "/graphql", { body: { query, variables } });
+    const r = await parsed<{ data?: T; errors?: { type?: string; message: string }[] }>(res, "POST", "/graphql");
+    // Over a rate limit, GraphQL answers 200 with an error in the body: wait it out like any other.
+    const over = r.errors?.find((e) => e.type === "RATE_LIMITED" || /rate limit/i.test(e.message ?? "")) ?? (r.errors?.length && res.headers.get("x-ratelimit-remaining") === "0" && !r.data ? r.errors[0] : undefined);
+    if (over) pause(res, "graphql", over.message ?? "");
     if (r.errors?.length) throw new GitHubError(`GitHub GraphQL: ${r.errors[0]!.message.slice(0, 200)}`, 400);
     return r.data as T;
   }
@@ -918,21 +941,18 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       if (!res.ok && res.status !== 404) throw new GitHubError(`GitHub ${res.status} deleting a comment`, res.status);
     },
     async permission(repo, login) {
-      const key = `${repo}|${login}`.toLowerCase();
-      const hit = permCache.get(key);
-      if (hit && Date.now() - hit.at < 10 * 60_000) return hit.p;
       let p: Permission = "none";
       try {
         const r = await json<{ permission: string; role_name?: string }>(
           "GET",
           `/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
         );
-        const role = (r.role_name ?? r.permission) as Permission;
-        p = ["admin", "maintain", "write", "triage", "read"].includes(role) ? role : "none";
+        // A role an organization made has a name of its own: `permission` then says what it comes to.
+        const known = (x: string | undefined) => (["admin", "maintain", "write", "triage", "read"].includes(x ?? "") ? (x as Permission) : undefined);
+        p = known(r.role_name) ?? known(r.permission) ?? "none";
       } catch (e) {
         if (!(e instanceof GitHubError) || e.status !== 404) throw e;
       }
-      permCache.set(key, { p, at: Date.now() });
       return p;
     },
     async labelEvents(repo, n) {
@@ -948,19 +968,48 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async lastEdit(repo, n) {
       const [owner, name] = split(repo);
-      const d = await gql<{ repository: { issueOrPullRequest: { lastEditedAt: string | null; editor: { login: string } | null } | null } | null }>(
+      type Rename = { createdAt: string; actor: { login: string } | null };
+      // `lastEditedAt` is the body's: a new title is an event of its own.
+      const renamed = "timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) { nodes { ... on RenamedTitleEvent { createdAt actor { login } } } }";
+      const d = await gql<{ repository: { issueOrPullRequest: { lastEditedAt: string | null; editor: { login: string } | null; timelineItems?: { nodes: Rename[] } } | null } | null }>(
         `query($owner: String!, $name: String!, $n: Int!) {
           repository(owner: $owner, name: $name) {
             issueOrPullRequest(number: $n) {
-              ... on Issue { lastEditedAt editor { login } }
-              ... on PullRequest { lastEditedAt editor { login } }
+              ... on Issue { lastEditedAt editor { login } ${renamed} }
+              ... on PullRequest { lastEditedAt editor { login } ${renamed} }
             }
           }
         }`,
         { owner, name, n },
       );
       const x = d.repository?.issueOrPullRequest;
+      const title = x?.timelineItems?.nodes.at(-1);
+      if (title && (!x?.lastEditedAt || Date.parse(title.createdAt) > Date.parse(x.lastEditedAt))) return { editedAt: title.createdAt, editor: title.actor?.login ?? null };
       return { editedAt: x?.lastEditedAt ?? null, editor: x?.editor?.login ?? null };
+    },
+    async editsSince(repo, n, since) {
+      const [owner, name] = split(repo);
+      const all = `userContentEdits(first: 100) { totalCount nodes { editedAt editor { login } } }
+        timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 100) { nodes { ... on RenamedTitleEvent { createdAt actor { login } } } }`;
+      type Who = { login: string } | null;
+      const d = await gql<{ repository: { issueOrPullRequest: { userContentEdits: { totalCount: number; nodes: ({ editedAt: string; editor: Who } | null)[] } | null; timelineItems: { nodes: ({ createdAt: string; actor: Who } | null)[] } } | null } | null }>(
+        `query($owner: String!, $name: String!, $n: Int!) {
+          repository(owner: $owner, name: $name) {
+            issueOrPullRequest(number: $n) {
+              ... on Issue { ${all} }
+              ... on PullRequest { ${all} }
+            }
+          }
+        }`,
+        { owner, name, n },
+      );
+      const x = d.repository?.issueOrPullRequest;
+      if (!x) throw new GitHubError(`${repo}#${n} can't be read`, 404, false);
+      const edits = x.userContentEdits?.nodes ?? [];
+      if ((x.userContentEdits?.totalCount ?? 0) > edits.length) throw new GitHubError(`${repo}#${n} was edited too many times to check`, 400, false);
+      const list = [...edits.map((e) => (e ? { at: e.editedAt, by: e.editor?.login ?? null } : null)), ...x.timelineItems.nodes.map((e) => (e ? { at: e.createdAt, by: e.actor?.login ?? null } : null))];
+      if (list.includes(null)) throw new GitHubError(`An edit of ${repo}#${n} can't be read`, 400, false);
+      return (list as Edit[]).filter((e) => Date.parse(e.at) > since);
     },
 
     async listOpenPRs(repo) {
@@ -1018,11 +1067,20 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     },
     async findPR(repo, head) {
       const [owner, name] = split(repo);
-      const d = await gql<{ repository: { pullRequests: { nodes: GqlPR[] } } }>(
-        `query($owner:String!,$name:String!,$head:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:5,headRefName:$head){nodes{${PR_FIELDS}}}}}`,
-        { owner, name, head },
-      );
-      return d.repository.pullRequests.nodes.map((p) => toPR(repo, p)).find((p) => !p.isCrossRepository) ?? null;
+      // Anyone can open pull requests from a fork's branch of the same name: look past all of them.
+      let after: string | null = null;
+      for (let page = 0; page < 50; page++) {
+        const d: { repository: { pullRequests: { nodes: GqlPR[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } } } = await gql(
+          `query($owner:String!,$name:String!,$head:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:20,after:$after,headRefName:$head){pageInfo{hasNextPage endCursor} nodes{${PR_FIELDS}}}}}`,
+          { owner, name, head, after },
+        );
+        const list = d.repository.pullRequests;
+        const own = list.nodes.map((p) => toPR(repo, p)).find((p) => !p.isCrossRepository);
+        if (own) return own;
+        if (!list.pageInfo?.hasNextPage) return null;
+        after = list.pageInfo.endCursor;
+      }
+      throw new GitHubError(`${repo} has too many open pull requests from branches named ${head} to find its own`, 400, false);
     },
     async markReady(repo, n) {
       const pr = await gh.getPR(repo, n);
@@ -1048,13 +1106,22 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     async commitChecks(repo, ref) {
       const [owner, name] = split(repo);
       type Ctx = { __typename: string; name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null; context?: string; state?: string; targetUrl?: string | null };
-      const d = await gql<{ repository: { object: { oid: string; statusCheckRollup: { state: string; contexts: { nodes: Ctx[] } } | null } | null } }>(
-        `query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){object(expression:$ref){... on Commit{oid statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}`,
-        { owner, name, ref },
+      type Found = { repository: { object: { oid: string; statusCheckRollup: { state: string; contexts: { nodes: Ctx[]; pageInfo?: { hasNextPage: boolean; endCursor: string | null } } } | null } | null } };
+      const read = (at: string, after: string | null) => gql<Found>(
+        `query($owner:String!,$name:String!,$ref:String!,$after:String){repository(owner:$owner,name:$name){object(expression:$ref){... on Commit{oid statusCheckRollup{state contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name status conclusion detailsUrl} ... on StatusContext{context state targetUrl}}}}}}}}`,
+        { owner, name, ref: at, after },
       );
-      const o = d.repository.object;
+      const o = (await read(ref, null)).repository.object;
       if (!o) throw new GitHubError(`${repo} has no commit ${ref}`, 404, false);
-      const checks = (o.statusCheckRollup?.contexts.nodes ?? []).map((c) =>
+      const nodes = [...(o.statusCheckRollup?.contexts.nodes ?? [])];
+      // The rest of the same commit's: a branch may move while its pages are read.
+      for (let info = o.statusCheckRollup?.contexts.pageInfo; info?.hasNextPage; ) {
+        const more = (await read(o.oid, info.endCursor)).repository.object?.statusCheckRollup?.contexts;
+        if (!more) throw new GitHubError(`The checks of ${repo}@${o.oid.slice(0, 12)} can't be read to the end`, 502);
+        nodes.push(...more.nodes);
+        info = more.pageInfo;
+      }
+      const checks = nodes.map((c) =>
         c.__typename === "CheckRun"
           ? { name: c.name ?? "", status: c.status ?? "", conclusion: c.conclusion ?? null, url: c.detailsUrl ?? null }
           : { name: c.context ?? "", status: c.state === "PENDING" || c.state === "EXPECTED" ? "IN_PROGRESS" : "COMPLETED", conclusion: c.state === "PENDING" || c.state === "EXPECTED" ? null : (c.state ?? null), url: c.targetUrl ?? null },
@@ -1066,7 +1133,7 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
       return all.map((r) => ({ id: r.id, user: r.user?.login ?? "ghost", state: r.state, body: r.body ?? "", submitted_at: r.submitted_at, ...(r.author_association ? { association: r.author_association } : {}) }));
     },
     async submitReview(repo, n, o) {
-      await json("POST", `/repos/${repo}/pulls/${n}/reviews`, { event: o.event, ...(o.body ? { body: o.body } : {}) });
+      await json("POST", `/repos/${repo}/pulls/${n}/reviews`, { event: o.event, ...(o.body ? { body: o.body } : {}), ...(o.sha ? { commit_id: o.sha } : {}) });
     },
     async ensureBranch(repo, branch) {
       const enc = branch.split("/").map(encodeURIComponent).join("/");
@@ -1080,6 +1147,11 @@ export async function createGitHub(opts: GitHubOptions = {}): Promise<GitHub> {
     async putFile(repo, path, branch, base64, message) {
       const encoded = path.split("/").map(encodeURIComponent).join("/");
       await json("PUT", `/repos/${repo}/contents/${encoded}`, { message, content: base64, branch });
+    },
+    async branchHead(repo, branch) {
+      const res = await request("GET", `/repos/${repo}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);
+      if (res.status === 404) return null;
+      return (await parsed<{ object: { sha: string } }>(res, "GET", "a branch")).object.sha;
     },
     async deleteBranch(repo, branch) {
       const res = await request("DELETE", `/repos/${repo}/git/refs/heads/${branch.split("/").map(encodeURIComponent).join("/")}`);

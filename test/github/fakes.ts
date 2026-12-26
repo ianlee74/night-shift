@@ -56,6 +56,10 @@ export class FakeGitHub {
   events = new Map<string, LabelEvent[]>();
   /** The last edit of an issue's text. */
   edits = new Map<string, { editedAt: string; editor: string }>();
+  /** Every edit and rename of an issue, oldest first. */
+  editLog = new Map<string, { at: string; by: string }[]>();
+  /** Where branches are, when not at their pull request's head (`repo@branch`; null: gone). */
+  heads = new Map<string, string | null>();
   /** Who the next addLabels calls are, in the events. Left out: the signed-in login. */
   labelActor: string | null = null;
 
@@ -118,6 +122,13 @@ export class FakeGitHub {
     i.body = body;
     i.updated_at = at.toISOString();
     this.edits.set(k, { editedAt: at.toISOString(), editor: by });
+    this.editLog.set(k, [...(this.editLog.get(k) ?? []), { at: at.toISOString(), by }]);
+  }
+
+  /** Someone gives an issue another title. */
+  rename(repo: string, n: number, title: string, by: string, at = this.clock()) {
+    this.edit(repo, n, this.issues.get(`${repo}#${n}`)!.body ?? "", by, at);
+    this.issues.get(`${repo}#${n}`)!.title = title;
   }
 
   bodies(repo: string, n: number): string[] {
@@ -315,6 +326,11 @@ export class FakeGitHub {
         const e = self.edits.get(`${repo}#${n}`);
         return { editedAt: e?.editedAt ?? null, editor: e?.editor ?? null };
       },
+      async editsSince(repo, n, since) {
+        const k = `${repo}#${n}`;
+        const e = self.edits.get(k);
+        return (self.editLog.get(k) ?? (e ? [{ at: e.editedAt, by: e.editor }] : [])).filter((x) => Date.parse(x.at) > since);
+      },
       async listOpenPRs(repo) {
         return self.prs.filter((p) => p.repo === repo && p.state === "OPEN").map((p) => structuredClone(p));
       },
@@ -376,6 +392,10 @@ export class FakeGitHub {
       async commitChecks(repo, ref) {
         const c = self.commitChecks.get(`${repo}@${ref}`);
         return structuredClone(c ?? { sha: "d".repeat(40), state: null, checks: [] });
+      },
+      async branchHead(repo, branch) {
+        const k = `${repo}@${branch}`;
+        return self.heads.has(k) ? self.heads.get(k)! : (self.prs.findLast((p) => p.repo === repo && p.headRefName === branch && !p.isCrossRepository)?.headRefOid ?? null);
       },
       async deleteBranch(repo, branch) {
         self.writes.push(`delete-branch ${repo} ${branch}`);

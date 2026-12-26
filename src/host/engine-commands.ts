@@ -10,7 +10,7 @@ import { checkPrograms, detectClaude, detectCodex } from "../providers/programs.
 /** Steps from a transcript line of either agent program (Codex lines are "thread.*", "turn.*", "item.*"). */
 const eventsOf = (j: any) => (typeof j?.type === "string" && /^(thread|turn|item)\./.test(j.type) ? codexEventsOf(j) : claudeEventsOf(j));
 import { backupFolder, exportDoc, removeBackupWorktree } from "../core/backup.js";
-import { CONFIG_KINDS, type ConfigKind, type ProjectConfig } from "../core/config.js";
+import { CONFIG_KINDS, type ConfigKind, type ConnectorConfig, type ProjectConfig } from "../core/config.js";
 import { LOG_DAYS_DEFAULT, LOG_DAYS_KEY, PROJECT_LOG_DAYS_KEY, OWNER_KEY, WORKTREE_FOLDER_KEY, type Engine, type OwnerSettings } from "../core/engine.js";
 import { diffSettings } from "../core/pipeline-diff.js";
 import { PipelineConfig, parseVersion, stepHash, versionLabel, type PresetConfig, type Step, type Trigger } from "../core/graph.js";
@@ -20,7 +20,7 @@ import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.
 import { scrub, type WorkRow } from "../core/store.js";
 import { secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, setupOf, worktreeRoot } from "../core/projects.js";
-import { run } from "../github/exec.js";
+import { git } from "../github/exec.js";
 import { addWorktree, removeFolder, removeWorktree, safeBranch } from "../github/worktrees.js";
 import { TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
@@ -34,7 +34,7 @@ import type { SampleCodeHostNeed } from "../shared/samples.js";
 
 /** Each sample's labels and issue types, worked out the first time it is listed. */
 const sampleCodeHost = new Map<string, SampleCodeHostNeed[]>();
-import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport, type Need } from "../core/project-export.js";
+import { ExportRefused, ProjectFileError, exportProject, planImport, rewriteImport } from "../core/project-export.js";
 import { atLeast } from "../core/projects.js";
 import { IconError, iconFromInput, iconOf, toDataUrl, type ProjectIcon } from "../core/project-icon.js";
 import { ZIP_INPUT_MAX, ZipError, readZip, writeZip } from "../core/zip.js";
@@ -89,7 +89,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       .sort((x, y) => x.at - y.at);
     return files.map((f) => {
       const lines = fs.readFileSync(f.file, "utf8").split("\n").filter((l) => l.trim());
-      if (a.full) return { session: f.session, lines: lines.map((l) => JSON.parse(l)) };
+      // A line cut off by a crash is given as its text.
+      if (a.full)
+        return {
+          session: f.session,
+          lines: lines.map((l) => {
+            try {
+              return JSON.parse(l) as unknown;
+            } catch {
+              return { unreadable: l };
+            }
+          }),
+        };
       const steps = lines.flatMap((l) => {
         try {
           return eventsOf(JSON.parse(l));
@@ -263,7 +274,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
    */
   const importDoc = (doc: any, o: { project?: string; dryRun?: boolean; checkAs?: ProjectConfig; untouched?: boolean }) => {
     const arr = (v: unknown) => (Array.isArray(v) ? v : []);
-    const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, ...(o.project ? { project: o.project } : {}), running: false }) as PipelineConfig);
+    // Whatever the file says, its pipelines arrive stopped and Not reviewed: someone else may have written it.
+    const pipelines = arr(doc.pipelines).map((p: any) => validate("pipeline", { ...p, ...(o.project ? { project: o.project } : {}), running: false, unreviewed: true }) as PipelineConfig);
     if (!o.dryRun) for (const p of pipelines) needProject(p);
     const taken = pipelines.filter((p) => s.getConfig("pipeline", p.id)).map((p) => p.id);
     if (taken.length) throw bad(`Already exists: pipeline ${taken.join(", ")}. Change the ids in the file, or remove the existing ones.`);
@@ -292,10 +304,18 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       dryRun: !!o.dryRun,
       pipelines: pipelines.map((p) => ({ id: p.id, name: p.name, problems: e.check(p, newConnectors, o.checkAs ? { project: o.checkAs } : {}) })),
       connectors: newConnectors.map((c: any) => c.id),
+      programs: programsOf(newConnectors as ConnectorConfig[]),
       presets: presets.map((x: any) => x.id),
       secrets,
     };
   };
+
+  /** The programs these connections would start and the owner hasn't approved, to show with an import. */
+  const programsOf = (list: { id: string; name: string; type: string; config?: unknown }[]) =>
+    list.flatMap((c) => {
+      const p = s.programs.state(c);
+      return p && !p.approved ? [{ id: c.id, name: c.name, line: p.line, hash: p.hash }] : [];
+    });
 
   /** A project file (a zip, or YAML text) as a parsed document, its icon, and notes on what was left out. */
   const readProjectInput = (a: { yaml?: unknown; zip?: unknown }) => {
@@ -451,7 +471,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "project.import-plan": {
       access: "read",
-      summary: "What importing a project file would involve (nothing is saved): {zip (base64) | yaml}. Returns {project, pipelines, projectConnectors, connectors (with candidates among yours), needs, models, secrets, presets, icon (a data URL or null), notes}.",
+      summary: "What importing a project file would involve (nothing is saved): {zip (base64) | yaml}. Returns {project, pipelines, projectConnectors, connectors (with candidates among yours), needs, powers (setup commands, shell commands, writable folders and environment settings the project asks for: each {key, kind, text, warning?}), models, secrets, presets, icon (a data URL or null), notes}.",
       run: (a: { yaml?: string; zip?: string }) => {
         try {
           const { doc, icon, notes } = readProjectInput(a);
@@ -465,8 +485,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "project.import": {
       access: "write",
       summary:
-        'Imports a project file (a zip, or older YAML) as a NEW project, stopped: {zip (base64) | yaml, name?, description?, pipelines?: [ids in the file], map?: {file connection: your connection id | "new"}, values?: {at: value}, models?: {"pipeline/step": "auto" | "provider[/model]"}, dryRun?}. Everything is written together or not at all. Returns {project, pipelines, connectors: {made, used}, presets, secrets (still to set), missing, notes, dryRun}.',
-      run: async (a: { yaml?: string; zip?: string; name?: string; description?: string; pipelines?: string[]; map?: Record<string, string>; values?: Record<string, string>; models?: Record<string, string>; dryRun?: boolean }) => {
+        'Imports a project file (a zip, or older YAML) as a NEW project, stopped: {zip (base64) | yaml, name?, description?, pipelines?: [ids in the file], map?: {file connection: your connection id | "new"}, values?: {at: value}, models?: {"pipeline/step": "auto" | "provider[/model]"}, allow?: [keys of the powers in the plan to keep; the rest are left out], dryRun?}. Everything is written together or not at all. Pipelines arrive not reviewed, and a connection that starts a program waits for connector.approve-program. Returns {project, pipelines, connectors: {made, used}, programs (to approve), refused (powers left out), presets, secrets (still to set), missing, notes, dryRun}.',
+      run: async (a: { yaml?: string; zip?: string; name?: string; description?: string; pipelines?: string[]; map?: Record<string, string>; values?: Record<string, string>; models?: Record<string, string>; allow?: string[]; dryRun?: boolean }) => {
         const { doc, icon: fileIcon, notes } = readProjectInput(a);
         let plan;
         try {
@@ -487,7 +507,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           if (!mine) throw bad(`There is no connection "${to}" here to use for ${f.name}.`);
           if (mine.type !== f.type) throw bad(`${mine.name} is a ${mine.type} connection, but ${f.name} is a ${f.type} one.`);
         }
-        const r = rewriteImport(doc, { pipelines: ids, map, values: a.values, models: a.models, name: a.name, description: a.description }, { ...planContext(), connectorIds: s.listConfig("connector").map((c) => c.id), budgetIds: e.ai.budgets.list().map((b) => b.id) });
+        const r = rewriteImport(doc, { pipelines: ids, map, values: a.values, models: a.models, allow: Array.isArray(a.allow) ? a.allow : [], name: a.name, description: a.description }, { ...planContext(), connectorIds: s.listConfig("connector").map((c) => c.id), budgetIds: e.ai.budgets.list().map((b) => b.id) });
         // A connection from a module this app doesn't have can't be made: the pipelines using it wait.
         for (const c of r.newConnectors) {
           if (e.registry.connectors.has(c.type)) continue;
@@ -496,14 +516,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           throw bad(`${c.name} needs the module ${c.type}; install and trust it in Settings → Modules, then try again.${users.length ? ` Pipelines using it: ${users.join(", ")} (untick them to import the rest).` : ""}`);
         }
         // Folders and checkouts the owner typed must exist.
-        for (const n of (doc.needs ?? []) as Need[]) {
+        for (const n of plan.needs) {
           const v = (a.values?.[n.at] ?? "").trim();
           if (!v || (n.kind !== "checkout" && n.kind !== "folder")) continue;
           const m = /^connector:([^.]+)\./.exec(n.at);
           if (m && !r.newConnectors.some((c) => c.id === r.connectorIds[m[1]!])) continue;
           if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) throw bad(`${v} isn't a folder that exists here.`);
           if (n.kind === "checkout") {
-            const g = await run("git", ["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
+            const g = await git(["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
             if (g.code !== 0 || g.stdout.trim() !== "true") throw bad(`${v} isn't a git checkout: pick the folder the repo was cloned into.`);
           }
         }
@@ -522,7 +542,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           s.putConfig("project", project);
           if (fileIcon) s.setProjectIcon(project.id, fileIcon.mime, fileIcon.bytes);
           const out = r.pipelines.map((p) => {
-            const v = validate("pipeline", p) as PipelineConfig;
+            const v = validate("pipeline", { ...p, unreviewed: true }) as PipelineConfig;
             s.putConfig("pipeline", v);
             if (!dry) {
               const given = parseVersion(r.versions[v.id]);
@@ -540,6 +560,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             project: { id: project.id, name: project.name },
             pipelines: out.map((p) => ({ id: p.id, name: p.name, problems: e.check(p, [], { project }) })),
             connectors: { made: r.newConnectors.map((c) => c.id as string), used: r.used },
+            programs: programsOf(r.newConnectors as unknown as ConnectorConfig[]),
+            refused: r.refused,
             presets,
             secrets,
             missing: r.missing,
@@ -564,7 +586,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
   });
 
   /** Saves a pipeline; one with errors is saved (the canvas keeps drafts) but can't run. */
-  type SaveOpts = { source?: VersionSource; note?: string; unreviewed?: true; origin?: PipelineConfig["origin"]; sampleBase?: PipelineConfig | null };
+  type SaveOpts = { source?: VersionSource; note?: string; unreviewed?: true; origin?: PipelineConfig["origin"]; sampleBase?: PipelineConfig | null; /** The build the change was made from. */ base?: number };
   /**
    * The synchronous core of a save: validates, then writes the config and its new build (the caller
    * holds the transaction and resets the gateway). Not reviewed and the sample origin are owned by Night
@@ -575,6 +597,12 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     const { unreviewed, origin, ...given } = validate("pipeline", raw) as PipelineConfig;
     const prev = s.getConfig("pipeline", given.id);
     const keptOrigin = "origin" in opts ? opts.origin : prev ? prev.origin : origin;
+    if (opts.base !== undefined && prev) {
+      const live = e.runs.listVersions(given.id)[0]?.version;
+      if (live !== undefined && live !== opts.base) throw new CommandFailure("conflict", `${prev.name} was saved since you opened it (build ${live}; your changes are from build ${opts.base}). Nothing was saved.`);
+      // Started or stopped meanwhile: that isn't part of the design being saved.
+      given.running = prev.running;
+    }
     const v: PipelineConfig = { ...given, ...(opts.unreviewed || (prev ? prev.unreviewed : unreviewed) ? { unreviewed: true as const } : {}), ...(keptOrigin ? { origin: keptOrigin } : {}) };
     needProject(v);
     const problems = problemsOf(v);
@@ -611,7 +639,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       } else if (i.kind === "checkout") {
         if (!fs.existsSync(v) || !fs.statSync(v).isDirectory()) answerErrors[i.id] = "That folder doesn't exist.";
         else {
-          const r = await run("git", ["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
+          const r = await git(["-C", v, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 20_000 });
           if (r.code !== 0 || r.stdout.trim() !== "true") answerErrors[i.id] = "That isn't a git checkout: pick the folder the repo was cloned into.";
         }
       }
@@ -730,12 +758,26 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     [`${kind}.show`]: { access: "read", summary: `Shows one ${kind}.`, run: (a: { id: string }) => s.getConfig(kind, resolve(kind, a.id)) },
     [`${kind}.put`]: {
       access: "write",
-      summary: `Adds or replaces a ${kind} (the whole config).`,
-      run: async (a: { config: unknown }) => {
-        if (kind === "pipeline") return putPipeline(a.config);
+      summary:
+        kind === "pipeline"
+          ? 'Adds or replaces a pipeline (the whole config): {config, base?}. With base, the build the change was made from (pipeline.live has it), a pipeline saved since is left alone (error "conflict"), and whether it runs stays as it is.'
+          : `Adds or replaces a ${kind} (the whole config).`,
+      run: async (a: { config: unknown; base?: unknown }) => {
+        if (kind === "pipeline") return putPipeline(a.config, a.base === undefined ? {} : { base: num(a.base) });
         const v = validate(kind, a.config);
         const before = kind === "project" ? s.getConfig("project", v.id) : undefined;
-        s.putConfig(kind, v);
+        if (kind === "connector") {
+          // Typing the program here is the owner's OK for it. Saving one that came from a file, with its
+          // program as it was, isn't: that still waits for connector.approve-program.
+          const c = v as unknown as ConnectorConfig;
+          const old = s.getConfig("connector", c.id);
+          const was = old && s.programs.state(old);
+          const now = s.programs.state(c);
+          s.tx(() => {
+            s.putConfig("connector", v);
+            if (now && !(was && !was.approved && was.hash === now.hash)) s.programs.approve(c);
+          });
+        } else s.putConfig(kind, v);
         // Backup turned off or moved: its worktree goes (never forced), and the status with it.
         if (before?.backup && (!v.backup || !v.backup.enabled || v.backup.path !== before.backup.path || v.backup.repo !== before.backup.repo)) {
           await removeBackupWorktree(d.home, before, before.backup.path).catch(() => {});
@@ -757,7 +799,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       summary: `Removes a ${kind}.`,
       run: async (a: { id: string }) => {
         const id = resolve(kind, a.id);
-        if (kind === "connector") await e.gateway.reset(id);
+        if (kind === "connector") {
+          await e.gateway.reset(id);
+          s.programs.forget(id);
+        }
         if (kind === "pipeline") await e.gateway.resetPipeline(id);
         if (kind === "pipeline") e.setPipelinePaused(id, false);
         if (kind === "provider") {
@@ -932,8 +977,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           return { ok: r.ok, dir, setup: setup ?? null, output: r.output, ms: Date.now() - started };
         } finally {
           // A test worktree holds nobody's work: it goes even with files the setup made.
-          await run("git", ["-C", info.path, "-c", "core.longpaths=true", "worktree", "remove", "--force", dir], { timeoutMs: 120_000 });
-          await removeWorktree(info.path, dir);
+          await removeWorktree(info.path, dir, { force: true });
           await removeFolder(path.dirname(dir));
         }
       },
@@ -1791,8 +1835,24 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       run: async (a: { id: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.id))!;
         const cur = e.runs.listVersions(p.id)[0];
-        const { yaml, secrets } = exportDoc(s, e.registry, await e.secrets.list(), p, cur?.label);
-        return { yaml, secrets };
+        const saved = await e.secrets.list();
+        try {
+          const { yaml, secrets } = exportDoc(s, e.registry, saved, p, cur?.label);
+          return { yaml, secrets };
+        } catch (err) {
+          throw err instanceof ExportRefused ? bad(err.message) : err;
+        }
+      },
+    },
+    "pipeline.create": {
+      access: "write",
+      summary: "Makes an empty, stopped pipeline in a project: {name, project}. It gets an id nothing uses.",
+      run: (a: { name: string; project: string }) => {
+        const name = typeof a.name === "string" ? a.name.trim() : "";
+        if (!name) throw bad("The pipeline needs a name.");
+        const project = resolve("project", a.project);
+        // The id is picked and taken in one go, so two at once can't get the same one.
+        return s.tx(() => savePipelineSync({ id: freePipelineId(name), name, project, running: false, triggers: [], steps: [], edges: [] }));
       },
     },
     "pipeline.docs": {
@@ -1905,7 +1965,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "preset.from-step": {
       access: "write",
       summary: "Saves a step of a pipeline to the library as a preset (id, name).",
-      run: (a: { pipeline: string; step: string; id: string; name?: string; description?: string }) => {
+      run: async (a: { pipeline: string; step: string; id: string; name?: string; description?: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
         const st = p.steps.find((x) => x.id === a.step);
         if (!st) throw bad(`${p.name} has no step "${a.step}".`);
@@ -1913,7 +1973,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const v = validate("preset", { id: a.id, name: a.name ?? st.name, description: a.description ?? st.description, step }) as PresetConfig;
         s.putConfig("preset", v);
         // The step now follows the preset it was saved as.
-        void putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...x, preset: { id: v.id, hash: stepHash(v.step as Step) } } : x)) });
+        await putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...x, preset: { id: v.id, hash: stepHash(v.step as Step) } } : x)) });
         return v;
       },
     },
@@ -2126,6 +2186,25 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return { sent: true };
       },
     },
+    "connector.program": {
+      access: "read",
+      summary: "The program a connection starts on this PC (its command, folder and settings) and whether you have approved it: {id}. Returns null for one that starts none.",
+      run: (a: { id: string }) => s.programs.state(s.getConfig("connector", resolve("connector", a.id))!),
+    },
+    "connector.approve-program": {
+      access: "write",
+      summary: "Lets a connection start its program, exactly as it is now: {id, hash (from connector.program, so what you approve is what you saw)}. Changing the program needs a new OK.",
+      run: async (a: { id: string; hash: string }) => {
+        const c = s.getConfig("connector", resolve("connector", a.id))!;
+        const p = s.programs.state(c);
+        if (!p) throw bad(`${c.name} starts no program.`);
+        if (typeof a.hash !== "string" || a.hash !== p.hash) throw bad(`Give the hash of the program you looked at. ${c.name} now starts: ${p.line}`);
+        s.programs.approve(c);
+        await e.gateway.reset(c.id);
+        s.onConfig("connector", c.id);
+        return s.programs.state(c);
+      },
+    },
     "connector.tools": {
       access: "read",
       summary: "Lists a connector's tools and whether each reads or writes.",
@@ -2182,15 +2261,30 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "module.trust": {
       access: "write",
-      summary: "Trusts a folder module's current contents (by hash) and loads it.",
-      run: async (a: { name: string; hash?: string }) => {
+      summary: "Trusts a folder module's current contents (by hash) and loads it: {name, hash?, full?: true}. One that provides a connector or provider runs inside the app with full access to this PC: it comes back with needsFull, and loads once trusted again with full.",
+      run: async (a: { name: string; hash?: string; full?: boolean }) => {
         await d.reloadModules();
         const m = e.registry.folder.find((x) => x.name === a.name);
         if (!m) throw bad(`No folder module "${a.name}" in ${d.modulesDir}.`);
         if (a.hash && a.hash !== m.hash) throw bad(`"${a.name}" has changed since you looked (hash ${m.hash.slice(0, 12)}…); check it again.`);
+        if (!m.hash) throw bad(`"${a.name}" can't be trusted: ${m.error}.`);
         s.trust(m.name, m.hash);
+        if (a.full === true) s.trust(m.name, `full:${m.hash}`);
         await d.reloadModules();
         return e.registry.folder.find((x) => x.name === a.name);
+      },
+    },
+    "module.untrust": {
+      access: "write",
+      summary: "Ends the approval of a folder module and stops it: {name}. Returns the module, with restart: true when it ran inside the app and only a restart stops it completely.",
+      run: async (a: { name: string }) => {
+        await d.reloadModules();
+        const m = e.registry.folder.find((x) => x.name === a.name);
+        if (!m) throw bad(`No folder module "${a.name}" in ${d.modulesDir}.`);
+        const restart = m.loaded && m.access === "full";
+        s.untrust(m.name);
+        await d.reloadModules();
+        return { ...e.registry.folder.find((x) => x.name === a.name), restart };
       },
     },
 

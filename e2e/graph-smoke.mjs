@@ -33,6 +33,7 @@ const consoleErrors = [];
 try {
   const page = await app.firstWindow();
   page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  page.setDefaultTimeout(15_000);
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
   await page.waitForLoadState("domcontentloaded");
   const call = (cmd, args = {}) =>
@@ -57,6 +58,9 @@ try {
   assert.equal(path.resolve(status.home), path.resolve(home), "the app runs in the scratch home");
   assert.deepEqual(await call("provider.list"), [], "a fresh home has no AI provider until you add one");
 
+  // The fake AI has no step descriptions to give.
+  await call("describe.set", { auto: false });
+
   // Set up: the fake claude, a folder connection, and a pipeline: folder → AI triage → write.
   await call("provider.put", { config: { id: "cc", name: "Claude Code (fake)", type: "claude-code", config: { command: [process.execPath, FAKE] }, isDefault: true } });
   await call("connector.put", { config: { id: "docs", name: "Docs folder", type: "folder", config: { dir, settleMs: 0 }, enabled: true } });
@@ -67,9 +71,9 @@ try {
     name: "Notes to documents",
     triggers: [{ id: "inbox", name: "New notes", kind: "connector", connector: "docs", query: {}, intervalSec: 5, x: 0, y: 80 }],
     steps: [
-      { id: "kind", name: "Notes?", kind: "decision", method: "ai", prompt: "A file arrived:\n{body}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
-      { id: "write", name: "Write the document", kind: "action", connector: "docs", tool: "write", input: { path: "out/notes.md", content: "{doc}" }, x: 480, y: 0 },
-      { id: "ask", name: "What is this?", kind: "ask", question: "{title} isn't notes. Keep it?", outputs: ["keep", "drop"], x: 480, y: 160 },
+      { id: "kind", name: "Notes?", kind: "decision", method: "ai", prompt: "A file arrived:\n{{body}}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
+      { id: "write", name: "Write the document", kind: "action", connector: "docs", tool: "write", input: { path: "out/notes.md", content: "{{doc}}" }, x: 480, y: 0 },
+      { id: "ask", name: "What is this?", kind: "ask", question: "{{title}} isn't notes. Keep it?", outputs: ["keep", "drop"], x: 480, y: 160 },
     ],
     edges: [
       { from: "inbox", to: "kind" },
@@ -194,8 +198,8 @@ try {
     await page.locator("main h1").first().waitFor();
     await page.keyboard.press("Escape");
 
-    // Home: one row per pipeline.
-    await nav("Home");
+    // Pipelines: one row per pipeline (Home lists only what's under way).
+    await nav("Pipelines");
     await page.getByTestId("ov-notes").waitFor();
     // The canvas: Live shows the graph from x/y with its lines; Edit adds a step and saves it.
     await page.getByTestId("ov-notes").click();
@@ -328,6 +332,7 @@ try {
     // A failed step comes to you with Retry / Stop branch.
     await call("pipeline.put", {
       config: {
+        project: "demo",
         id: "broken",
         name: "Broken",
         retries: [],
@@ -358,8 +363,7 @@ try {
     await nav("Work");
     // Opened plainly, Work starts on Needs you when something waits on you, and on All otherwise.
     const waiting = (await call("needs.list", {})).length > 0;
-    await page.getByTestId(waiting ? "work-filter-needs" : "work-filter-all").waitFor();
-    assert.equal(await page.getByTestId(waiting ? "work-filter-needs" : "work-filter-all").getAttribute("aria-pressed"), "true", "Work opens on its default chip");
+    await page.locator(`[data-testid="${waiting ? "work-filter-needs" : "work-filter-all"}"][aria-pressed="true"]`).waitFor();
     await page.getByTestId("work-filter-all").click();
     // All has no count; there is no More button; the count reads "N shown"; the checkbox sits by its label.
     assert.equal((await page.getByTestId("work-filter-all").innerText()).trim(), "All", "the All chip shows no number");
@@ -391,8 +395,7 @@ ASK:${JSON.stringify({ output: "other", reason: "a recipe", doc: "" })}`);
     }
     assert.equal(asked?.stage, "needs_you", `the recipe asks: ${JSON.stringify(asked)}`);
     await nav("Work");
-    await page.getByTestId("work-filter-needs").waitFor();
-    assert.equal(await page.getByTestId("work-filter-needs").getAttribute("aria-pressed"), "true", "with an Ask me open, Work opens on Needs you");
+    await page.locator('[data-testid="work-filter-needs"][aria-pressed="true"]').waitFor();
     await page.getByTestId(`work-row-${asked.id}`).click();
     await page.getByTestId(`ask-card-${asked.id}`).waitFor();
     await page.screenshot({ path: path.join(shots, "work-ask.png") });

@@ -1,6 +1,7 @@
 import { defineConnector, type IntakeItem, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
 import { callSignal } from "../core/call-signal.js";
+import { escapeHtml } from "./html-text.js";
 
 /**
  * Freshdesk connector: one helpdesk (domain plus API key).
@@ -213,12 +214,13 @@ export default defineConnector({
             const r = await api<any>("GET", `/api/v2/search/tickets?query=${encodeURIComponent(`"${String(i.query).replace(/"/g, "'")}"`)}`);
             return (r.results ?? []).map((t: any) => ({ id: t.id, subject: t.subject, status: t.status, updatedAt: t.updated_at }));
           }
+          // Freshdesk takes notes and replies as HTML; steps write plain text, which may quote what a customer wrote.
           case "add_note": {
-            const n = await api<any>("POST", `/api/v2/tickets/${i.ticketId}/notes`, { body: i.body, private: i.private ?? true });
+            const n = await api<any>("POST", `/api/v2/tickets/${i.ticketId}/notes`, { body: escapeHtml(i.body), private: i.private ?? true });
             return { id: n.id, private: n.private };
           }
           case "reply": {
-            const n = await api<any>("POST", `/api/v2/tickets/${i.ticketId}/reply`, { body: i.body });
+            const n = await api<any>("POST", `/api/v2/tickets/${i.ticketId}/reply`, { body: escapeHtml(i.body) });
             return { id: n.id };
           }
           case "delete_note": {
@@ -241,24 +243,38 @@ export default defineConnector({
           const query = (q ?? {}) as Query;
           const since = cursor ?? undefined;
           const found: any[] = [];
-          for (let page = 1; page <= cfg.maxPages; page++) {
-            let batch: any[];
-            if (query.search) {
-              const s = since ? `(${query.search}) AND updated_at:>'${since.slice(0, 10)}'` : query.search;
+          let whole = true;
+          /** Tickets of the search changed after a day (all of them without one); whether that was every one. */
+          const searched = async (after?: string): Promise<boolean> => {
+            const s = after ? `(${query.search}) AND updated_at:>'${after}'` : query.search!;
+            for (let page = 1, read = 0; ; page++) {
               const r = await api<any>("GET", `/api/v2/search/tickets?query=${encodeURIComponent(`"${s.replace(/"/g, "'")}"`)}&page=${page}`);
-              batch = r.results ?? [];
-              if (page * 30 >= (r.total ?? 0)) page = cfg.maxPages;
-            } else {
+              const batch: any[] = r.results ?? [];
+              found.push(...batch.filter((t) => !found.some((x) => x.id === t.id)));
+              read += batch.length;
+              if (!batch.length || page * 30 >= (r.total ?? 0)) return true;
+              if (page < cfg.maxPages) continue;
+              ctx.log(`the search matches ${r.total} tickets and only ${read} were read. Narrow it to take in the rest.`);
+              return false;
+            }
+          };
+          if (query.search) {
+            whole = await searched(since?.slice(0, 10));
+            // The part that was read may be all old tickets: ask for the latest too, so new ones still come in.
+            const lately = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+            if (!whole && (!since || since.slice(0, 10) < lately)) await searched(lately);
+          } else
+            for (let page = 1; page <= cfg.maxPages; page++) {
               const ps = new URLSearchParams({ per_page: "100", page: String(page), order_by: "updated_at", order_type: "asc" });
               if (query.filter) ps.set("filter", query.filter);
               if (since) ps.set("updated_since", since);
-              batch = await api<any[]>("GET", `/api/v2/tickets?${ps}`);
+              const batch = await api<any[]>("GET", `/api/v2/tickets?${ps}`);
               if (batch.length < 100) page = cfg.maxPages;
+              found.push(...batch);
             }
-            found.push(...batch);
-          }
           found.sort((a, b) => String(a.updated_at).localeCompare(String(b.updated_at)));
-          const last = found.at(-1)?.updated_at ?? since ?? null;
+          // A search comes in no order we can count on: moving on after part of it could skip the rest for good.
+          const last = !whole ? (since ?? null) : found.at(-1)?.updated_at ?? since ?? null;
           return { items: found.map(item), cursor: last };
         },
       },

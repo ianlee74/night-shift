@@ -121,8 +121,14 @@ export class Gateway {
   /** Told about every tool call, for the run's log. */
   onCall?: (c: ToolCallLog) => void;
 
+  /** Told just before a write is made, so that it's on record whatever happens next. What it returns is told how the write ended. */
+  onWrite?: (c: { workId?: number; connector: string; tool: string; input: unknown }) => (r: { result?: unknown; error?: unknown }) => void;
+
   /** Says why a pipeline may not use a connection (its project leaves it out), or null. */
   refuse?: (pipeline: string, connector: string) => string | null;
+
+  /** Says why a connection may not start its program (the owner hasn't approved it), or null. */
+  blocked?: (c: { id: string; name: string; type: string; config?: unknown }) => string | null;
 
   /** Told when a write for a work item says how to undo it (the result's `undo`). */
   onUndo?: (workId: number, connector: string, tool: string, hints: UndoHint[]) => void;
@@ -222,6 +228,8 @@ ${pipeline}` : id);
     const c = this.getConnector(id);
     if (!c) throw cant(`No connector "${id}"`);
     if (!c.enabled) throw cant(`Connector "${c.name}" is turned off`);
+    const blocked = this.blocked?.(c);
+    if (blocked) throw cant(blocked);
     const type = this.registry.connectors.get(c.type);
     if (!type) throw cant(`Connector type "${c.type}" isn't installed`);
     const whole = type.configSchema ? type.configSchema(z).parse(c.config) : c.config;
@@ -349,11 +357,14 @@ ${pipeline}` : id);
   /** Runs a tool call and tells `onCall` what went in and came out. An error says whether the step may try again (step-errors.ts). */
   private async logged<T>(c: Omit<ToolCallLog, "result" | "ok" | "error" | "ms">, run: () => Promise<T>, repeatable = false): Promise<T> {
     const started = Date.now();
+    const wrote = c.access === "write" ? this.onWrite?.(c) : undefined;
     try {
       const result = await run();
+      wrote?.({ result });
       this.onCall?.({ ...c, result, ok: true, ms: Date.now() - started });
       return result;
     } catch (e) {
+      wrote?.({ error: e ?? new Error("failed") });
       this.onCall?.({ ...c, ok: false, error: (e as Error).message, ms: Date.now() - started });
       throw this.markError(c.connector, e, { write: c.access === "write", repeatable });
     }

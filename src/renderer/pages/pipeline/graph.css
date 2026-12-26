@@ -345,6 +345,19 @@
   flex-direction: column;
   gap: 8px;
 }
+.pc-split {
+  width: 8px;
+  margin: 0 -10px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pc-split:hover,
+.pc-split:focus-visible,
+.pc-split.on {
+  background: var(--accent);
+}
 .pc-insp {
   width: 380px;
   flex-shrink: 0;
@@ -656,6 +669,79 @@
   font-weight: 600;
   outline: 1px solid currentColor;
   outline-offset: -1px;
+}
+.gc-box:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.gc-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+}
+.gc-wrap > .gc {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+.gc-tools {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  z-index: 6;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.gc-zoom {
+  min-width: 48px;
+}
+.gc-outline {
+  position: absolute;
+  right: 20px;
+  bottom: 64px;
+  z-index: 6;
+  width: min(360px, calc(100% - 40px));
+  max-height: calc(100% - 84px);
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.gc-outline ol,
+.gc-outline ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.gc-outline .link {
+  text-align: left;
+}
+.pc-menu {
+  position: relative;
+}
+.pc-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  padding: 8px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+.pc-menu-list button {
+  text-align: left;
+  white-space: nowrap;
 }
 .gc-picker {
   position: absolute;

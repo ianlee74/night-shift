@@ -62,7 +62,8 @@ export function buildMessage(m: Pick<Mail, "from" | "to" | "subject" | "text">, 
   ].join("\r\n");
 }
 
-class Conn {
+/** One conversation with a mail server. (Exported for tests.) */
+export class Conn {
   private buf = "";
   private lines: string[] = [];
   private waiting: { resolve(r: Reply): void; reject(e: Error): void } | null = null;
@@ -103,6 +104,9 @@ class Conn {
     this.sock.removeAllListeners("error");
     this.sock.removeAllListeners("close");
     this.sock.setTimeout(0);
+    // Anything already received came before the encryption, so whoever is on the line may have added it.
+    this.buf = "";
+    this.lines = [];
   }
 
   private fail(e: Error) {
@@ -171,10 +175,18 @@ function connect(m: Mail, timeoutMs: number): Promise<net.Socket> {
   });
 }
 
-function upgrade(sock: net.Socket, m: Mail): Promise<tls.TLSSocket> {
+function upgrade(sock: net.Socket, m: Mail, timeoutMs: number): Promise<tls.TLSSocket> {
   return new Promise((resolve, reject) => {
-    const t = tls.connect({ socket: sock, servername: net.isIP(m.host) ? undefined : m.host, rejectUnauthorized: !m.insecureTls }, () => resolve(t));
-    t.once("error", reject);
+    const t = tls.connect({ socket: sock, servername: net.isIP(m.host) ? undefined : m.host, rejectUnauthorized: !m.insecureTls }, () => (clearTimeout(timer), resolve(t)));
+    const stop = (e: Error) => {
+      clearTimeout(timer);
+      reject(e);
+      t.destroy();
+      sock.destroy();
+    };
+    const timer = setTimeout(() => stop(new Error("The mail server stopped answering")), timeoutMs);
+    t.once("error", stop);
+    sock.once("close", () => stop(new Error("The mail server closed the connection")));
   });
 }
 
@@ -197,7 +209,7 @@ export async function sendMail(m: Mail): Promise<{ accepted: string[] }> {
       if (!ehlo.lines.some((l) => /^STARTTLS\b/i.test(l))) throw new Error(`${m.host} doesn't offer STARTTLS`);
       await c.cmd("STARTTLS", [220]);
       c.detach();
-      c.attach(await upgrade(c.socket, m));
+      c.attach(await upgrade(c.socket, m, timeoutMs));
       secure = true;
       ehlo = await c.cmd("EHLO night-shift.localhost", [250], "EHLO");
     }

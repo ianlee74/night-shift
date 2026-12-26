@@ -48,7 +48,7 @@ export function requirementSections(sample: Pick<SampleInfo, "inputs" | "codeHos
     });
   if (where.length) out.push({ heading: "Where it works", items: where });
 
-  const note = "Setup… on the pipeline's canvas checks these after it's made and can create the missing labels.";
+  const note = "More → Setup… on the pipeline's canvas checks these after it's made and can create the missing labels.";
   for (const [kind, title] of [["label", "Labels on the repo"], ["issue-type", "Issue types"]] as const) {
     const needs = sample.codeHost.filter((n) => n.kind === kind);
     if (!needs.length) continue;

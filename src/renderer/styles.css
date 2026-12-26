@@ -13,6 +13,8 @@
   --soft: #c5cbd6;
   --dim: #9aa3b2;
   --border: #2c3342;
+  /* The edge of a button or a box you type in: at least 3:1 on what it lies on, unlike --border. */
+  --control: #667189;
   --accent: #8ea6ff;
   --on-accent: #0b0d12;
   --bad: #ff8a7a;
@@ -49,6 +51,7 @@
   --soft: #3d4553;
   --dim: #5a6373;
   --border: #d5dae3;
+  --control: #7f8898;
   --accent: #3457d5;
   --on-accent: #ffffff;
   --bad: #b3261e;
@@ -57,7 +60,7 @@
   --warn-bg: #fff1d6;
   --ok-bg: #e6f5ec;
   --warn-text: #8a5a00;
-  --ok: #1a7a45;
+  --ok: #17733f;
   --flash-in: rgba(52, 87, 213, 0.35);
   --flash-out: rgba(26, 122, 69, 0.35);
   --flash-bad: rgba(179, 38, 30, 0.4);
@@ -66,9 +69,9 @@
   --axis: #c3c2b7;
   --series-1: #2a78d6;
   --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
+  --series-3: #17976a;
+  --series-4: #b57a00;
+  --series-5: #d65c8c;
   --series-6: #6250d6;
   --series-other: #898781;
 }
@@ -84,6 +87,7 @@
     --soft: #3d4553;
     --dim: #5a6373;
     --border: #d5dae3;
+    --control: #7f8898;
     --accent: #3457d5;
     --on-accent: #ffffff;
     --bad: #b3261e;
@@ -92,7 +96,7 @@
     --warn-bg: #fff1d6;
     --ok-bg: #e6f5ec;
     --warn-text: #8a5a00;
-    --ok: #1a7a45;
+    --ok: #17733f;
     --flash-in: rgba(52, 87, 213, 0.35);
     --flash-out: rgba(26, 122, 69, 0.35);
     --flash-bad: rgba(179, 38, 30, 0.4);
@@ -101,9 +105,9 @@
     --axis: #c3c2b7;
     --series-1: #2a78d6;
     --series-2: #eb6834;
-    --series-3: #1baf7a;
-    --series-4: #eda100;
-    --series-5: #e87ba4;
+    --series-3: #17976a;
+    --series-4: #b57a00;
+    --series-5: #d65c8c;
     --series-6: #6250d6;
     --series-other: #898781;
   }
@@ -126,7 +130,7 @@ textarea {
 }
 button {
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control);
   border-radius: 6px;
   padding: 5px 12px;
   cursor: pointer;
@@ -165,7 +169,7 @@ input,
 select,
 textarea {
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--control);
   border-radius: 6px;
   padding: 5px 8px;
   min-width: 0;
@@ -324,9 +328,6 @@ h3 {
   user-select: none;
   -webkit-app-region: drag;
   app-region: drag;
-  /* Above dialogs, so the window buttons stay usable while one is open. */
-  position: relative;
-  z-index: 60;
 }
 .titlebar.mac {
   padding-left: 80px;
@@ -399,6 +400,17 @@ h3 {
 .tb-controls {
   display: flex;
   align-self: stretch;
+}
+/* An open dialog's copy, exactly over the title bar's own, which can't be reached meanwhile. */
+.tb-controls.in-dialog {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: calc(var(--titlebar-h) - 1px);
+}
+.in-dialog button {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 .tb-win {
   border: none;
@@ -1082,15 +1094,33 @@ details.advanced > summary {
 }
 
 /* ── Dialogs ── */
+/* A dialog is the browser's own <dialog>, filling the window under the title bar; .modal is its box. */
 .overlay {
   position: fixed;
   inset: var(--titlebar-h) 0 0 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  color: inherit;
   background: var(--overlay);
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 10vh;
   z-index: 50;
+}
+.overlay:not([open]) {
+  display: none;
+}
+.overlay::backdrop {
+  background: none;
+}
+.modal:focus {
+  outline: none;
 }
 .modal {
   background: var(--panel);
@@ -1957,6 +1987,15 @@ li.working {
 .pause-wrap { position: relative; display: inline-flex; }
 .pause-ask { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 4px; min-width: 220px; padding: 8px; background: var(--raised); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); }
 .pause-ask button { text-align: left; white-space: nowrap; }
+.field-group {
+  border: none;
+  margin: 0 0 12px;
+  padding: 0;
+  min-width: 0;
+}
+.field-group > legend {
+  padding: 0;
+}
 .field-text {
   display: flex;
   flex-direction: column;
@@ -2025,3 +2064,14 @@ li.working {
 .cancel-box ul { margin: 4px 0 0; padding-left: 18px; }
 .cancel-box summary { cursor: pointer; }
 .soft { color: var(--soft); }
+
+/* A chart's figures as a table. */
+.chart-table {
+  max-height: 320px;
+  overflow: auto;
+}
+.chart-table th[scope="row"] {
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}

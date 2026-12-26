@@ -82,7 +82,7 @@ but doesn't start.
   Run or Skip).
 - `save` copies fields from what the trigger found onto the item.
 - **Next check and Check now:** each trigger's `last_poll` (`trigger_state`) gives its next check
-  (`nextCheck` in `core/engine.ts`: a full `intervalSec`/`everySec` after the last, or the next
+  (`nextCheck` in `core/intake.ts`: a full `intervalSec`/`everySec` after the last, or the next
   `at` slot). `pipeline.live` returns it per trigger (`triggers: {last, next, checking, live,
   connector}`, plus `running`, `paused` and `pausedBy`: `"all"`, `"project"`, `"pipeline"` or null) for the canvas countdown; `live` is the connector
   instance's `intake.live()` (`Gateway.liveIntake`: Slack's socket connected, a folder watched),
@@ -138,9 +138,9 @@ but doesn't start.
 - **Trust gate (`trustGate` types, GitHub):** an intake item may carry `trust` (who wrote it; see
   GITHUB.md "Public repos and trust"). `take()` and `cameBack()` call `gate(p, t, item)` before
   `newItem`, on the paths that make a new item: trusted authors, Night Shift's own sign-in (unless it
-  made the item from untrusted text: `created_refs`, `create_issue` calls), and items whose every
+  made the item, or changed its text, from untrusted text: `own_writes`), and items whose every
   required label was last added by someone who can write (or by Night Shift for a trusted or OK'd
-  item: `add_labels` calls in `tool_calls`) and not edited since, are taken with `work.trust` =
+  item, as `own_writes` says) and not edited since, are taken with `work.trust` =
   `trusted` or `labelled`; the rest follow the trigger's `untrusted` (`skip`: return before
   `markSeen`, counted in `skipped` for `triggerTimes` and the `trigger:<p>:<t>:untrusted` attention
   entry; `ask`: `newItem(hold)` plus a needs of type `trust` handled in `answer()` like `repeat`;
@@ -150,7 +150,9 @@ but doesn't start.
   and the item keeps its text. `Gateway.originOf` gives tool calls `CallCtx.origin`, for which GitHub
   withholds untrusted comments and bodies. `checkPipeline` warns on explicit `take` (or a schedule on
   a code host) reaching a git-workspace agent or an action without an Ask me, from
-  `trigger_state.public`.
+  `trigger_state.public`. `own_writes` (`src/core/own-writes.ts`) holds every label, comment and issue
+  text Night Shift sent, with whether its item was trusted or OK'd then. `Gateway.onWrite` adds the row
+  before the call, so a lost answer counts, and retention never prunes it.
 - **Answered at the source:** a connector may mark an item `answered` (Slack: the bot has posted in
   the thread since its latest request). Such an item never starts new work, in any pipeline, and
   under `new` it isn't a new item; under `append` or `ignore` the change is handled as usual. It
@@ -226,8 +228,34 @@ question) always comes to Needs you; only a function or script that returns the 
   `visits('id')` references, and a place clear of the other boxes (`pasteFragment`). `Pipelines.tsx`
   handles the document `copy`/`cut`/`paste` events in Edit mode. The engine never sees fragments;
   it only checks the resulting pipeline on Save. `test/canvas-clipboard.test.ts` covers it.
+- **Unsaved edits** (`src/renderer/unsaved.ts`): a form registers its unsaved edits with `useUnsaved`;
+  page and project changes, the window's ✕ and an update go through `confirmLeave()`, which asks once.
+  `useDraft` (`src/renderer/draft.ts`) is the settings forms' draft: it follows the saved copy while it is
+  clean and reports a conflict when both changed. `test/ui-drafts.test.ts` covers both.
+- **The canvas's draft** (`src/renderer/pages/pipeline/draft-state.ts`, `use-draft.ts`): one reducer
+  holds the saved pipeline, the draft, the undo and redo history (typing in one text is one step) and
+  a conflict. A save looks at the saved pipeline first: if its design isn't the one the draft started
+  from, nothing is saved and the page asks. Otherwise it sends the build it looked at as `base` with
+  `pipeline.put`, whose "conflict" answer is asked about in the same way. A build that only added AI
+  descriptions is no conflict. `refs.ts` renames a box (lines, `session`, `visits()`, `source ==`) and
+  carries lines over when an output is renamed. `test/canvas-draft.test.ts` and
+  `test/canvas-rename.test.ts` cover them.
 
 ### Running
+
+The engine is `src/core/engine.ts` (scheduling, running a step, its result, lines and Joins, answers)
+and six parts it makes, each a class that reaches the engine as `e`:
+
+| File | What it does |
+|---|---|
+| `intake.ts` | Triggers and when they're due, who wrote what (the trust gate), running an item again |
+| `agent-steps.ts` | AI steps: text builds, agent runs, their sessions, repos and advisor |
+| `source-posts.ts` | Replies, questions also asked on the source, reactions, Mark blocked |
+| `push-steps.ts` | `git-push` and an item's pull requests |
+| `cancel.ts` | Cancel, undo and the When cancelled steps |
+| `build-access.ts` | Chat with a build, its preview, folder and session |
+
+`engine-common.ts` holds what they share.
 
 - **The scheduler** (`src/core/engine.ts`) is one serial `tick()` that never waits on a step:
   - It polls triggers that are due and starts branches that are ready.
@@ -479,16 +507,19 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
 - **Folder modules** live in `<home>/modules/<name>/`. The default export is a module or a list of
   them.
   - A folder module loads only once the owner trusts its exact contents. The hash covers every file
-    in the folder (`ns module trust <name>`), and any change needs trusting again.
+    in the folder (`ns module trust <name>`), and any change needs trusting again. What runs is a
+    checked copy of the trusted contents, `<home>/module-store/<name>-<hash>`; after a change the old
+    copy keeps running until the new contents are trusted. A folder holding links can't be trusted.
   - A module of functions only never loads inside the app. It's read, and each of its steps runs,
     in a sandboxed process (`src/core/sandbox.ts`, `src/sandbox/fn-runner.mjs`): Node's permission
     model limits files to its folder, its step's workspace and what its `package.json` declares
     (`nightShift.permissions`: `network`, `read`, `write`; never Night Shift's data folder) and
-    refuses child processes, workers and addons. Network APIs are removed before the module loads;
+    refuses child processes, workers and addons. Built-ins outside a short list (network, SQLite and
+    the rest) are disabled before the module loads;
     `fetch` goes through the app, to declared hosts only. `ctx` calls (AI, connectors, state, log)
     are done by the app under the step's grants.
-  - A module that provides a connector or provider loads inside the app, with full access; the
-    Modules screen says so.
+  - A module that provides a connector or provider loads inside the app, with full access, once
+    the owner has approved that too (`module.trust` with `full`, kept as `full:<hash>`).
 - **Functions never talk to an AI themselves.** Everything goes through `ctx`:
   - `ctx.ai.ask` and `ctx.ai.decide`;
   - `ctx.connectors` (the step's connector and read grants);
@@ -508,7 +539,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
   - cost in dollars and where the cost came from.
 - **Full logs:** each step run records its input (fields, resolved prompt and config), its output
   and fields written. Each AI call records the complete request and response; each connector call
-  its input, result and duration. Secret values are replaced with `[secret]` before writing.
+  its input, result and duration. Secret values are replaced with `[secret]` before writing: `scrub` (`src/core/store.ts`) knows every value the engine has read or saved through its `Secrets`, and runs on step runs, tool and AI calls, the timeline, questions and errors. A write waiting for your approval keeps its input as it is.
   `ns work step <run id>` shows one step run in full.
 - **Where the cost comes from:**
   - `vendor`: a billed cost the vendor reported.
@@ -622,7 +653,19 @@ for a day per provider (`models.list --refresh`).
     `@imports`) and `.claude/rules` of the folder load, as do those of other added folders (without
     imports from outside the run's folder). CLAUDE.md files in subfolders no longer load as the agent
     reads there, so a run that has Read is told in its system prompt to read them (`CLAUDE_MD_NOTE`).
-  - `ask` has no tools, and a session opened by hand is the owner's own: both load settings as usual.
+  - `ask` has no tools and loads no settings files either. A session opened by hand is the owner's
+    own and loads them as usual.
+  - Both kinds of call, and Codex's and the Anthropic provider's runs, are started by
+    `src/providers/child.ts` (every stream has an error listener, an end is reported once, the whole process tree is
+    stopped) with an allow-listed environment (`child-env.ts`; the account's `passEnv` adds names).
+    Secret values are hidden in each line after it is parsed (`src/shared/mask.ts`). A system prompt
+    that would make the command line longer than 20,000 characters goes in a temp file, and a command line Windows can't start fails with an
+    error naming its longest part.
+  - Every run gets deny rules for sign-ins, keys and Night Shift's own records, and for git options
+    that leave the repo (`agent-access.ts`), and `Read` of its staged skills. When its shell rules
+    allow only named git commands and plain read-only programs (`gitOnlyShell`), its git runs no hooks
+    and no file system monitor (`GIT_CONFIG_COUNT` variables, after any the owner passes).
+  - A result counts only with `subtype: success`; reaching `maxTurns` fails the run.
   - Auth: the local subscription sign-in, or an API key secret passed only to that run's
     environment.
   - Usage-limit detection pauses the provider until its reset.
@@ -643,8 +686,11 @@ for a day per provider (`models.list --refresh`).
     (`canAsk`).
   - `run` is `codex exec --json` in the work's folder, streamed into the transcript. Every call has
     `--ignore-user-config`, `--skip-git-repo-check` and `-c approval_policy="never"`; the system
-    prompt is `developer_instructions`; MCP servers are `-c mcp_servers.<name>={…}` with
+    prompt is `developer_instructions` (over 20,000 characters: the head of the prompt, on stdin); MCP servers are `-c mcp_servers.<name>={…}` with
     `required=true` and `default_tools_approval_mode="approve"` (the bridge enforces grants).
+    A server's secret variables (the bridge's token) go in Codex's own environment and are named in
+    `env_vars`, never on the command line; `shell_environment_policy.exclude` keeps them from the
+    agent's commands.
     Sandbox: `read-only` when every tool only reads (Read, Glob, Grep, LS, WebSearch, WebFetch) or
     for a dry run, otherwise `workspace-write`. Tool rules aren't enforced finer than that. In a
     project with a workspace, its read-and-write folders are `--add-dir` (when writing), its
@@ -660,8 +706,8 @@ for a day per provider (`models.list --refresh`).
     only at the end of the run.
   - Auth: every call passes `-c cli_auth_credentials_store="file"`, so login, status and runs
     (which ignore config.toml) agree on where the sign-in is. Subscription uses the sign-in in
-    `CODEX_HOME` (the **Account folder**), with
-    `CODEX_API_KEY`, `OPENAI_API_KEY` and `CODEX_ACCESS_TOKEN` removed from the child's
+    `CODEX_HOME` (the **Account folder**);
+    `CODEX_API_KEY`, `OPENAI_API_KEY` and `CODEX_ACCESS_TOKEN` are never passed on from Night Shift's
     environment; API-key mode sets `CODEX_API_KEY` for that child only. Status is `codex login
     status`; Sign in opens `codex login` in its own window.
   - "You've hit your usage limit … try again at <time>" is `usage_limit` with that local time as
@@ -690,11 +736,11 @@ for a day per provider (`models.list --refresh`).
     errors (402) and spend limits are `usage_limit`; network errors and 408/409/429/5xx/529 are
     retried up to `maxRetries` (after `retry-after`, at most 60 s, else an exponential wait with
     jitter), then 429/529 are `usage_limit` with a reset time. Messages never contain the key.
-    Messages time out after 10 minutes, model calls after 60 s. Model lists page with `after_id`.
+    Messages time out after 10 minutes (and aren't sent again, as they may have been billed), model calls after 60 s. Model lists page with `after_id`.
   - Usage includes cache reads and writes, priced from the owner's price (Accounts & models).
   - `run` (agent runs) spawns Claude Code (`claude -p --output-format stream-json`) with the same
-    key, through the `spawnRun` loop it shares with the `claude-code` provider:
-    - The run's process gets only OS variables, this key, the instance's `baseUrl`, and a config
+    key, through the `agentCall` arguments and `runAgent` loop it shares with the `claude-code` provider:
+    - The run's process gets the shared allow-listed environment, the project's variables, this key, the instance's `baseUrl`, and a config
       folder of the instance's own (`providers/<id>/claude` in the home). It loads no settings
       files (`--setting-sources ""`; managed policy settings may still apply), so no stored
       sign-in or project settings apply.
@@ -754,6 +800,8 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
     budget makes routing pass over that provider for the next choice; when no choice is left the
     call is held. A held step waits without using a retry and looks again every 5 minutes (or at
     the period's reset, if sooner), so raising the budget frees it soon.
+  - Questions and images in flight are reserved at an estimate (their prompt plus 2,000 tokens of answer, or the
+    images' price). A new call held only by those looks again after 30 seconds.
   - **Running agent runs stop at once.** Each run reports its usage as it goes (Claude Code: per
     API message; Codex only when the run ends); Night Shift prices it and adds it to what's recorded. When a budget in the run's
     scope is reached — by the run itself, by spend recorded elsewhere, or by a budget lowered
@@ -819,9 +867,10 @@ also gets the one its provider's Default model / Model for questions / Default i
   - A step's `skills` (`plugin@marketplace:skill`, `plugin@marketplace`, `all`; unambiguous
     `plugin:skill` and `plugin`) are resolved when the pipeline is checked (missing ones are an
     error) and again when the step runs (missing ones fail it). Each run gets `staged/<hash>/<plugin>/`:
-    a copy of the plugin with only the picked skills under `skills/`, its other files (scripts),
-    and a `plugin.json` of just name and version; hooks, `.mcp.json`, `.lsp.json`, agents,
-    commands, output styles, monitors and `settings.json` are left out. The hash covers the
+    a copy of the plugin with only the picked skills under `skills/`, its usual support folders
+    (scripts, references, lib…) and any its skills name, and a `plugin.json` of just name and
+    version. Names are compared without case; hooks, `.mcp.json`, `.lsp.json`, agents,
+    commands, output styles, monitors, `bin` and `settings.json` are never copied. The hash covers the
     plugin's files and the picks, so a copy is reused until either changes.
   - The run request carries `skills` (`RunSkill`: id, name, description, skill folder, staged
     plugin folder). Routing gives a run with skills only to providers with `loadsSkills`; others
@@ -831,8 +880,9 @@ also gets the one its provider's Default model / Model for questions / Default i
     can't be listed ahead of time, so they stay available. Ask-me chats resume with the same
     skills.
 - **Project workspace:** in a project with a `workspace`, a run also gets `--add-dir` for each
-  folder, `Read(<folder>/**)` rules, and edit rules only for its own folder and the folders marked
-  `write` (bare `Edit`/`Write` are replaced with path rules); the project's `shell` rules unless
+  folder, read rules only for its own folder, the project's folders and its repos' checkouts, and
+  edit rules only for its own folder and the folders marked `write` (bare `Read`/`Glob`/`Grep` and
+  `Edit`/`Write` are replaced with path rules); the project's `shell` rules unless
   the step lists its own tools; and the project's `env` plus its secrets (scope `project`) in its
   environment. Logs show only the variable names. A worktree's setup command runs once, before
   the agent, with the same environment.
@@ -872,15 +922,15 @@ also gets the one its provider's Default model / Model for questions / Default i
 
 | Type | Kind | Notes |
 |---|---|---|
-| `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, copy, rename, delete, each write with an undo hint. |
-| `mcp` | connector | stdio command or HTTP URL plus headers; the server's own tools. |
-| `script` | connector | Intake only: runs an owner-chosen program (argument list, no shell) on each check and takes the items it prints as a JSON array or JSON lines of `{ref, title, body?, url?, version?, data?}`. Secrets reach it as environment settings and are scrubbed from logs. A non-zero exit, timeout or bad output takes nothing in. No AI. |
-| `web-search` | connector | Backends: provider-native (Claude Code WebSearch/WebFetch), Brave, Tavily. Allowed and blocked domains, max searches per item; pages are untrusted. |
+| `folder` | connector | Intake: `fs.watch` plus rescan, include/exclude globs, path+hash identity. Tools: list, read, write, append, move, copy, rename, delete, restore, each write with an undo hint. A hint carries `expect`, the SHA-256 the file had when the step was done with it (or `none`): undoing leaves a file that has changed since alone. |
+| `mcp` | connector | stdio command or HTTP URL plus headers; the server's own tools. A session the server has forgotten (404, or 400 naming it) is started again and the call sent once more; a program that ended is started again. On Windows `startOf` (`src/connectors/program.ts`) starts `.cmd` files npm wrote through node, others through cmd.exe with arguments it can only read as text. |
+| `script` | connector | Intake only: runs an owner-chosen program (argument list, no shell; a `.cmd` as in `mcp`) on each check and takes the items it prints as a JSON array or JSON lines of `{ref, title, body?, url?, version?, data?}`. Secrets reach it as environment settings and are scrubbed from logs. A non-zero exit, timeout or bad output takes nothing in. No AI. |
+| `web-search` | connector | Backends: provider-native (Claude Code WebSearch/WebFetch), Brave, Tavily. Allowed and blocked domains, max searches per item; pages are untrusted. Pages are read through `outbound` (`src/core/outbound.ts`: each hop's name is looked up, private addresses refused, the checked address connected to, no headers of ours after a redirect to another site), which webhooks and MCP over HTTP use too. |
 | `webhook` | connector | `send` posts JSON (Slack/Discord/Teams-style incoming webhooks or any URL). |
 | `discord` | connector | `send` to a Discord channel webhook, mentions off. |
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
-| `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Replyable. |
-| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first, and a thread with replies carries `data.conversation`, its latest 50 messages with the bot's marked, so follow-ups are answered in context), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, messages without one (`notMentioned`: neither the message nor its thread's first message mentions the bot, so a mentions pipeline and a not-mentioned one split a channel), reaction trigger, DMs; app manifest generator (`slack.manifest`); channels picked by name (`slack.channels`) in connector settings, trigger queries and action inputs. Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
+| `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Notes and replies are escaped plain text. A search read only in part doesn't move the cursor. Replyable. |
+| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first, and a thread with replies carries `data.conversation`, its latest 50 messages with the bot's marked, so follow-ups are answered in context), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, messages without one (`notMentioned`: neither the message nor its thread's first message mentions the bot, so a mentions pipeline and a not-mentioned one split a channel), reaction trigger, DMs; live events are noted in a log kept for `lookbackHours`, then acknowledged, and each poll picks from it by its own query, so pipelines sharing the connection don't take each other's; app manifest generator (`slack.manifest`); `mentions` says which marks in posted text work; channels picked by name (`slack.channels`) in connector settings, trigger queries and action inputs. Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
 | `github` | connector | One GitHub account (repos come from the pipeline's project); issues and PRs matching a search as intake; issue and PR tools. A code host. Replyable. See [GITHUB.md](GITHUB.md). |
 | `azure-devops` | connector | One Azure DevOps organization or Server collection (repos `project/repo` come from the pipeline's project); work items (WIQL) and PRs matching the same search language as intake; the same tools as `github`. A code host. Replyable. `azure-devops.work-item-types` lists the organization's work item types (projects of its repos) for the New work item type dropdown. See [AZURE-DEVOPS.md](AZURE-DEVOPS.md). |
 | `claude-code`, `codex`, `anthropic`, `openai`, `gemini`, `typesafe` | providers | See §4. |
@@ -1053,13 +1103,18 @@ the topic `backup.changed`; it never goes through `putConfig`, so it can't trigg
   secrets (Electron `safeStorage`), opening a file with its default app for the host's `open.path`
   desktop op (only folders and allow-listed document types, `opensInApp`, checked again in main), updater. `ns:update` (`state` / `install` / `check`, same sender check as
   `ns:window`) serves the title bar's Update Now; main pushes the `update.state` topic.
+  Main holds a quit until the host has stopped (`stopHost`, 4 s at most), and stops it before an update's
+  installer starts. A host that stops by itself is started again after 1, 2, 5, 15 and 30 s
+  (`HostRestarts`); after that a dialog says why (**Try again**, **Open the logs folder**, **Quit**).
 - **Host** (`src/host`, a utilityProcess): store, modules, engine, command table, pipe server.
   - Secrets are asked from main per use. They are never sent to the renderer, logged, or passed to
     the CLI.
 - **Renderer:** reaches the app only through `window.nightShift.call/on`. It has no Node and is
   sandboxed.
-- **CLI** (`ns`): the named pipe `\\.\pipe\night-shift-<user>` with the install token from the home
-  folder.
+- **CLI** (`ns`): the named pipe `\\.\pipe\night-shift-<user>-<random>`, a new name each start that the
+  host writes to the home's `pipe` file (`newPipeName`, `currentPipe`), with the install token from the
+  home folder. A request may be 1 MB, or 40 MB once its token is known to be good; a longer one is
+  answered `too_large`. `ns` takes control characters out of what it shows (`plain` in `src/cli/format.ts`).
   - Every app command is reachable with `ns call <command> [json]`; `ns commands` lists them.
   - Exit codes: 0 OK, 1 error, 2 not allowed, 3 not running (or the engine went away during
     `ns run`), 4 (`EXIT.waiting`) `ns run --until-idle` ended with items waiting on an answer.
@@ -1167,12 +1222,13 @@ name and leaves a link at the old one; a Night Shift 1 `night-shift` folder is r
 first; if anything fails the app keeps using the old folder and retries next start. `resolveHome` (used
 by the CLI) is read-only. It holds:
 - `night-shift.db` (SQLite);
-- `secrets.json` (encrypted values);
+- `secrets.json` (encrypted values) and `secrets.json.bak` (the copy before the last save, used when the
+  file is damaged; the damaged one is kept as `secrets.json.damaged-<time>`);
 - `modules/`, `transcripts/` and `workspaces/`;
 - `window-state.json`;
 - `update.json` (the app update found but not yet installed, and the one declined; main only);
 - `update-backups/` (database copies taken before each update, 10 newest; main only);
-- `install-token` (the CLI's key to the pipe);
+- `install-token` (the CLI's key to the pipe) and `pipe` (its name);
 - `logs/`.
 
 ### Worktree folders
@@ -1224,8 +1280,8 @@ settings and the disk the transcripts use; CLI: `ns retention [days] [--logs day
   pipelines, with the Spend project rule, and `project_log`; its `recent[]` rows carry `ref`, an `ItemRef | null` from `itemRef()`). CLI: `ns project log | log-write | summary`.
 - **Page** `projects` (side-menu section after Home): cards, then tabs Summary, Log and Settings
   (`tab`, `id` and `add` params). `src/renderer/pages/Projects.tsx`, `projects/Summary.tsx`,
-  `projects/Log.tsx`; the settings editor is `settings/Projects.tsx` (`ProjectSettings`,
-  `ProjectCards`). Settings' old `tab: "projects"` links redirect.
+  `projects/Log.tsx`; the settings editor is `settings/Projects.tsx` (`ProjectSettings`),
+  with its parts in `settings/Project*.tsx` and the cards in `settings/ProjectCards.tsx`. Settings' old `tab: "projects"` links redirect.
 
 ### Programs (Claude Code and Codex)
 

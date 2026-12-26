@@ -680,10 +680,15 @@ export interface ProviderRunRequest {
  * - `usage_limit`: a usage limit or spend cap; set `resetsAt` (ISO) when known.
  * - `signed_out`: the provider needs a sign-in or a key.
  * - `aborted`: the run was stopped.
+ *
+ * Any error of a call that was made and billed all the same (an answer cut off, a run that hit its
+ * step limit) can carry `usage`, and the `model` that did the work, so budgets and Reports count it.
  */
 export interface ProviderError extends Error {
   code: "usage_limit" | "signed_out" | "aborted";
   resetsAt?: string;
+  usage?: Usage;
+  model?: string;
 }
 
 export interface ProviderStatus {
@@ -778,6 +783,11 @@ export interface ProviderImpl {
   listModels?(): Promise<ModelInfo[]>;
   /** False when `listModels` gives only some of the ids the provider accepts (e.g. aliases). */
   modelsComplete?: boolean;
+  /**
+   * How this account's usage is counted when that's known before a call: "api-equivalent" for a
+   * subscription, whose usage isn't billed. Budgets use it for questions still being answered.
+   */
+  costSource?: Usage["costSource"];
   status?(): Promise<ProviderStatus>;
   /**
    * Opens one of this provider's sessions for the owner to continue by hand, in a window of its
@@ -850,7 +860,11 @@ export interface FunctionCtx {
   connectors: { get(id: string): ConnectorHandle; list(): { id: string; name: string; type: string; access: Access }[] };
   /** Per item and step; survives restarts. */
   state: { get<T = unknown>(key: string): T | undefined; set(key: string, value: unknown): void };
-  once<T>(key: string, fn: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `fn` once and gives its result from then on, so a retry or a restart doesn't write again. Once
+   * per item unless `per: "visit"`: then once each time the item reaches the step (a rework loop).
+   */
+  once<T>(key: string, fn: () => Promise<T>, o?: { per?: "item" | "visit" }): Promise<T>;
   log(msg: string): void;
   /** Records something made outside Night Shift; with `undo`, cancelling the item reverses it. */
   created(link: { connector: string; ref: string; url?: string; title?: string; role: string; undo?: UndoCall }): void;

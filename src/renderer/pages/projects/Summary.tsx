@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ProjectSummary } from "../../../shared/ui";
 import { Err } from "../../components";
 import { age, money, since, useCall, useNav, useProject } from "../../lib";
@@ -18,8 +18,8 @@ export function Summary({ id }: { id: string }) {
   const scope = useProject();
   const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("30");
   const days = RANGES.find((r) => r.id === range)!.days;
-  // The range's start is rounded to the minute so the request doesn't change on every render.
-  const from = days ? Math.floor((Date.now() - days * 86_400_000) / 60_000) * 60_000 : 0;
+  // The start is fixed when the range is chosen, so live reloads ask for the same thing.
+  const from = useMemo(() => (days ? Date.now() - days * 86_400_000 : 0), [days]);
   const r = useCall<ProjectSummary>("project.summary", { id, from }, TOPICS);
   const t = r.data?.totals;
   const show = (page: "work" | "usage") => {

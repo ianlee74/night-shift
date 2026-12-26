@@ -1396,36 +1396,36 @@ describe("kept from the stage engine", () => {
 
   it("loads a folder function only when trusted, by content hash, and reads it in its sandbox", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-mod-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}-home`);
     const mdir = path.join(dir, "hello");
     fs.mkdirSync(mdir);
     fs.writeFileSync(path.join(mdir, "index.mjs"), `export default { kind: "function", name: "hello", title: "Hello", step: "triage", outputs: ["hi"], run: async () => ({ output: "hi" }) };`);
     fs.writeFileSync(path.join(mdir, "package.json"), JSON.stringify({ nightShift: { permissions: { network: ["api.example.com"] } } }));
     const trusted = new Set<string>();
     const r = new Registry();
-    await r.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {});
+    await r.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {}, `${dir}-home`);
     // Its permissions show before it's trusted; its code hasn't run.
     expect(r.folder[0]).toMatchObject({ name: "hello", trusted: false, loaded: false, permissions: { network: ["api.example.com"], read: [], write: [] } });
     expect(r.functions.has("hello")).toBe(false);
     trusted.add(`hello:${hashDir(mdir)}`);
-    await r.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {});
+    await r.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {}, `${dir}-home`);
     expect(r.folder[0]).toMatchObject({ trusted: true, loaded: true, access: "sandboxed" });
     expect(r.functions.get("hello")).toMatchObject({ step: "decision", outputs: ["hi"] });
     expect(r.sandboxed.has("hello")).toBe(true);
     fs.writeFileSync(path.join(mdir, "extra.txt"), "x");
     const r2 = new Registry();
-    await r2.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {});
+    await r2.loadFolder(dir, (n, h) => trusted.has(`${n}:${h}`), () => {}, `${dir}-home`);
     expect(r2.folder[0]).toMatchObject({ trusted: false, loaded: false });
   }, 30_000);
 
   it("a module with a connector loads inside the app, marked full access", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-mod-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}-home`);
     const mdir = path.join(dir, "conn");
     fs.mkdirSync(mdir);
     fs.writeFileSync(path.join(mdir, "index.mjs"), `export default { kind: "connector", type: "sb-conn", title: "C", create: () => ({ tools: () => [], call: async () => ({}) }) };`);
     const r = new Registry();
-    await r.loadFolder(dir, () => true, () => {});
+    await r.loadFolder(dir, () => true, () => {}, `${dir}-home`);
     expect(r.folder[0]).toMatchObject({ loaded: true, access: "full" });
     expect(r.connectors.has("sb-conn")).toBe(true);
   }, 30_000);
@@ -1436,7 +1436,7 @@ describe("kept from the stage engine", () => {
       edges: [{ from: "in", to: "tag" }],
     });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-mod-"));
-    dirs.push(dir);
+    dirs.push(dir, `${dir}-home`);
     const mdir = path.join(dir, "tagger");
     fs.mkdirSync(mdir);
     fs.writeFileSync(

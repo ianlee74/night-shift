@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { remoteError, run, runRemote } from "../github/exec.js";
-import { addWorktree, removeFolder, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
+import { git as ownGit, remoteError, runRemote } from "../github/exec.js";
+import { addWorktree, gitDirOf, PUSHED, removeFolder, removeWorktree, repoDirName, safeBranch, treeGit } from "../github/worktrees.js";
 import { stopStrayProcesses } from "./stray-processes.js";
 
 /**
@@ -99,7 +99,7 @@ async function clearLeftover(checkout: string, dir: string) {
   } catch (e) {
     throw new Error(`Couldn't clear ${dir}, left where a worktree was removed (something may still be using it): ${(e as Error).message}`);
   }
-  await run("git", ["-C", checkout, "worktree", "prune"]);
+  await ownGit(["-C", checkout, "worktree", "prune"]);
   return stopped;
 }
 
@@ -108,11 +108,17 @@ export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; bra
   if (!o.info.path) throw new Error(`Set where ${o.info.repo} is checked out on this computer: its local checkout, on the repo in Projects → Settings`);
   const dir = o.dir ?? path.join(o.root, repoDirName(o.info.repo));
   if (o.shared) {
+    let start: string | undefined;
     if (!hasWorktree(dir)) {
       await clearLeftover(o.info.path, dir);
-      await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, remoteBranch: o.branch, localBranch: o.shared.local });
+      start = (await addWorktree({ checkout: o.info.path, dir, defaultBranch: o.info.defaultBranch, remoteBranch: o.branch, localBranch: o.shared.local })).start;
     }
-    const start = (await git(dir, ["rev-parse", "HEAD"])).trim();
+    // The remote commit it stands on, so commits it already has that were never pushed count as its change.
+    const git = await inTree({ checkout: o.info.path, dir });
+    if (!start) {
+      const known = await git.try(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${o.branch}`]);
+      start = (await git.try(["merge-base", "HEAD", known.code === 0 ? known.stdout.trim() : `refs/remotes/origin/${o.info.defaultBranch}`])).stdout.trim() || (await git(["rev-parse", "HEAD"])).trim();
+    }
     return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path, shared: true, local: o.shared.local, start };
   }
   if (!hasWorktree(dir)) {
@@ -122,33 +128,40 @@ export async function prepareGitWorkspace(o: { info: RepoInfo; root: string; bra
   return { repo: o.info.repo, branch: o.branch, base: o.info.defaultBranch, dir, checkout: o.info.path };
 }
 
-async function git(dir: string, args: string[], timeoutMs = 180_000): Promise<string> {
-  const r = await run("git", ["-C", dir, ...args], { timeoutMs });
-  if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().slice(0, 300)}`);
-  return r.stdout;
+/** Runs git in a worktree: `git(args)` gives its output or throws, `git.try(args)` gives the result as it is. */
+async function inTree(ws: { checkout: string; dir: string }) {
+  const run = await treeGit(ws.checkout, ws.dir);
+  const git = async (args: string[], opts: { timeoutMs?: number; input?: string } = {}): Promise<string> => {
+    const r = await run(args, { timeoutMs: 180_000, ...opts });
+    if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().slice(0, 300)}`);
+    return r.stdout;
+  };
+  return Object.assign(git, { try: run });
 }
 
 /** Commits what a run left uncommitted; returns the head and how many commits it is ahead of the base. */
 export async function commitLeftovers(ws: GitWorkspace, message: string): Promise<{ head: string; ahead: number; conflicts: string[] }> {
-  const conflicts = (await git(ws.dir, ["diff", "--name-only", "--diff-filter=U"])).split("\n").map((s) => s.trim()).filter(Boolean);
+  const git = await inTree(ws);
+  const conflicts = (await git(["diff", "--name-only", "--diff-filter=U"])).split("\n").map((s) => s.trim()).filter(Boolean);
   if (conflicts.length) return { head: "", ahead: 0, conflicts };
-  if ((await git(ws.dir, ["status", "--porcelain"])).trim()) {
-    await git(ws.dir, ["add", "-A"]);
-    await git(ws.dir, ["commit", "--quiet", "-m", message]);
+  if ((await git(["status", "--porcelain"])).trim()) {
+    await git(["add", "-A"]);
+    await git(["commit", "--quiet", "-m", message]);
   }
-  const head = (await git(ws.dir, ["rev-parse", "HEAD"])).trim();
+  const head = (await git(["rev-parse", "HEAD"])).trim();
   // On a shared branch, what this item added since its worktree started; otherwise what the branch adds to its base.
   const from = ws.shared && ws.start ? ws.start : `origin/${ws.base}`;
-  const ahead = Number((await git(ws.dir, ["rev-list", "--count", `${from}..HEAD`]).catch(() => "0")).trim()) || 0;
+  const ahead = Number((await git(["rev-list", "--count", `${from}..HEAD`]).catch(() => "0")).trim()) || 0;
   return { head, ahead, conflicts };
 }
 
 /** How many commits the branch has that the base doesn't, or null when git can't tell (no remote base to compare with). */
 export async function aheadOfBase(ws: GitWorkspace): Promise<number | null> {
   // A shared branch: what the remote branch doesn't have yet (once the remote has it).
+  const git = await inTree(ws);
   let from = `origin/${ws.base}`;
-  if (ws.shared && (await run("git", ["-C", ws.dir, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${ws.branch}`], { timeoutMs: 60_000 })).code === 0) from = `origin/${ws.branch}`;
-  const r = await run("git", ["-C", ws.dir, "rev-list", "--count", `${from}..HEAD`], { timeoutMs: 60_000 });
+  if (ws.shared && (await git.try(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${ws.branch}`])).code === 0) from = `origin/${ws.branch}`;
+  const r = await git.try(["rev-list", "--count", `${from}..HEAD`]);
   const n = Number(r.stdout.trim());
   return r.code === 0 && Number.isFinite(n) ? n : null;
 }
@@ -168,11 +181,12 @@ export interface CoAuthor {
 export async function creditCoAuthor(ws: GitWorkspace, who: CoAuthor): Promise<{ reworded: number; skipped?: string }> {
   if (/[<>\n]/.test(who.name) || !/^[^\s<>]+@[^\s<>]+$/.test(who.email)) return { reworded: 0, skipped: "the co-author isn't a plain name and email" };
   const trailer = `Co-authored-by: ${who.name} <${who.email}>`;
-  const shas = (await git(ws.dir, ["rev-list", "--reverse", "--topo-order", "HEAD", "--not", "--remotes=origin"])).split("\n").map((x) => x.trim()).filter(Boolean);
+  const git = await inTree(ws);
+  const shas = (await git(["rev-list", "--reverse", "--topo-order", "HEAD", "--not", "--remotes=origin"])).split("\n").map((x) => x.trim()).filter(Boolean);
   if (!shas.length) return { reworded: 0 };
   const raw = new Map<string, string>();
   for (const sha of shas) {
-    const c = await git(ws.dir, ["cat-file", "commit", sha]);
+    const c = await git(["cat-file", "commit", sha]);
     if (/^gpgsig(-sha256)? /m.test(c.slice(0, c.indexOf("\n\n")))) return { reworded: 0, skipped: "the branch has signed commits" };
     raw.set(sha, c);
   }
@@ -186,9 +200,7 @@ export async function creditCoAuthor(ws: GitWorkspace, who: CoAuthor): Promise<{
     const has = msg.split("\n").some((l) => l.trim().toLowerCase() === trailer.toLowerCase());
     let next = msg;
     if (!has) {
-      const r = await run("git", ["-C", ws.dir, "interpret-trailers", "--if-exists", "addIfDifferent", "--trailer", trailer], { input: msg, timeoutMs: 30_000 });
-      if (r.code !== 0) throw new Error(`git interpret-trailers failed: ${r.stderr.trim().slice(0, 300)}`);
-      next = r.stdout;
+      next = await git(["interpret-trailers", "--if-exists", "addIfDifferent", "--trailer", trailer], { input: msg });
       reworded++;
     }
     const body = `${head}\n\n${next}`;
@@ -196,14 +208,12 @@ export async function creditCoAuthor(ws: GitWorkspace, who: CoAuthor): Promise<{
       map.set(sha, sha);
       continue;
     }
-    const h = await run("git", ["-C", ws.dir, "hash-object", "-t", "commit", "-w", "--stdin"], { input: body, timeoutMs: 30_000 });
-    if (h.code !== 0) throw new Error(`git hash-object failed: ${h.stderr.trim().slice(0, 300)}`);
-    map.set(sha, h.stdout.trim());
+    map.set(sha, (await git(["hash-object", "-t", "commit", "-w", "--stdin"], { input: body })).trim());
   }
   const old = shas[shas.length - 1]!;
   const tip = map.get(old)!;
   // Only if HEAD is still the commit we read, so nothing that landed meanwhile is lost.
-  if (tip !== old) await git(ws.dir, ["update-ref", "-m", "night-shift: credit co-author", "HEAD", tip, old]);
+  if (tip !== old) await git(["update-ref", "-m", "night-shift: credit co-author", "HEAD", tip, old]);
   return { reworded };
 }
 
@@ -213,38 +223,57 @@ export async function pushBranch(
   /** An earlier push nobody saw the end of (`tried`), and where to note this one before it goes out (`trying`). */
   o: { tried?: PushTry; trying?(t: PushTry): void } = {},
 ): Promise<{ head: string; created: boolean; merged?: boolean; from?: string | null }> {
-  const ls = await runRemote(["-C", ws.dir, "ls-remote", "--heads", "origin", `refs/heads/${ws.branch}`], 60_000);
+  const git = await inTree(ws);
+  const target = `refs/heads/${ws.branch}`;
+  const ls = await git.try(["ls-remote", "--heads", "origin", target], { timeoutMs: 60_000 });
   if (ls.code !== 0) {
     const e = remoteError("git push failed", ls);
     if (e.unavailable) throw e;
   }
-  const now = ls.code === 0 ? (ls.stdout.trim().split(/\s+/)[0] ?? null) || null : null;
+  const now = ls.code === 0 ? ls.stdout.trim().split(/\s+/)[0] || null : null;
   // The remote is at exactly what an earlier try pushed: that push landed, so what it made is this item's.
   const landed = !!now && o.tried?.head === now;
   // The remote branch's head before this item's push: where its own commits start.
-  const from = landed ? o.tried!.from : now;
-  const existed = ls.code !== 0 || from !== null;
-  const push = async () => {
-    if (ls.code === 0) o.trying?.({ from, head: (await git(ws.dir, ["rev-parse", "HEAD"])).trim() });
-    return runRemote(["-C", ws.dir, "push", "--quiet", "origin", `HEAD:refs/heads/${ws.branch}`], 300_000);
-  };
-  let p = await push();
+  let from = landed ? o.tried!.from : now;
   let merged = false;
-  // Someone else pushed to a shared branch meanwhile (a reviewer's edit, another stage): merge theirs in and push again. Never force.
-  if (p.code !== 0 && ws.shared && /rejected|fetch first|non-fast-forward/i.test(p.stderr)) {
-    const f = await runRemote(["-C", ws.dir, "fetch", "--quiet", "origin", `+refs/heads/${ws.branch}:refs/remotes/origin/${ws.branch}`], 180_000);
+  for (let left = 3; ; left--) {
+    const head = (await git(["rev-parse", "HEAD"])).trim();
+    if (ls.code === 0) o.trying?.({ from, head });
+    await pushLfs(ws, git);
+    const p = await git.try(["push", "--porcelain", "origin", `HEAD:${target}`], { timeoutMs: 300_000 });
+    if (p.code === 0) {
+      await git.try(["update-ref", `${PUSHED}${ws.local ?? ws.branch}`, head]);
+      // Git says whether this push made the branch: someone may have made it since we looked.
+      const made = p.stdout.split("\n").some((l) => l.startsWith("*\t"));
+      return { head, created: made || (landed && o.tried!.from === null), from, ...(ws.shared ? { merged } : {}) };
+    }
+    if (!ws.shared || !left || !/rejected|fetch first|non-fast-forward/i.test(p.stderr + p.stdout)) throw remoteError("git push failed", { ...p, stderr: p.stderr || p.stdout });
+    // Someone else pushed to a shared branch meanwhile (a reviewer's edit, another stage): merge theirs in and push again. Never force.
+    const f = await git.try(["fetch", "--quiet", "origin", `+${target}:refs/remotes/origin/${ws.branch}`], { timeoutMs: 180_000 });
     if (f.code !== 0) throw remoteError("git fetch failed", f);
-    const m = await run("git", ["-C", ws.dir, "merge", "--no-edit", `origin/${ws.branch}`], { timeoutMs: 120_000 });
+    // Theirs are theirs: only what comes after them is this item's to undo.
+    const theirs = (await git(["rev-parse", `refs/remotes/origin/${ws.branch}`])).trim();
+    const m = await git.try(["merge", "--no-edit", theirs], { timeoutMs: 120_000 });
     if (m.code !== 0) {
-      await run("git", ["-C", ws.dir, "merge", "--abort"], { timeoutMs: 60_000 });
+      await git.try(["merge", "--abort"]);
       throw new Error(`git push failed: ${ws.branch} moved on the remote, and merging it in conflicts. Merge origin/${ws.branch} in ${ws.dir} by hand, or run the step again.`);
     }
+    from = theirs;
     merged = true;
-    p = await push();
   }
-  if (p.code !== 0) throw remoteError("git push failed", p);
-  const head = (await git(ws.dir, ["rev-parse", "HEAD"])).trim();
-  return { head, created: !existed, ...(ws.shared ? { merged, from } : {}) };
+}
+
+/**
+ * Uploads the files a branch keeps in Git LFS. Git LFS does it in a pre-push hook, and hooks don't
+ * run on Night Shift's own pushes. A repo that uses it has an `lfs` folder in its `.git`.
+ */
+async function pushLfs(ws: GitWorkspace, git: Awaited<ReturnType<typeof inTree>>): Promise<void> {
+  if (!fs.existsSync(path.join(await gitDirOf(ws.checkout, ws.checkout), "lfs"))) return;
+  const r = await git.try(["lfs", "push", "origin", "HEAD"], { timeoutMs: 600_000 });
+  if (r.code === 0) return;
+  // No git-lfs on this computer: nothing here was stored with it.
+  if (/is not a git command/i.test(r.stderr)) return;
+  throw remoteError("git lfs push failed", { ...r, stderr: r.stderr || r.stdout });
 }
 
 /** A push that was sent: where the remote branch was before it (null: it wasn't there), and the commit it pushed. */
@@ -272,17 +301,18 @@ export async function revertPushed(o: { checkout: string; root: string; branch: 
   await addWorktree({ checkout: o.checkout, dir, defaultBranch: o.defaultBranch, remoteBranch: o.branch, localBranch: `${o.branch}-revert-${Date.now()}` });
   try {
     const range = o.from ? `${o.from}..${o.to}` : o.to;
-    const shas = (await git(dir, ["rev-list", "--no-merges", range, ...(o.from ? [] : ["--not", `origin/${o.defaultBranch}`])])).split("\n").map((x) => x.trim()).filter(Boolean);
+    const git = await inTree({ checkout: o.checkout, dir });
+    const shas = (await git(["rev-list", "--no-merges", range, ...(o.from ? [] : ["--not", `origin/${o.defaultBranch}`])])).split("\n").map((x) => x.trim()).filter(Boolean);
     for (const sha of shas) {
-      const r = await run("git", ["-C", dir, "revert", "--no-edit", sha], { timeoutMs: 120_000 });
+      const r = await git.try(["revert", "--no-edit", sha], { timeoutMs: 120_000 });
       if (r.code !== 0) {
-        await run("git", ["-C", dir, "revert", "--abort"], { timeoutMs: 60_000 });
+        await git.try(["revert", "--abort"]);
         throw new Error(`Reverting ${sha.slice(0, 12)} on ${o.branch} conflicts with later commits: revert it by hand`);
       }
     }
     if (shas.length) {
-      const p = await run("git", ["-C", dir, "push", "--quiet", "origin", `HEAD:refs/heads/${o.branch}`], { timeoutMs: 300_000 });
-      if (p.code !== 0) throw new Error(`git push failed: ${p.stderr.trim().slice(0, 300)}`);
+      const p = await git.try(["push", "--quiet", "origin", `HEAD:refs/heads/${o.branch}`], { timeoutMs: 300_000 });
+      if (p.code !== 0) throw remoteError("git push failed", p);
     }
     return { reverted: shas.length };
   } finally {
@@ -290,11 +320,15 @@ export async function revertPushed(o: { checkout: string; root: string; branch: 
   }
 }
 
+/** For the timeline: where the commits of a removed worktree that were never pushed are. */
+export const unpushedNote = (r: { unpushed?: number; branch?: string }, ws: { checkout: string }) => `${r.unpushed} commit${r.unpushed === 1 ? "" : "s"} never pushed: still on ${r.branch} in ${ws.checkout}`;
+
 /**
  * Removes an item's worktree. Programs an AI run left running from inside it (a local server, a game
  * client) are stopped first, so its files can go; `stopped` says how many process trees that was.
+ * `unpushed`: commits the remote doesn't have, which stay in the checkout on `branch`.
  */
-export async function removeGitWorkspace(ws: GitWorkspace): Promise<{ removed: boolean; why?: string; stopped: number }> {
+export async function removeGitWorkspace(ws: GitWorkspace): Promise<{ removed: boolean; why?: string; stopped: number; unpushed?: number; branch?: string }> {
   if (!hasWorktree(ws.dir)) return { removed: true, stopped: await clearLeftover(ws.checkout, ws.dir) };
   const stopped = fs.existsSync(ws.dir) ? await stopStrayProcesses(ws.dir) : 0;
   return { ...(await removeWorktree(ws.checkout, ws.dir)), stopped };

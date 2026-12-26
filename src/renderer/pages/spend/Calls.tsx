@@ -1,8 +1,10 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import type { AiCallRow, RunsList } from "../../../shared/ui";
 import { Empty, Err, Loading, Modal } from "../../components";
-import { age, cls, money, ms, tokens, useCall, useNav, useNow, useProject, when } from "../../lib";
+import { age, call, cls, money, ms, useAction, tokens, useCall, useNav, useNow, useProject, when } from "../../lib";
 import { ProjectTag, useProjectLabel } from "../home/ProjectNote";
+import { addOlder, takeNewest, type Paged } from "../newest-list";
+import { usePipelineNames } from "./shared";
 import "./spend.css";
 
 /**
@@ -13,14 +15,29 @@ import "./spend.css";
 
 const SOURCE: Record<string, string> = { vendor: "from the vendor", price: "from the price list", "api-equivalent": "API-equivalent", unknown: "cost unknown" };
 
+/** How many calls are loaded at a time. */
+const PAGE = 200;
+
 export function Calls() {
   const nav = useNav();
   const [f, setF] = useState({ pipeline: nav.params.pipeline ?? "", worker: "", model: "", outcome: "" });
-  const [limit, setLimit] = useState(200);
   const project = useProject();
   const projectLabel = useProjectLabel();
-  const args = { pipeline: f.pipeline || undefined, worker: f.worker || undefined, model: f.model || undefined, outcome: f.outcome || undefined, limit, project: project.id ?? undefined };
+  const args = { pipeline: f.pipeline || undefined, worker: f.worker || undefined, model: f.model || undefined, outcome: f.outcome || undefined, limit: PAGE, project: project.id ?? undefined };
   const r = useCall<RunsList>("runs.list", args, ["work.changed", "config.changed", "app.ready"], 30_000);
+  // The newest calls reload as work goes on; the older ones "Show more" loaded stay below them.
+  const key = JSON.stringify(args);
+  const [list, setList] = useState<(Paged<AiCallRow> & { key: string }) | null>(null);
+  useEffect(() => {
+    const d = r.data;
+    if (d) setList((c) => ({ key, ...takeNewest(c?.key === key ? c : null, { rows: d.calls, more: d.calls.length >= PAGE }) }));
+  }, [r.data, key]);
+  const older = useAction();
+  const showMore = async (before: number) => {
+    const x = await older.attempt(() => call<RunsList>("runs.list", { ...args, before }));
+    if (x.ok) setList((c) => (c?.key === key ? { key, ...addOlder(c, before, { rows: x.value.calls, more: x.value.calls.length >= PAGE }) } : c));
+  };
+  const pipelineName = usePipelineNames();
   const now = useNow(5000);
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const [shown, setShown] = useState<AiCallRow | null>(null);
@@ -28,6 +45,7 @@ export function Calls() {
   if (!r.data) return <Loading />;
   // The engine narrows the calls to the project; what's running and the pipeline choices are narrowed here.
   const d = project.id ? { ...r.data, running: r.data.running.filter((x) => project.has(x.pipeline)), options: { ...r.data.options, pipelines: r.data.options.pipelines.filter((p) => project.has(p)) } } : r.data;
+  const calls = list?.key === key ? list : { rows: d.calls, more: false };
   return (
     <div className="stack spend">
       <section className="card">
@@ -41,7 +59,7 @@ export function Calls() {
                 <th>Work</th>
                 <th>Pipeline</th>
                 <th>Step</th>
-                <th>Step</th>
+                <th>Kind</th>
                 <th className="num">For</th>
                 <th className="num">Cost so far</th>
               </tr>
@@ -50,14 +68,16 @@ export function Calls() {
               {d.running.map((x) => (
                 <tr key={x.workId} className="click" onClick={() => nav.go("work", { id: String(x.workId) })}>
                   <td>
-                    #{x.workId} {x.title}
+                    <button className="link" onClick={(e) => (e.stopPropagation(), nav.go("work", { id: String(x.workId) }))}>
+                      #{x.workId} {x.title}
+                    </button>
                   </td>
                   <td>
-                    {x.pipeline}
+                    {pipelineName(x.pipeline)}
                     <ProjectTag pipeline={x.pipeline} />
                   </td>
-                  <td>{x.stage}</td>
                   <td className="mono small">{x.worker}</td>
+                  <td>{x.stage}</td>
                   <td className="num">{age(now - x.startedAt)}</td>
                   <td className="num">
                     {money(x.costSoFar)} <span className="dim small">({x.calls} calls)</span>
@@ -73,13 +93,13 @@ export function Calls() {
         <div className="filters">
           <h2 style={{ margin: 0 }}>Recent calls</h2>
           <span className="grow" />
-          <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={d.options.pipelines} note={projectLabel} />
+          <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={d.options.pipelines} name={pipelineName} note={projectLabel} />
           <Select label="Step" value={f.worker} onChange={set("worker")} options={d.options.workers} />
           <Select label="Model" value={f.model} onChange={set("model")} options={d.options.models} />
           <Select label="Outcome" value={f.outcome} onChange={set("outcome")} options={["ok", "error"]} />
         </div>
         <Err error={r.error} />
-        {!d.calls.length ? (
+        {!calls.rows.length ? (
           <Empty>No AI calls match.</Empty>
         ) : (
           <table className="list spend-table" data-testid="calls">
@@ -98,17 +118,18 @@ export function Calls() {
               </tr>
             </thead>
             <tbody>
-              {d.calls.map((c) => (
+              {calls.rows.map((c) => (
                 <CallRow key={c.id} c={c} onTranscript={() => setShown(c)} />
               ))}
             </tbody>
           </table>
         )}
-        {d.calls.length >= limit && (
-          <button className="ghost" onClick={() => setLimit(limit + 200)}>
-            Show more
+        {calls.more && (
+          <button className="ghost" disabled={older.busy} onClick={() => void showMore(calls.rows.at(-1)!.id)}>
+            {older.busy ? "Loading…" : "Show more"}
           </button>
         )}
+        <Err error={older.error} />
       </section>
       {shown && <Transcript c={shown} onClose={() => setShown(null)} />}
     </div>
@@ -163,8 +184,8 @@ function Transcript({ c, onClose }: { c: AiCallRow; onClose(): void }) {
 
 const total = (c: AiCallRow) => (c.input_tokens ?? 0) + (c.output_tokens ?? 0) + (c.cache_read ?? 0) + (c.cache_write ?? 0);
 
-/** A filter dropdown; `note` adds a word after an option's text (a pipeline's project) without changing its value. */
-function Select({ label, value, onChange, options, note }: { label: string; value: string; onChange(e: ChangeEvent<HTMLSelectElement>): void; options: string[]; note?(o: string): string | null }) {
+/** A filter dropdown; `name` gives an option's text and `note` adds a word after an option's text (a pipeline's project) without changing its value. */
+function Select({ label, value, onChange, options, name = (o) => o, note }: { label: string; value: string; onChange(e: ChangeEvent<HTMLSelectElement>): void; options: string[]; name?(o: string): string; note?(o: string): string | null }) {
   return (
     <label>
       {label}
@@ -174,7 +195,7 @@ function Select({ label, value, onChange, options, note }: { label: string; valu
           const n = note?.(o);
           return (
             <option key={o} value={o}>
-              {n ? `${o} (${n})` : o}
+              {n ? `${name(o)} (${n})` : name(o)}
             </option>
           );
         })}

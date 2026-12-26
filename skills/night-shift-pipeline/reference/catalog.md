@@ -313,10 +313,11 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `title` (Title; text; required): The pull request's title, e.g. "Fix the login redirect".
   - `body` (Body; text (can be long); required): The pull request's description, e.g. "Fixes #123 by …". Markdown works.
   - `draft` (Draft; true or false; default `false`): Open it as a draft, not yet ready for review.
-- `approve_pr` (writes): Approves a pull request with a review.
+- `approve_pr` (writes): Approves a pull request with a review. With sha, only if the head is still that commit.
   - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
+  - `sha` (Head commit; text): Approve only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to approve whatever is there.
   - `body` (Body; text (can be long)): A note with the approval, e.g. "Looks good". Markdown works.
-- `merge_pr` (writes): Merges a pull request when GitHub says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.
+- `merge_pr` (writes): Merges a pull request when GitHub says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch (never a fork's, or one with newer commits). With sha, only if the head is still that commit.
   - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
   - `sha` (Head commit; text): Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.
   - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
@@ -344,9 +345,10 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `delete_comment` (writes): Deletes a comment (by id) on an issue or PR.
   - `ref` (Ref; text; required): The issue or PR, e.g. owner/repo#123.
   - `id` (Comment id; whole number; required): The comment's id, e.g. 1234567890 (comment gives it back as id).
-- `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
+- `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch. With sha, only while the branch is at that commit: otherwise deleted is null, and head is where it is.
   - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
   - `branch` (Branch; text; required): The branch to delete, e.g. feature/login-fix.
+  - `sha` (Head commit; text): Delete it only while it is at this commit, e.g. 4f9c2ab, so commits pushed since aren't lost. Leave empty to delete it wherever it is.
 - `list_releases` (reads): Lists published releases by publication date, newest first. Excludes prereleases by default. Scans up to 2,000 entries.
   - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
   - `includePrereleases` (Include prereleases; true or false): Also list prereleases. Off by default.
@@ -477,10 +479,11 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `title` (Title; text; required): The pull request's title, e.g. "Fix the login redirect".
   - `body` (Body; text (can be long); required): The pull request's description, e.g. "Fixes #123 by …". Markdown works.
   - `draft` (Draft; true or false; default `false`): Open it as a draft, not yet ready for review.
-- `approve_pr` (writes): Approves a pull request with a review.
+- `approve_pr` (writes): Approves a pull request with a review. With sha, only if the head is still that commit.
   - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
+  - `sha` (Head commit; text): Approve only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to approve whatever is there.
   - `body` (Body; text (can be long)): A note with the approval, e.g. "Looks good". Markdown works.
-- `merge_pr` (writes): Merges a pull request when Azure DevOps says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.
+- `merge_pr` (writes): Merges a pull request when Azure DevOps says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch (never a fork's, or one with newer commits). With sha, only if the head is still that commit.
   - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
   - `sha` (Head commit; text): Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.
   - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
@@ -508,9 +511,10 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `delete_comment` (writes): Deletes a comment (by id) on an work item or PR.
   - `ref` (Ref; text; required): The work item or PR, e.g. project/repo#123.
   - `id` (Comment id; whole number; required): The comment's id, e.g. 1234567890 (comment gives it back as id).
-- `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch.
+- `delete_branch` (writes): Deletes a branch in a configured repo. Never the default branch. With sha, only while the branch is at that commit: otherwise deleted is null, and head is where it is.
   - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
   - `branch` (Branch; text; required): The branch to delete, e.g. feature/login-fix.
+  - `sha` (Head commit; text): Delete it only while it is at this commit, e.g. 4f9c2ab, so commits pushed since aren't lost. Leave empty to delete it wherever it is.
 
 ### `mcp`: MCP server
 
@@ -520,7 +524,7 @@ Secrets (set in the app after import, never in the file): `token` (Optional. Use
 
 Settings (`config`):
 - `transport` (Connect by; one of `"stdio"` (Start a program on this computer), `"http"` (Connect to a web address); default `"stdio"`): How Night Shift reaches the server: by starting a program on this computer, or at a web address.
-- `command` (Program; text): For a program: the program to start, e.g. npx or the full path to the server. Put each extra word in Arguments, not here.
+- `command` (Program; text): For a program: the program to start, e.g. npx or the full path to the server. Put each extra word in Arguments, not here. On Windows a .cmd or .bat file works too, if its arguments have none of " % ! ^ & | < >.
 - `args` (Arguments; list of string; default `[]`): For a program: the words passed to it, one per entry, e.g. -y then @modelcontextprotocol/server-github. Leave it empty for none.
 - `cwd` (Start in folder; text): For a program: the folder it runs in. Left empty, it runs in Night Shift's own folder.
 - `env` (Environment settings; names with values; default `{}`): For a program: extra environment settings it gets, as name and value. Don't put passwords or keys here; use Secret environment settings.
@@ -566,6 +570,7 @@ Secrets (set in the app after import, never in the file): `url` (The incoming-we
 Settings (`config`):
 - `format` (Service; one of `"discord"` (Discord), `"slack"` (Slack), `"teams"` (Microsoft Teams), `"json"` (Other (plain text and title)); default `"json"`): The kind of service the webhook belongs to, so messages are laid out the way it expects. Choose Other for any service not listed.
 - `allowPrivate` (Allow a local address; true or false; default `false`): Turn on to post to a service on this computer or your local network (also allows plain http addresses). Leave it off for internet services.
+- `mentions` (Mentions that notify; one of `"none"` (Nobody), `"people"` (One person (<@U…>)), `"all"` (Everyone and groups too (<!channel>, <!here>)); default `"people"`): Slack only. Messages often repeat text other people wrote, such as an issue's title. Choose which mentions in them notify anyone. With the first two, a link always shows the address it goes to.
 
 It can't be a trigger; steps use it through actions and grants.
 
@@ -636,6 +641,7 @@ Settings (`config`):
 - `socketMode` (Live updates; true or false; default `true`): Hear about new messages the moment they're posted (needs the appToken secret). Off: Night Shift only checks channels at the regular interval, and mentions or reactions outside the watched channels are missed.
 - `lookbackHours` (Look back (hours); number, at least 1, at most 336; default `24`): How many hours back each check reads the watched channels for new threads and replies.
 - `notifyChannel` (Default notices channel; text): Optional. An action that calls send can name its own channel; this one is used when it doesn't, and by Send test message.
+- `mentions` (Mentions that notify; one of `"none"` (Nobody), `"people"` (One person (<@U…>)), `"all"` (Everyone and groups too (<!channel>, <!here>)); default `"people"`): Messages often repeat text other people wrote, such as an issue's title. Choose which mentions in them notify anyone. With the first two, a link always shows the address it goes to.
 
 Take in (a connector trigger's `query`). Checking it uses no AI:
 - `channels` (Channels; list of string): Channels to watch. The bot must be in each one to read it (in Slack: /invite @the app's name). Unless mentions, not mentioned or a reaction is set, every new thread in them becomes work. Leave it empty to watch no channel's history.
@@ -660,7 +666,7 @@ Runs a program or script of yours on each check and takes in the work items it p
 Secrets (set in the app after import, never in the file): `token` (Optional. A key or token the script needs. It reaches the script only through Secret environment settings.), `password` (Optional. A second secret the script needs, e.g. a password. It reaches the script only through Secret environment settings.).
 
 Settings (`config`):
-- `command` (Program; text; required): The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. A script file can't be started on its own (and on Windows neither can a .cmd or .bat file): choose the program that runs it, e.g. node or python, and put the script's path in Arguments. On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. Each work item is a JSON object with ref (a stable id, the same every time the item is printed), title, and optionally body (the description), url, version (change it when the item changes) and data (anything else). It may print every item every time: each ref becomes work only once. What it writes to its error output is only used to explain a failure. If it exits with an error, takes too long, or prints anything that isn't valid, nothing is taken in that time.
+- `command` (Program; text; required): The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. A script file can't be started on its own: choose the program that runs it, e.g. node or python, and put the script's path in Arguments. (On Windows a .cmd or .bat file works, if its arguments have none of " % ! ^ & | < >.) On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. Each work item is a JSON object with ref (a stable id, the same every time the item is printed), title, and optionally body (the description), url, version (change it when the item changes) and data (anything else). It may print every item every time: each ref becomes work only once. What it writes to its error output is only used to explain a failure. If it exits with an error, takes too long, or prints anything that isn't valid, nothing is taken in that time.
 - `args` (Arguments; list of string; default `[]`): The words passed to the program, one per entry, e.g. check-inbox.js. Leave it empty for none.
 - `cwd` (Run in folder; text): The folder the program runs in. Left empty, it runs in Night Shift's own folder.
 - `timeoutSec` (Time limit (seconds); whole number, at least 1, at most 3600; default `60`): How many seconds the program may take on each check. If it takes longer it is stopped and nothing is taken in that time.
@@ -2709,7 +2715,7 @@ pipelines:
 
 ### `sdlc-mergeable`: SDLC 4 Keep PRs mergeable
 
-Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks.
+Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks (three times at most), merges it, then watches the base branch's checks.
 
 Needs: An AI provider; A GitHub connection; A repo with its local checkout; Labels on the repo.
 
@@ -2723,10 +2729,10 @@ nightShift: 3
 sample:
   title: SDLC 4 Keep PRs mergeable
   summary: "Keeps the pull request up to date and passing, then merges it."
-  description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks, merges it, then watches the base branch's checks."
+  description: "Step 4 of the SDLC set. Follows each built pull request until it merges: brings it up to date, has AI resolve conflicts and fix failing checks (three tries each), re-runs flaky checks (three times at most), merges it, then watches the base branch's checks."
   team: development
   order: 73
-  version: 3
+  version: 4
   group: sdlc
   inputs:
     - id: github
@@ -2748,7 +2754,7 @@ sample:
 pipelines:
   - id: sdlc-mergeable
     name: SDLC 4 Keep PRs mergeable
-    description: "Issues at stage:built: follows the issue's PR (sdlc/issue-<n>) until it merges or closes. Brings it up to date (update_pr_branch), resolves conflicts and fixes failing checks with AI (3 tries each, then sdlc:needs-you), re-runs a flaky check once, turns on auto-merge (or merges when GitHub won't) unless the issue has review:code, then checks the base branch's checks on the merge commit. With PRs in several repos, it merges none until all can merge, and the issue's own last. Once merged it removes stage:built from the issue."
+    description: "Issues at stage:built: follows the issue's PR (sdlc/issue-<n>) until it merges or closes. Brings it up to date (update_pr_branch), resolves conflicts and fixes failing checks with AI (3 tries each, then sdlc:needs-you), re-runs a flaky check once (3 times per issue, then it gets a fix like any other), turns on auto-merge (or merges when GitHub won't) unless the issue has review:code, then checks the base branch's checks on the merge commit. With PRs in several repos, it merges none until all can merge, and the issue's own last. Once merged it removes stage:built from the issue."
     requirements:
       - { connector: "${github}", repo: "${repo}", label: "stage:built", color: "1d76db", description: "Issues built, with a pull request; SDLC 4 merges them" }
       - { connector: "${github}", repo: "${repo}", label: "stage:intent-ready", color: "1d76db", description: "Issues ready for a spec; SDLC 2 picks them up" }
@@ -2798,7 +2804,7 @@ pipelines:
         outputs: [ merged, closed, part closed, conflict, checks failed, behind, draft, ok ]
         function: watch-prs
         input: { repo: "{{data.repo}}", branch: "sdlc/issue-{{data.number}}", pr: "{{pr}}" }
-        save: { pr: ref, pr_url: url, pr_base: base, pr_repo: repo, pr_branch: branch, pr_progress: progress, merge_commit: mergeCommit }
+        save: { pr: ref, pr_url: url, pr_base: base, pr_repo: repo, pr_branch: branch, pr_progress: progress, pr_head: head, merge_commit: mergeCommit }
         everySec: 60
         x: 950
         y: 253
@@ -2878,6 +2884,17 @@ pipelines:
         tools: [ Read, Glob, Grep, Bash(gh pr checks:*), Bash(gh pr view:*), Bash(gh run list:*), Bash(gh run view:*), Bash(gh run rerun:*) ]
         x: 1285
         y: 296
+      - id: flaky-tries
+        name: Re-runs left?
+        kind: decision
+        description: Allows three re-runs of checks that look flaky per issue; after that a failure counts as a real one and gets a fix.
+        method: rule
+        rules:
+          - { if: visits('flaky-tries') <= 3, then: watch again }
+        else: too many
+        outputs: [ watch again, too many ]
+        x: 1620
+        y: 537
       - id: check-tries
         name: Check fixes left?
         kind: decision
@@ -2929,7 +2946,7 @@ pipelines:
         description: Waits five minutes, then reads the issue's labels again, so removing review:code lets the merge go ahead.
         waitSec: 300
         x: 1620
-        y: 605
+        y: 663
       - id: auto-merge
         name: Turn on auto-merge
         kind: action
@@ -2942,14 +2959,14 @@ pipelines:
         tool: enable_auto_merge
         input: { ref: "{{pr}}" }
         x: 1620
-        y: 731
+        y: 789
       - id: merge
         name: Merge the PR
         kind: action
-        description: Merges when GitHub says it can (checks and reviews the repo requires).
+        description: Merges when GitHub says it can (checks and reviews the repo requires), and only the commit Watch the PRs saw pass.
         connector: ${github}
         tool: merge_pr
-        input: { ref: "{{pr}}" }
+        input: { ref: "{{pr}}", sha: "{{pr_head}}" }
         x: 1900
         y: 778
       - id: ready
@@ -3150,7 +3167,9 @@ pipelines:
       - { from: open-more, output: done, to: settle }
       - { from: open-more, output: error, to: sub }
       - { from: watch, output: checks failed, to: diagnose }
-      - { from: diagnose, output: flaky, to: settle }
+      - { from: diagnose, output: flaky, to: flaky-tries }
+      - { from: flaky-tries, output: watch again, to: settle }
+      - { from: flaky-tries, output: too many, to: check-tries }
       - { from: diagnose, output: done, to: check-tries }
       - { from: check-tries, output: fix, to: fix-checks }
       - { from: check-tries, output: too many, to: stuck-label }

@@ -1,34 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { parse } from "yaml";
 import { cls } from "../../lib";
 import { GraphCanvas } from "./GraphCanvas";
 import { heightOf, W } from "./geometry";
-import { autoArrange } from "./layout";
 import { clampPan, pannable, previewScale, type PreviewView } from "./preview-pan";
 import { outputsOf, subsOf, type Pipeline, type Problem } from "./types";
 import type { Marks } from "./upgrade-diff";
 
-/** New pipeline's small drawing of what will be made, and the helpers that make a file drawable. */
+/** New pipeline's small drawing of what will be made. drawable.ts makes a file drawable. */
 
-/** The first pipeline in a pipeline file, drawn-ready (positions filled in), or null when it isn't one. */
-export function drawable(text: string): Pipeline | null {
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch {
-    return null;
-  }
-  const first = (doc as { pipelines?: unknown[] } | null)?.pipelines?.[0] as Partial<Pipeline> | undefined;
-  if (!first || typeof first !== "object") return null;
-  return arranged({ id: "preview", name: "", running: false, retries: [], ...first, triggers: first.triggers ?? [], steps: first.steps ?? [], edges: first.edges ?? [] } as Pipeline);
-}
-
-/** Boxes without a place get one from the auto-arrange. */
-export function arranged(p: Pipeline): Pipeline {
-  if (![...p.triggers, ...p.steps, ...subsOf(p)].some((b) => b.x === undefined || b.y === undefined)) return p;
-  const at = autoArrange(p);
-  return { ...p, triggers: p.triggers.map((t) => ({ ...t, ...(at[t.id] ?? {}) })), steps: p.steps.map((s) => ({ ...s, ...(at[s.id] ?? {}) })), ...(p.subpipelines ? { subpipelines: p.subpipelines.map((x) => ({ ...x, ...(at[x.id] ?? {}) })) } : {}) };
-}
+export { arranged, drawable } from "./drawable";
 
 /** The canvas's size, for shrinking it to fit. */
 function sizeOf(p: Pipeline) {

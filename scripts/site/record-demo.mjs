@@ -75,7 +75,7 @@ try {
     try { await call("app.status"); break; }
     catch (e) { if (n === 50) throw e; await page.waitForTimeout(200); }
   }
-  await call("provider.put", { config: { id: "demo-ai", name: "Demo AI (local)", type: "claude-code", config: { command: [process.execPath, path.join(root, "scripts", "site", "demo-provider.mjs")] }, isDefault: true } });
+  await call("provider.put", { config: { id: "demo-ai", name: "Demo AI (local)", type: "claude-code", config: { command: [process.execPath, path.join(root, "scripts", "site", "demo-provider.mjs")], passEnv: ["NIGHT_SHIFT_DEMO_*"] }, isDefault: true } });
   await call("project.put", { config: { id: "acme-bikes", name: "Acme Bikes demo" } });
   // Give the opening the populated Pipelines overview shown in the user's reference.
   // These are invented, stopped pipelines; the new organizer is still made by the Assistant.

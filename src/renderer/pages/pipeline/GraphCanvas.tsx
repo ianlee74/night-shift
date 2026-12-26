@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from "react";
 import { cls, useNow } from "../../lib";
+import { boxName, boxTowards, fitZoom, nextZoom, originOf, outline, PAD, pointAt, routeKey, scrollAfterZoom, ZOOMS } from "./canvas-view";
 import { countdown } from "./countdown";
 import { PILL_TONE, pillTip } from "./live-tip";
 import { boxHeight as heightOf, frameOf, HEAD, portIndex, portY, routeEdges, ROW, W } from "./geometry";
@@ -30,10 +31,13 @@ import "./graph.css";
  * Edit mode selects several boxes (Shift/Ctrl/⌘-click, or Shift-drag a rectangle on empty canvas) and
  * drags them as one, keeping their spacing (selection.ts); dragging a frame's border moves the
  * sub-pipeline's marker and every step in the frame. A drag reports once, on release (`onMoveMany`).
+ *
+ * With `onOpen` (the canvas page, not the small previews) it works from the keyboard too: one box is in
+ * the tab order, the arrow keys go to the box that way and Enter opens it. It also gets zoom buttons
+ * and an outline: the same boxes and lines as a list.
  */
 
 export { W };
-const PAD = 40;
 
 export type { Sel };
 
@@ -63,6 +67,8 @@ export interface CanvasProps {
   marks?: Marks;
   /** Each saved trigger's next check, drawn as a countdown above it. */
   clocks?: { triggers: Record<string, TriggerTimes>; running: boolean; paused: boolean };
+  /** Enter on a box, or its row in the outline: select it and go to its settings. Turns on the keyboard, zoom and outline. */
+  onOpen?(s: Sel): void;
 }
 
 /** The word on a box in an upgrade review, so the change doesn't rest on color alone. */
@@ -71,7 +77,7 @@ const DIFF_WORDS: Record<Mark, string> = { added: "New", changed: "Changed", rem
 const DRAG_TYPE = "application/x-ns-kind";
 const KINDS = new Set<string>([...STEP_KINDS.map((k) => k.kind), "trigger", "subpipeline"]);
 
-export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems, marks }: CanvasProps) {
+export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConnect, onDropKind, onNewSub, live, lines, flagged, clocks, liveItems, marks, onOpen }: CanvasProps) {
   const pill = (id: string, status: string, n: number | undefined, text: string, tone?: string) => {
     if (!n) return null;
     const label = `${n} ${text}`;
@@ -84,7 +90,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
   const all = boxes(pipeline);
   // A group drag: the boxes moving, the one grabbed (the others follow it by the same snapped step),
   // where its top-left is now, and (pressed on one of several selected) the box to select if it's only a click.
-  const [drag, setDrag] = useState<{ ids: string[]; grabbed: string; dx: number; dy: number; to: { x: number; y: number }; sx: number; sy: number; moved: boolean; collapse?: string } | null>(null);
+  const [drag, setDrag] = useState<{ ids: string[]; grabbed: string; dx: number; dy: number; to: { x: number; y: number }; sx: number; sy: number; moved: boolean; collapse?: string; origin: { ox: number; oy: number } } | null>(null);
   // A selection rectangle (Shift-drag on empty canvas), in canvas coordinates.
   const [band, setBand] = useState<{ x1: number; y1: number; x2: number; y2: number; sx: number; sy: number; moved: boolean } | null>(null);
   const [wire, setWire] = useState<{ from: string; output: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
@@ -95,6 +101,12 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
   // A line dropped on empty canvas: where, and the sub-pipelines it could go to.
   const [picker, setPicker] = useState<{ from: string; output?: string; x: number; y: number } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  /** The scroll position to take once a new zoom is drawn. */
+  const scrollTo = useRef<{ left: number; top: number } | null>(null);
+  const [listed, setListed] = useState(false);
+  /** The box the keyboard was last on. */
+  const [focused, setFocused] = useState<string | null>(null);
   const moves = drag?.moved ? moveBy(all, drag.ids, drag.grabbed, drag.to) : {};
   const at = (b: Box) => (moves[b.id] ? { ...b, ...moves[b.id] } : b);
   const kindOf = (id: string): Kind => (all.find((b) => b.id === id)?.trigger ? "trigger" : all.find((b) => b.id === id)?.marker ? "sub" : "step");
@@ -103,22 +115,23 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
   const subs = subsOf(pipeline);
   const subIds = new Set(subs.map((x) => x.id));
   // Lines to a sub-pipeline are hidden: their outputs show a tag instead.
-  const routes = routeEdges(
-    shown,
-    pipeline.edges.filter((e) => !subIds.has(e.to)),
-  );
+  const drawn = pipeline.edges.filter((e) => !subIds.has(e.to));
+  const routes = useMemo(() => routeEdges(shown, drawn), [routeKey(shown, drawn)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Lines into and out of a turned-off step are faint; a dotted bypass shows where its items go instead.
   const offIds = new Set(all.filter((b) => b.disabled).map((b) => b.id));
-  const byp = routeEdges(shown, bypasses(pipeline, all));
+  const passed = bypasses(pipeline, all);
+  const byp = useMemo(() => routeEdges(shown, passed), [routeKey(shown, passed)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Lines routed round the boxes can run past them, so they count toward the canvas's size too.
   const pts = [...routes, ...byp].flatMap((r) => r.curves.flat());
-  const minX = Math.min(0, ...shown.map((b) => b.x), ...pts.map((p) => p[0]));
-  const minY = Math.min(0, ...shown.map((b) => b.y), ...pts.map((p) => p[1]));
-  const ox = PAD - minX;
-  const oy = PAD - minY;
+  // Held still during a drag: worked out again from the box being dragged past the left or top edge,
+  // the drawing would slide under the pointer and send the box further at every move.
+  const { ox, oy } = drag?.origin ?? originOf(shown, pts);
   // Tags on outputs stick out right of their box: leave room for them.
-  const width = Math.max(800, ...shown.map((b) => b.x + W), ...pts.map((p) => p[0])) + ox + PAD + (subs.length ? 120 : 0);
-  const height = Math.max(400, ...shown.map((b) => b.y + heightOf(b)), ...pts.map((p) => p[1])) + oy + PAD;
+  const right = Math.max(0, ...shown.map((b) => b.x + W), ...pts.map((p) => p[0]));
+  const bottom = Math.max(0, ...shown.map((b) => b.y + heightOf(b)), ...pts.map((p) => p[1]));
+  const extra = ox + PAD + (subs.length ? 120 : 0);
+  const width = Math.max(800, right) + extra;
+  const height = Math.max(400, bottom) + oy + PAD;
   const byId = new Map(shown.map((b) => [b.id, b]));
   const subName = new Map(subs.map((x) => [x.id, x.name]));
   const flat = flatEdges(pipeline);
@@ -160,13 +173,14 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
   });
 
   const point = (e: { clientX: number; clientY: number }) => {
-    const r = ref.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left + ref.current!.scrollLeft - ox, y: e.clientY - r.top + ref.current!.scrollTop - oy };
+    const el = ref.current!;
+    const r = el.getBoundingClientRect();
+    return pointAt(e, { left: r.left, top: r.top, scrollLeft: el.scrollLeft, scrollTop: el.scrollTop }, { ox, oy }, zoom);
   };
 
   const startDrag = (b: Box, e: RPointerEvent, ids: string[], collapse?: string) => {
     const p = point(e);
-    setDrag({ ids, grabbed: b.id, dx: p.x - b.x, dy: p.y - b.y, to: { x: b.x, y: b.y }, sx: e.clientX, sy: e.clientY, moved: false, collapse });
+    setDrag({ ids, grabbed: b.id, dx: p.x - b.x, dy: p.y - b.y, to: { x: b.x, y: b.y }, sx: e.clientX, sy: e.clientY, moved: false, collapse, origin: { ox, oy } });
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
   const modifier = (e: RPointerEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
@@ -293,12 +307,76 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
     if (selId) ref.current?.querySelector(`[data-testid="node-${CSS.escape(selId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selId, all.length]);
 
+  // When the drawing grows to the left or up, scroll along, so what's on screen stays where it was.
+  const was = useRef({ ox, oy, zoom });
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const w = was.current;
+    was.current = { ox, oy, zoom };
+    if (scrollTo.current) {
+      el.scrollLeft = scrollTo.current.left;
+      el.scrollTop = scrollTo.current.top;
+      scrollTo.current = null;
+    } else if (w.zoom === zoom) {
+      if (w.ox !== ox) el.scrollLeft += (ox - w.ox) * zoom;
+      if (w.oy !== oy) el.scrollTop += (oy - w.oy) * zoom;
+    }
+  }, [ox, oy, zoom]);
+
+  /** Zooms keeping the point `at` (from the canvas's top left; left out: its middle) where it is. */
+  const zoomTo = (to: number, at?: { x: number; y: number }) => {
+    const el = ref.current!;
+    const c = at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 };
+    if (to === zoom) return;
+    scrollTo.current = { left: scrollAfterZoom(el.scrollLeft, c.x, zoom, to), top: scrollAfterZoom(el.scrollTop, c.y, zoom, to) };
+    setZoom(to);
+  };
+  const fit = () => {
+    const el = ref.current!;
+    const to = fitZoom({ w: right + extra, h: bottom + oy + PAD }, { w: el.clientWidth, h: el.clientHeight });
+    if (to === zoom) return el.scrollTo(0, 0);
+    scrollTo.current = { left: 0, top: 0 };
+    setZoom(to);
+  };
+  // Ctrl (or a trackpad's pinch, which arrives as Ctrl) and the wheel zoom at the pointer. React's own
+  // wheel listener can't stop the page from scrolling as well.
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e) => {
+    if (!onOpen || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    if (drag || wire || band || !e.deltaY) return;
+    const r = ref.current!.getBoundingClientRect();
+    const to = Math.min(ZOOMS.at(-1)!, Math.max(ZOOMS[0]!, zoom * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 300)));
+    zoomTo(Math.round(to * 100) / 100, { x: e.clientX - r.left, y: e.clientY - r.top });
+  };
+  useEffect(() => {
+    const el = ref.current!;
+    const on = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener("wheel", on, { passive: false });
+    return () => el.removeEventListener("wheel", on);
+  }, []);
+
+  /** The one box Tab stops at: the one last on, else the selected one, else the first. */
+  const stop = !onOpen ? null : ([focused, selId].find((id) => id && byId.has(id)) ?? boxTowards(shown, "", "Home"));
+  const boxKeys = (b: Box, e: KeyboardEvent<HTMLElement>) => {
+    // Not the keys of a button inside it (a sub-pipeline's tag), nor the ones that copy, undo or zoom.
+    if (!onOpen || e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      return onOpen({ kind: kindOf(b.id), id: b.id });
+    }
+    const to = boxTowards(shown, b.id, e.key);
+    if (!to && !e.key.startsWith("Arrow")) return;
+    e.preventDefault();
+    if (to) ref.current?.querySelector<HTMLElement>(`[data-testid="node-${CSS.escape(to)}"]`)?.focus();
+  };
+
   const edgeKey = (e: Edge) => `${e.from}:${e.output ?? ""}->${e.to}`;
   const selEdge = sel?.kind === "edge" ? edgeKey(sel.edge) : null;
 
-  return (
-    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setBand(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas">
-      <div className="gc-inner" style={{ width, height }}>
+  const canvas = (
+    <div className={cls("gc", mode, pan?.moved && "panning")} ref={ref} onPointerMove={move} onPointerUp={end} onPointerCancel={() => (setPan(null), setDrag(null), setBand(null), setWire(null))} onPointerDownCapture={(e) => e.button === 1 && (e.stopPropagation(), startPan(e))} onPointerDown={startPan} onMouseDown={(e) => e.button === 1 && e.preventDefault()} onDragOver={dragOver} onDragLeave={() => setGhost(null)} onDrop={drop} data-testid="graph-canvas" {...(onOpen ? { role: "group", "aria-label": "Pipeline canvas. The arrow keys move between the boxes; Enter opens one." } : {})}>
+      <div className="gc-inner" style={{ width, height, ...(zoom !== 1 ? { zoom } : {}) }}>
         {frames.map((f) => (
           <div
             key={f.id}
@@ -381,6 +459,16 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
               data-node={b.id}
               data-testid={`node-${b.id}`}
               onPointerDown={(e) => pressBox(b, e)}
+              {...(onOpen
+                ? {
+                    role: "button",
+                    "aria-label": boxName(b, { problem: flagged?.has(b.id), counts: mode === "live" ? counts : undefined }),
+                    "aria-current": isSel || undefined,
+                    tabIndex: b.id === stop ? 0 : -1,
+                    onFocus: () => setFocused(b.id),
+                    onKeyDown: (e: KeyboardEvent<HTMLElement>) => boxKeys(b, e),
+                  }
+                : {})}
             >
               {marks?.boxes[b.id] && (
                 <span className={`gc-diff ${marks.boxes[b.id]}`} data-testid={`diff-${b.id}`}>
@@ -449,6 +537,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                             style={{ ["--c" as string]: c }}
                             title={`"${o || "items"}" goes to sub-pipeline ${subName.get(e.to)}. Click to show where.`}
                             onPointerDown={(ev) => (ev.stopPropagation(), setPicker(null), onSelect({ kind: "sub", id: e.to }))}
+                            tabIndex={onOpen ? -1 : undefined}
                             data-testid={`tag-${b.id}-${o || "out"}-${e.to}`}
                           >
                             {subName.get(e.to)}
@@ -480,6 +569,51 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
           </div>
         )}
       </div>
+    </div>
+  );
+  if (!onOpen) return canvas;
+  return (
+    <div className="gc-wrap">
+      {canvas}
+      <div className="gc-tools" role="group" aria-label="View">
+        <button className="small" onClick={() => zoomTo(nextZoom(zoom, -1))} disabled={nextZoom(zoom, -1) === zoom} aria-label="Zoom out" title="Zoom out" data-testid="zoom-out">
+          −
+        </button>
+        <button className="small gc-zoom" onClick={() => zoomTo(1)} aria-label={`Zoom: ${Math.round(zoom * 100)}%. Back to 100%`} title="Back to 100%" data-testid="zoom-reset">
+          {Math.round(zoom * 100)}%
+        </button>
+        <button className="small" onClick={() => zoomTo(nextZoom(zoom, 1))} disabled={nextZoom(zoom, 1) === zoom} aria-label="Zoom in" title="Zoom in" data-testid="zoom-in">
+          +
+        </button>
+        <button className="small" onClick={fit} title="Show the whole pipeline" data-testid="zoom-fit">
+          Fit
+        </button>
+        <button className="small" onClick={() => setListed(!listed)} aria-expanded={listed} title="The boxes and where their lines go, as a list" data-testid="outline-open">
+          Outline
+        </button>
+      </div>
+      {listed && (
+        <nav className="gc-outline" aria-label="Outline" data-testid="outline" onKeyDown={(e) => e.key === "Escape" && (e.preventDefault(), setListed(false))}>
+          <ol>
+            {outline(pipeline, all).map((r) => (
+              <li key={r.id}>
+                <button className="link" aria-current={selected.has(r.id) || undefined} onClick={() => onOpen({ kind: kindOf(r.id), id: r.id })} data-testid={`outline-${r.id}`}>
+                  {boxName(r.box, { problem: flagged?.has(r.id), counts: mode === "live" ? live?.[r.id] : undefined })}
+                </button>
+                {r.goes.length > 0 && (
+                  <ul>
+                    {r.goes.map((g) => (
+                      <li key={g.output}>
+                        {g.output ? `${g.output}: ` : ""}goes to {g.to.join(", ")}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
     </div>
   );
 }

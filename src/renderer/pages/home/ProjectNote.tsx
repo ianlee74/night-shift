@@ -62,7 +62,7 @@ export function useProjectTotals(rows: GridRow[] | null | undefined): ScopedTota
   const project = useProject();
   // "Done today" has no cell in the grid; the usage summary counts finished items for a project.
   const now = useNow(60_000);
-  const done = useCall<UsageSummary>(project.id ? "usage.summary" : null, { from: now - DAY, to: now + DAY, by: "pipeline", project: project.id }, ["work.changed", "app.ready"]);
+  const done = useCall<UsageSummary>(project.id ? "usage.summary" : null, { from: now - DAY, to: now + DAY, by: "pipeline", project: project.id }, ["work.changed", "app.ready"], 0, { keep: project.id ?? "" });
   if (!project.id) return null;
   const t: ScopedTotals = { active: 0, needsYou: 0, failed24h: 0, done24h: done.data?.totals.completed ?? null };
   for (const r of rows ?? []) {

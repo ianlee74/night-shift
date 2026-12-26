@@ -1,21 +1,23 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { groupByRef, parseRefQuery } from "../../shared/reference";
 import { PAGE, mergeRows, nextShown, pageOf, wantMore } from "./work/paging";
-import { STAGE_LABELS } from "../../shared/ui";
 import { Empty, Err } from "../components";
-import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, when, type Nav } from "../lib";
-import { ProjectNote, ProjectTag, useProjectLabel } from "./home/ProjectNote";
-import { Inspector, StageBadge } from "./work/Inspector";
-import { ApprovalGroup, approvalGroups } from "./work/needs";
+import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, LIVE, when } from "../lib";
+import { ProjectNote, useProjectLabel } from "./home/ProjectNote";
+import { Inspector } from "./work/Inspector";
+import { StageBadge } from "./work/StageBadge";
+import { ApprovalGroup, approvalGroups, groupKey } from "./work/needs";
 import { AskCard } from "./work/AskCard";
 import { ranFor, refTotals } from "./work/totals";
 import { FINAL, type LedgerExtra, type Need, type PipelineLite, type WorkItem } from "./work/types";
-import { CHIPS, chipFor, defaultChip, needsInView, type Chip } from "./work/chips";
+import { allLoaded, CHIPS, chipCount, chipFor, defaultChip, needsInView, stageOfChip, type Chip } from "./work/chips";
+import { columnsFor, leadColumns } from "./work/columns";
+import { LedgerRow } from "./work/LedgerRow";
 import "./work/work.css";
 
 /**
  * Work: one screen for everything the pipelines are doing. A dense ledger of work items on the
- * left (filter chips, a text filter, pipeline and stage), and the selected item's inspector on the
+ * left (filter chips, a text filter and pipeline), and the selected item's inspector on the
  * right: what waits on you, its path and step runs, events, AI calls, links and raw record. Needs
  * you is this screen opened on a filter. With a project chosen in the side menu the ledger
  * lists that project's work only; an item opened by its id still opens, whatever its project.
@@ -25,15 +27,16 @@ import "./work/work.css";
 export { AskCard, StageBadge };
 export type { AskCardData } from "./work/types";
 
-const STAGES = ["running", "needs_you", "done", "failed", "cancelled"];
-
-const stageFor = (nav: Pick<Nav, "params">) => (nav.params.stage && !["needs_you", "failed", "done"].includes(nav.params.stage) ? nav.params.stage : "");
+const DAY = 86_400_000;
+/** The most items asked for at once when a list isn't loaded a page at a time. */
+const MOST = 500;
 
 export function Work() {
   const nav = useNav();
   const project = useProject();
   const [chip, setChip] = useState<Chip | null>(() => chipFor(nav));
-  const [stage, setStage] = useState(() => stageFor(nav));
+  /** Only items that changed in the last 24 hours: what Home's figures count. */
+  const [recent, setRecent] = useState(nav.params.recent === "1");
   const [picked, setPipeline] = useState(nav.params.pipeline ?? "");
   // A pipeline outside the chosen project isn't on offer, so it isn't a filter either.
   const pipeline = picked && project.has(picked) ? picked : "";
@@ -49,7 +52,7 @@ export function Work() {
     if (first.current === navKey) return;
     first.current = navKey;
     setChip(chipFor(nav));
-    setStage(stageFor(nav));
+    setRecent(nav.params.recent === "1");
     setPipeline(nav.params.pipeline ?? "");
     setShown(PAGE);
     if (nav.params.id) setSelected(Number(nav.params.id) || null);
@@ -69,16 +72,23 @@ export function Work() {
   const refOn = refQuery !== null;
   // The ledger loads PAGE items at a time: one more than shown, to know whether there is more to load as the user scrolls.
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => setShown(PAGE), [pipeline, project.id]);
+  useEffect(() => setShown(PAGE), [pipeline, project.id, chip]);
   const [byRef, setByRef] = useState(() => localStorage.getItem("work.groupByRef") === "1");
   useEffect(() => localStorage.setItem("work.groupByRef", byRef ? "1" : "0"), [byRef]);
   const scope = { pipeline: pipeline || undefined, project: project.id ?? undefined, ref: refArg };
-  const list = useCall<WorkItem[]>("work.list", { ...scope, limit: shown + 1 });
-  const activeList = useCall<WorkItem[]>("work.list", { ...scope, active: true, limit: 500 });
+  // Items still active are all loaded, always. The others are asked for by stage, so the engine finds
+  // the failed ones however far back they are, and only when the open chip lists any.
+  const stage = stageOfChip(chip);
+  const paged = chip !== null && !allLoaded(chip);
+  const about = { ...scope, stage: stage ?? undefined };
+  const keep = JSON.stringify(about);
+  const limit = recent ? MOST : shown + 1;
+  const list = useCall<WorkItem[]>(paged ? "work.list" : null, { ...about, limit }, LIVE, 0, { keep });
+  const activeList = useCall<WorkItem[]>("work.list", { ...scope, active: true, limit: MOST });
   const needs = useCall<Need[]>("needs.list", {});
   // Step and cost columns come from an extra command; without it the ledger shows the rest.
-  const extra = useCall<LedgerExtra[]>("work.ledger", { ...scope, limit: shown + 1 });
-  const activeExtra = useCall<LedgerExtra[]>("work.ledger", { ...scope, active: true, limit: 500 });
+  const extra = useCall<LedgerExtra[]>(paged ? "work.ledger" : null, { ...about, limit }, LIVE, 0, { keep });
+  const activeExtra = useCall<LedgerExtra[]>(stage ? null : "work.ledger", { ...scope, active: true, limit: MOST });
   const now = useNow();
 
   const names = useMemo(() => new Map((pipelines.data ?? []).map((p) => [p.id, p.name])), [pipelines.data]);
@@ -93,7 +103,7 @@ export function Work() {
   const needIds = useMemo(() => new Set(openNeeds.map((n) => n.work_id)), [openNeeds]);
 
   const inProject = (data: WorkItem[] | null) => (project.id ? (data ?? []).filter((w) => project.has(w.pipeline)) : (data ?? []));
-  const page = useMemo(() => pageOf(list.data, shown), [list.data, shown]);
+  const page = useMemo(() => pageOf(list.data, limit === MOST ? MOST : shown), [list.data, limit, shown]);
   // Items past the loaded page that still wait on you get a row made from their question. Active items
   // older than the page are merged in too, so they stay under the Active, Running and Waiting chips
   // however far back they are; they don't count toward whether there is more to load.
@@ -116,28 +126,42 @@ export function Work() {
         return w.stage === "failed";
       case "done":
         return w.stage === "done";
+      case "cancelled":
+        return w.stage === "cancelled";
     }
   };
   const counts = Object.fromEntries(CHIPS.map((c) => [c.id, items.filter((w) => match(c.id, w)).length])) as Record<Chip, number>;
+  const badge = (c: Chip) => chipCount(c, chip === c, counts[c], page.more);
   const text = refOn ? "" : q.trim().toLowerCase();
   // With all projects shown, a row names its pipeline's project, so the text filter finds it too.
   const projectLabel = useProjectLabel();
   const rows = items.filter(
-    (w) => match(chip ?? "all", w) && (!stage || w.stage === stage) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${w.ref?.label ?? ""} ${w.ref?.full ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
+    (w) => match(chip ?? "all", w) && (!recent || w.updatedAt >= now - DAY) && (!text || `#${w.id} ${w.title} ${w.type ?? ""} ${w.ref?.label ?? ""} ${w.ref?.full ?? ""} ${names.get(w.pipeline) ?? w.pipeline} ${projectLabel(w.pipeline) ?? ""} ${extras.get(w.id)?.worker ?? ""}`.toLowerCase().includes(text)),
   );
   // Group by ref: each source reference's items together (newest group first), oldest item first in each.
   if (byRef) rows.splice(0, rows.length, ...groupByRef(rows));
   const groups = chip === "needs" ? approvalGroups(openNeeds) : [];
-  const hasExtra = !!extra.data;
+  const hasExtra = !!(extra.data ?? activeExtra.data);
+  /** Whether the rows on screen are in: an older engine error keeps the last ones. */
+  const ready = chip !== null && (paged ? !!list.data : !!activeList.data);
 
   const box = useRef<HTMLDivElement>(null);
   const tabId = rows.some((w) => w.id === cursor) ? cursor : (rows[0]?.id ?? null);
-  const open = (id: number) => {
+  const open = useCallback((id: number) => {
     setSelected(id);
     setCursor(id);
     // A click anywhere on the row leaves focus on its title, so the arrow keys carry on from there.
     box.current?.querySelector<HTMLButtonElement>(`button[data-row="${id}"]`)?.focus();
-  };
+  }, []);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const cols = columnsFor(width, hasExtra);
   const reloadAll = () => (void list.reload(), void activeList.reload(), void needs.reload(), void extra.reload(), void activeExtra.reload());
   // Scrolling near the end of the list loads the next page. The page scrolls in the shell's `.main`.
   const endRef = useRef<HTMLDivElement>(null);
@@ -152,9 +176,12 @@ export function Work() {
     io.observe(el);
     return () => io.disconnect();
   }, []);
+  // Typed text is looked for in what's loaded. Going on through the whole history for it is the owner's
+  // choice (Look further back): each page is another round of queries that may find nothing.
+  const auto = paged && !text && !recent;
   useEffect(() => {
-    if (wantMore({ nearEnd, loading: list.loading, loaded: list.data?.length ?? null, shown })) setShown(nextShown(shown));
-  }, [nearEnd, list.data, list.loading, shown]);
+    if (auto && wantMore({ nearEnd, loading: list.loading, loaded: list.data?.length ?? null, shown })) setShown(nextShown(shown));
+  }, [auto, nearEnd, list.data, list.loading, shown]);
 
   /** Up and down move the highlighted row; Enter (or Space) on its title opens it. */
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -181,10 +208,10 @@ export function Work() {
           {CHIPS.map((c) => (
             <button key={c.id} className={cls("wk-chip", chip !== null && chip === c.id && "on")} aria-pressed={chip === c.id} title={c.hint} onClick={() => setChip(c.id)} data-testid={`work-filter-${c.id}`}>
               {c.label}
-              {c.id !== "all" && (
+              {badge(c.id) !== null && (
                 <>
                   {" "}
-                  <span className={cls("mono", c.id === "needs" && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{counts[c.id]}</span>
+                  <span className={cls("mono", c.id === "needs" && counts[c.id] > 0 && "warn-text", c.id === "failed" && counts[c.id] > 0 && "bad")}>{badge(c.id)}</span>
                 </>
               )}
             </button>
@@ -206,17 +233,11 @@ export function Work() {
                 ))}
             </select>
           </label>
-          <label>
-            <span className="dim small">Stage</span>
-            <select value={stage} onChange={(e) => setStage(e.target.value)} data-testid="work-stage">
-              <option value="">Any</option>
-              {STAGES.map((s) => (
-                <option key={s} value={s}>
-                  {STAGE_LABELS[s] ?? s}
-                </option>
-              ))}
-            </select>
-          </label>
+          {recent && (
+            <button onClick={() => setRecent(false)} title="Show older ones too" data-testid="work-recent">
+              Last 24 hours ✕
+            </button>
+          )}
           <label title="Show each source reference's items together, such as one GitHub issue's items across pipelines">
             <input type="checkbox" checked={byRef} onChange={(e) => setByRef(e.target.checked)} data-testid="work-group-ref" />
             <span className="dim small">Group by ref</span>
@@ -225,14 +246,14 @@ export function Work() {
             {rows.length} shown
           </span>
         </div>
-        <Err error={list.error ?? needs.error} />
+        <Err error={list.error ?? activeList.error ?? needs.error} />
 
         {groups.map((g) => (
-          <ApprovalGroup key={g.map((n) => n.id).join(",")} needs={g} now={now} onDone={reloadAll} onOpen={open} />
+          <ApprovalGroup key={groupKey(g[0]!)} needs={g} now={now} onDone={reloadAll} onOpen={open} />
         ))}
 
         <div className="wk-scroll" data-testid="work-list" ref={box} onKeyDown={onKey}>
-          {!list.data || chip === null ? (
+          {!ready ? (
             <p className="dim">Loading…</p>
           ) : !rows.length ? (
             <Empty>{chip === "needs" ? "Nothing needs you right now." : refOn ? "No work has that reference." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
@@ -241,15 +262,15 @@ export function Work() {
               <thead>
                 <tr>
                   <th>#</th>
-                  <th title="The number or tag it has in its source: issue or PR number, release tag, ticket id">Ref</th>
+                  {cols.ref && <th title="The number or tag it has in its source: issue or PR number, release tag, ticket id">Ref</th>}
                   <th>Title</th>
                   <th>Pipeline</th>
                   <th>Stage</th>
-                  {hasExtra && <th title="The step it is at, or the last one it ran">Step</th>}
+                  {cols.step && <th title="The step it is at, or the last one it ran">Step</th>}
                   <th className="num" title="Time in its current state">
                     Age
                   </th>
-                  {hasExtra && (
+                  {cols.runTime && (
                     <th className="num" title="How long its steps have run, added up (time waiting on you or on a timer doesn't count)">
                       Run time
                     </th>
@@ -273,15 +294,15 @@ export function Work() {
                     <Fragment key={w.id}>
                       {head && (
                         <tr className="wk-group" data-testid={`work-group-${key}`}>
-                          {/* With the ledger the label spans #, Ref, Title, Pipeline, Stage, Step and Age (7); Run time and Cost follow. */}
-                          <td colSpan={hasExtra ? 7 : 6}>
+                          {/* The label spans every column before Run time and Cost. */}
+                          <td colSpan={leadColumns(cols)}>
                             <span className="mono">{w.ref?.label ?? key}</span>{" "}
                             <span className="dim small">
                               {w.ref?.full && w.ref.full !== w.ref.label ? `${w.ref.full} · ` : ""}
                               {size} item{size === 1 ? "" : "s"}
                             </span>
                           </td>
-                          {hasExtra && t && (
+                          {cols.runTime && t && (
                             <td
                               className="num mono"
                               data-testid={`work-group-runtime-${key}`}
@@ -305,61 +326,34 @@ export function Work() {
                           )}
                         </tr>
                       )}
-                    <tr className={cls(w.id === selected && "sel", w.id === tabId && "cur")} onClick={() => open(w.id)} data-testid={`work-row-${w.id}`}>
-                      <td className="mono dim">{w.id}</td>
-                      <td className="mono wk-ref" title={w.ref?.full} data-testid={`work-ref-${w.id}`}>
-                        {w.ref &&
-                          (w.ref.url ? (
-                            <a href={w.ref.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-                              {w.ref.label}
-                            </a>
-                          ) : (
-                            w.ref.label
-                          ))}
-                      </td>
-                      <td className="wk-title">
-                        <button
-                          className="link"
-                          data-row={w.id}
-                          tabIndex={w.id === tabId ? 0 : -1}
-                          aria-current={w.id === selected ? "true" : undefined}
-                          title={w.reason ?? undefined}
-                          onFocus={() => setCursor(w.id)}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            open(w.id);
-                          }}
-                        >
-                          {w.title || `#${w.id}`}
-                        </button>
-                        {w.type && <span className="dim small mono"> {w.type}</span>}
-                      </td>
-                      <td className="wk-soft">
-                        {names.get(w.pipeline) ?? w.pipeline}
-                        <ProjectTag pipeline={w.pipeline} />
-                      </td>
-                      <td>
-                        <StageMark stage={w.stage} running={w.running} asked={needIds.has(w.id)} />
-                      </td>
-                      {hasExtra && (
-                        <td className="mono wk-soft" title={x?.model ? `Latest model: ${x.model}` : undefined}>
-                          {x?.worker ?? ""}
-                        </td>
-                      )}
-                      <td className="num mono wk-soft" title={`In this stage since ${when(w.stageSince ?? w.updatedAt)}; created ${when(w.createdAt)}`}>
-                        {age(now - (w.stageSince ?? w.updatedAt))}
-                      </td>
-                      {hasExtra && (
-                        <td className="num mono wk-soft" data-testid={`work-runtime-${w.id}`} title={x?.runningSince?.length ? "Running now" : undefined}>
-                          {x && (x.runMs || x.runningSince?.length) ? age(ranFor(x, now)) : ""}
-                        </td>
-                      )}
-                      {hasExtra && (
-                        <td className="num mono" title={x?.calls ? `${x.calls} AI call${x.calls === 1 ? "" : "s"}` : "No AI calls"}>
-                          {x?.calls ? money(x.costUsd) : ""}
-                        </td>
-                      )}
-                    </tr>
+                      <LedgerRow
+                        {...cols}
+                        id={w.id}
+                        title={w.title}
+                        type={w.type}
+                        reason={w.reason}
+                        refLabel={w.ref?.label}
+                        refFull={w.ref?.full}
+                        refUrl={w.ref?.url}
+                        pipeline={w.pipeline}
+                        pipelineName={names.get(w.pipeline) ?? w.pipeline}
+                        stage={w.stage}
+                        running={w.running}
+                        asked={needIds.has(w.id)}
+                        selected={w.id === selected}
+                        current={w.id === tabId}
+                        extra={hasExtra}
+                        worker={x?.worker ?? ""}
+                        model={x?.model ?? null}
+                        age={age(now - (w.stageSince ?? w.updatedAt))}
+                        ageTitle={`In this stage since ${when(w.stageSince ?? w.updatedAt)}; created ${when(w.createdAt)}`}
+                        ran={x && (x.runMs || x.runningSince?.length) ? age(ranFor(x, now)) : ""}
+                        ranNow={!!x?.runningSince?.length}
+                        cost={x?.calls ? money(x.costUsd) : ""}
+                        calls={x?.calls ?? 0}
+                        onOpen={open}
+                        onCursor={setCursor}
+                      />
                     </Fragment>
                   );
                 })}
@@ -368,6 +362,14 @@ export function Work() {
           )}
           <div className="wk-end dim small" ref={endRef} data-testid="work-end">
             {list.loading && shown > PAGE && <span role="status">Loading…</span>}
+            {paged && text && page.more && !list.loading && (
+              <div className="wk-more">
+                Looked through the newest {page.rows.length}.
+                <button className="link" onClick={() => setShown(shown + 4 * PAGE)} data-testid="work-further">
+                  Look further back
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -397,19 +399,7 @@ export function Work() {
   );
 }
 
-/** A stage in the ledger: a dot and its name, coloured by whether it runs, waits on you or failed. */
 /** The key items are grouped by: their source reference, case ignored; none for items without one. */
 function refKey(w: WorkItem): string | null {
   return w.ref?.full ? w.ref.full.toLowerCase() : null;
-}
-
-function StageMark({ stage, running, asked }: { stage: string; running: boolean; asked: boolean }) {
-  const tone = stage === "failed" ? "bad" : stage === "needs_you" || asked ? "warn" : running ? "run" : stage === "done" ? "ok" : "";
-  return (
-    <span className={cls("wk-stage", tone)}>
-      <span className="wk-dot" aria-hidden="true" />
-      {STAGE_LABELS[stage] ?? stage}
-      {running && stage !== "running" ? " · running" : ""}
-    </span>
-  );
 }

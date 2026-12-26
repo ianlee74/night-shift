@@ -21,6 +21,10 @@ export const DESCRIBE_SYSTEM =
 const empty = (s: Step) => !s.description?.trim();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
+/** Whether missing descriptions are written by themselves, after a save and every ten minutes. */
+const AUTO_KEY = "describe.auto";
+export const describesItself = (e: Engine) => e.store.setting(AUTO_KEY, true);
+
 /** What the AI is told about the steps (never `input`, `config`, scripts, item data or secrets). */
 export function buildDescribePrompt(p: PipelineConfig, steps: Step[]): string {
   const nameOf = (id: string) => p.steps.find((s) => s.id === id)?.name ?? p.triggers.find((t) => t.id === id)?.name ?? id;
@@ -78,7 +82,7 @@ export class StepDescriber {
 
   /** A pipeline was saved: describe its empty steps in a few seconds. */
   queue(id: string) {
-    if (this.stopped) return;
+    if (this.stopped || !describesItself(this.e)) return;
     const old = this.timers.get(id);
     if (old) clearTimeout(old);
     const t = setTimeout(() => {
@@ -189,6 +193,20 @@ export class StepDescriber {
 export function describeCommands(d: { engine: Engine; describer: StepDescriber }): CommandTable {
   const s = d.engine.store;
   return {
+    "describe.settings": {
+      access: "read",
+      summary: "Whether AI writes missing step descriptions by itself, after a save and every ten minutes: {auto}.",
+      run: () => ({ auto: describesItself(d.engine) }),
+    },
+    "describe.set": {
+      access: "write",
+      summary: 'Turns writing missing step descriptions by itself on or off: {"auto": false}. Off, only pipeline.describe does it.',
+      run: (a: { auto?: boolean }) => {
+        s.setSetting(AUTO_KEY, a?.auto !== false);
+        if (a?.auto !== false) d.describer.sweep();
+        return { auto: describesItself(d.engine) };
+      },
+    },
     "pipeline.describe": {
       access: "write",
       summary: "Writes the missing step descriptions with AI: {id} or {all: true}. Fills empty descriptions only. Returns {pipelines: [{id, filled, skipped?}]}.",

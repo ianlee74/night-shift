@@ -76,7 +76,7 @@ live branch is at.
   stops it).
 - **Test items** run even while the pipeline is stopped, and **stop before every action** until
   you let them go on, so trying a pipeline never writes anything by surprise.
-- **Pause all** (top right of each page) stops new steps everywhere; steps already running finish. With a
+- **Pause all** (top right of each page, while a pipeline is running) stops new steps everywhere; steps already running finish. With a
   project chosen you can pause just that project. It differs from **Pause all listed** on the
   Pipelines page, which pauses each listed pipeline on its own (like pressing each row's **Pause**);
   the header's **Pause all** leaves the pipelines' own pauses alone, and its Resume doesn't lift them.
@@ -161,7 +161,8 @@ project (a check mark on the current one), then **Manage projects…** or **Add 
 opens Projects (with the New project form when there are none). Use the arrow keys, **Enter** to pick and **Esc** to close. With a
 project chosen, its name also shows after the page title, for example "Work · Acme". Under the
 avatar are Home, Projects, Work, Pipelines and Spend; Settings and Help sit at the bottom. The open section
-is highlighted. On Work, an amber count shows how many items are waiting for you.
+is highlighted. On Work, an amber count shows how many items are waiting for you (with a project
+chosen, that project's).
 Above Settings, **AI limits** shows each Claude Code or Codex subscription account, and each TypeSafe.ai
 account's prepaid credit, as a coloured dot (green under 70% used, amber from 70%, red from 90%, black
 when the limit is reached or the credit is used up; grey with no reading yet). It shows
@@ -195,9 +196,8 @@ project, pipeline, connection and setting, as
 newest. Secrets (`secrets.json`) aren't copied. If a backup fails, it is logged and the update
 still installs. To go back after a bad update:
 
-1. Quit Night Shift. If an update is waiting it installs on quit, so restore after it finishes, or
-   first turn **Update automatically** off (Settings → App) and restore before the update is
-   downloaded.
+1. Quit Night Shift. If an update is waiting it installs on quit, so first turn **Update
+   automatically** off (Settings → App), or restore after it finishes.
 2. To go back to an older version, install that version's `Night-Shift-Setup.exe` from the
    project's Releases page. Pick the backup whose file name has the same version.
 3. In the Night Shift folder, move `night-shift.db` aside and delete `night-shift.db-wal` and
@@ -214,14 +214,19 @@ again). With **Update automatically** on, **Later** doesn't stop the update: it 
 when nothing is running or when Night Shift quits. When Night Shift started minimized at sign-in,
 it asks when you open the window.
 
+**If the engine can't start** (a damaged database, say), Night Shift tries a few times, waiting longer
+each time, then says why and offers **Try again**, **Open the logs folder** (`host.log` has the
+details) and **Quit**. To put a backup back, see the steps above.
+
 ### First run
 
-With no providers and no pipelines, Home shows **Three things before the first shift**. Above them,
-**AI programs on this computer** lists Claude Code and Codex: a green check with the version when
+Until a pipeline has run for the first time, Home shows **Four steps to the first shift**, with a tick on
+each one that is done. Until there is an AI provider, there is also, above them,
+**AI programs on this computer**, which lists Claude Code and Codex: a green check with the version when
 it is installed, or "Not installed" with the install steps and an **Install instructions** link.
 Both are optional (an API key alone works), but agent runs on the Anthropic API need Claude Code.
 **Check again** looks again, also finding a program you installed since Night Shift started (the
-same check as `ns programs --fresh`). The three things:
+same check as `ns programs --fresh`). The four steps:
 
 1. **Choose an AI provider** → **Set up a provider** (Settings → AI → Accounts & models). Claude Code or Codex
    signed in on this computer (your Claude or ChatGPT subscription), or an API key for Claude Code,
@@ -235,6 +240,8 @@ same check as `ns programs --fresh`). The three things:
    The quickest way to see Night Shift work is the **Folder summarizer** sample (`folder-summarizer`):
    it needs only an AI provider and a folder on this computer, and it shows an AI step and an
    Ask me with no other account.
+4. **Run it** → **Open Pipelines**: open the pipeline and press **Test item…** to see it work on one
+   item, stopping before every action, then press **Start**.
 
 ### A safe way to bring a pipeline up
 
@@ -244,7 +251,7 @@ same check as `ns programs --fresh`). The three things:
 3. Press **Test item…**, pick the trigger, type a sample **Title** and **Body**, and **Run it**.
    The item runs on its own and stops before every action. On its Work page, read what each step
    did, and press **Let it go on** when an action is right.
-4. If it shows **Not reviewed** (a sample, a copy or an upgrade), press **Mark reviewed** once you have
+4. If it shows **Not reviewed** (a sample, a copy, an import or an upgrade), press **Mark reviewed** once you have
    been through its steps: until then **Start** is off. Press **Start**. The pipeline now watches its
    triggers and runs real items.
 5. For extra care, set **Pause before this step** on a step: real items stop there until you let
@@ -256,8 +263,8 @@ same check as `ns programs --fresh`). The three things:
 
 Home (the **Overview** view) is the at-a-glance page.
 
-- **Totals:** "N active", "N need you", "N failed today" (each opens Work filtered) and "N done
-  today".
+- **Totals:** "N active", "N need you", "N failed in 24 hours" and "N done in 24 hours". Each opens
+  Work filtered to those items.
 - **Needs attention:** problems grouped by cause, each with one action:
   - system problems: a provider that needs to **Sign in**, a missing key, a trigger that can't be
     read, a usage limit, a model that disappeared, a budget past its warning level;
@@ -291,16 +298,20 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
 ### Finding work
 
 - Filter chips: **All**, **Active**, **Needs you**, **Running** (a step is running for it now),
-  **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**.
+  **Waiting** (active, but queued, held, paused or waiting a while), **Failed**, **Done**,
+  **Cancelled**. **Failed**, **Done** and **Cancelled** find those items however old they are.
 - The list loads the newest 25 items, and 25 more each time you scroll near its end, until
   there are no older ones. Items still active or waiting on you are always listed, however old.
-  **All** has no count, because the list doesn't know how many items there are in total. The
-  other chips' counts, **Stage** and the count beside the search ("N shown") work on the items
-  loaded so far. With a project chosen, only its pipelines' items are loaded.
+  When a filter hides everything loaded so far, **Look further back** loads older items. **All** has
+  no count, because the list doesn't know how many items there are in total. **Failed**, **Done** and
+  **Cancelled** show a count only while chosen, with a plus ("25+") when there are more to load. With
+  a project chosen, only its pipelines' items are loaded.
+- Opened from Home's failed or done total, the list is limited to the last day: **Last 24 hours ✕**
+  beside the search lifts that.
 - The search box matches title, id, reference, kind and step in the rows the page has loaded. Type `ref:1234` to find work by its reference instead: it matches exactly (`1234`
   or `#1234` finds issue or PR 1234, `ref:v1.2.3` a release tag, `ref:owner/repo#1234` the full
   reference), never a Night Shift id, and it searches all history, including items that link to
-  that reference. **Pipeline** and **Stage** dropdowns narrow further.
+  that reference. The **Pipeline** dropdown narrows further.
 - **Group by ref** puts each source reference's items together under a heading row, such as one
   GitHub issue's items across several pipelines: oldest item first in a group, groups in the
   order of their newest item. The heading shows the reference and how many items it has, and,
@@ -316,7 +327,8 @@ that asks for a filter or an item (from Home, the Assistant or a pipeline) opens
   test items), **Title**, **Pipeline**, **Stage**, **Step** (the step it is at, or the last one
   it ran), **Age** (time in its current state), **Run time** (how long its steps have run, added
   up; it keeps counting while a step runs, and time waiting on you or on a timer doesn't count) and
-  **Cost** (what its AI calls have cost so far).
+  **Cost** (what its AI calls have cost so far). When the list is narrow, as it is beside an open
+  item, it leaves out the columns that don't fit; **Stage** always shows.
 - Keys: Up and Down move, Home and End jump, Enter or Space opens.
 
 ### An item's page
@@ -349,7 +361,8 @@ shows **Let it go on**.
 
 **Actions:**
 
-- **Research:** on every item (highlighted when it is Failed or Needs you). Opens the Assistant in a
+- **Research:** on every item (highlighted when it has Failed; on an item that waits for you, its
+  answer is the highlighted button). Opens the Assistant in a
   new conversation and runs `/research` for this item: one AI call that looks into the item and the
   problems it ran into and says what to do (see [The Assistant](#the-assistant)). The conversation
   starts with a summary of the item that links to it and to its source.
@@ -362,7 +375,8 @@ shows **Let it go on**.
   **Note for the step** is optional and is sent to an AI Work step when it resumes its session. The
   dialog also shows problems: errors in the current pipeline (they stop it), a step the current
   pipeline no longer has (its session and worktree won't be picked up), a worktree that is gone and
-  was never pushed (the work in it is lost), and actions that already ran and may write again. It
+  was never pushed (the work in it is lost), and actions that already ran and may write again. It is
+  refused while a step of the item is running, and for an item still waiting for **Take it**. It
   keeps its worktree, sessions, fields and links. Steps from the start step on run again, so an
   action that writes (a comment, a pull request) may write again. A done or cancelled item can't
   be retried from a step: use **Run again**. It is also refused while you have its session open or
@@ -386,7 +400,10 @@ shows **Let it go on**.
   issue (its search ran just before the issue was closed) doesn't take it in; one you reopen later on
   purpose is taken as usual. Then, if its pipeline has a **When cancelled** path (see
   [Sub-pipelines](#sub-pipelines)), its actions run, one after another: taking a lock label off the
-  issue, say, or unassigning you. What they do isn't undone.
+  issue, say, or unassigning you. What they do isn't undone. If Night Shift stops in the middle of a
+  cancel, the rest of it (the undo, the When cancelled steps, being picked up again) carries on at the
+  next start. A When cancelled step that was running then isn't repeated, because it may have happened:
+  the timeline says so.
 
   The dialog's title is **Cancel #**_id_**?**, with the source (the issue's type and number, such as
   **Feature #331**), the item's title and its pipeline under it. It asks one question, **Should
@@ -403,12 +420,13 @@ shows **Let it go on**.
   Under the question, **What cancelling does** lists the steps in order: stopping the running
   step, what will be undone, the items cancelled with it, and the When cancelled actions. Below
   that are **Check these yourself** (what can't be reversed automatically) and the kept items.
-  **Keep running** closes the dialog and changes nothing; **Cancel #**_id_ cancels it. Typing
+  **Keep running** (**Leave it as it is** on a failed item) closes the dialog and changes nothing;
+  **Cancel #**_id_ cancels it. Typing
   `/cancel <work id>` in the Assistant (or just `/cancel` with the item open) shows the same
   question and plan in a card, with **Keep running** and **Cancel #**_id_; Esc keeps it, and
   Ctrl+Enter doesn't cancel, so you click. `ns work cancel 42 --retry` or `--never` answers the
   question from the command line; with neither, it isn't taken in again while its source is
-  unchanged, and `--again` runs it again at once (see **Run again**). When the item pushed commits to a **shared branch** that  because both choices undo work. When the item pushed commits to a **shared branch** that
+  unchanged, and `--again` runs it again at once (see **Run again**). When the item pushed commits to a **shared branch** that
   another item made (see [Shared branches](#shared-branches)), those commits are kept: the dialog
   shows them folded away, with a **Revert them** box. Ticked, Night Shift pushes a revert commit for each
   of them (newest first, never forcing); merge commits are left alone, and a revert that conflicts
@@ -422,12 +440,12 @@ shows **Let it go on**.
 - **Run again:** (refused while the pipeline, Night Shift or its project is paused) on a done, cancelled or failed item. Starts it over as a new item from the same source
   (title, body, data; fields taken afresh by its trigger), run by the pipeline **as it is now**, not
   the version the old run was pinned to, so a step you have fixed since takes effect. The old item
-  is kept; both items' timelines name the other, and later changes at the source go to the new one.
+  is kept, and a link to the new one shows once it's made; both items' timelines name the other, and later changes at the source go to the new one.
   If its trigger has **On a rerun, hide what the last run posted**, the old item's comments on the
   issue are hidden first.
   **Retry**, by contrast, carries on the same run with the pipeline version it started with, and
   **Retry from…** carries on the same item (keeping its worktree and sessions) from a step you pick.
-- **Undo again:** on a cancelled item whose undo steps failed.
+- **Undo again:** on a cancelled item whose undo steps failed. Not while its undo is still running.
 
 **Tabs:**
 
@@ -473,7 +491,7 @@ Everything waiting for you, across pipelines:
   **Open in browser** for a link. Close it with Esc or ✕. A step that asks multiple-choice
   questions shows each as option buttons, plus **Other…** for your own answer; when the step
   says to, it goes on by itself once every question is answered, after a 5 second countdown you
-  can stop with **Wait** (it pauses while you type). The output buttons stay, for going on early
+  can stop with **Wait** (it pauses while you type, and starts over while the card isn't in view). The output buttons stay, for going on early
   or choosing another way. When the Ask me
   follows an AI Work agent run it also has:
   - **Launch preview** / **Stop preview:** runs the step's preview command (for example a dev
@@ -498,8 +516,9 @@ Everything waiting for you, across pipelines:
 - **A step asks:** a module function's question. Answer it, or reject it with a note.
 - **Approval:** a module function proposing writes. Each proposed action is listed (connector,
   tool, input). **Approve** runs each once and the step goes on; reject sends your note back.
-  Several approvals from the same step with the same tools can be ticked and approved together
-  (**Approve selected**).
+  Several approvals from the same step with the same tools can be ticked (**Select all**, **Select
+  none**) and approved together (**Approve selected**). One that arrives while you're looking isn't
+  ticked for you: "N new, not selected" says so.
 
 ## Pipelines
 
@@ -521,7 +540,9 @@ the top. Nothing is made until the last button, so **Cancel**, Esc or **← Back
 what the main button does. The **← Back**, **Cancel** and **Next** buttons stay at the bottom of the
 window while the step scrolls. Every guided setup (the connector guides and the Slack guide too)
 has the same **Cancel** button at the bottom, beside **← Back**; it closes the guide, and anything
-already saved stays. Errors show in the wizard, which stays open.
+already saved stays. Errors show in the wizard, which stays open. If you close it part way (or leave it
+to set up a connection), your answers are kept until you quit the app: the next **New pipeline** offers
+**Continue where I left off** and **Start over**.
 
 1. **Project** asks **Which project is it for?** and shows each project by its icon (or initials)
    and name. The project you are looking at is picked to start with. **A new project** asks for
@@ -536,7 +557,9 @@ already saved stays. Errors show in the wizard, which stays open.
    **Preview** draws what will be made: it shrinks to fit, hides labels when it is too small to
    read, and has **Expand** / **Shrink** and **Hide** / **Show** buttons. A drawing bigger than
    its box can be dragged with the mouse (or moved with the arrow keys) to see the rest, and
-   hovering over a trigger or step shows its description.
+   hovering over a trigger or step shows its description. A file that is still being typed is drawn
+   as far as it goes, with what was left out. If the check behind the preview fails, the reason shows
+   with **Try again**.
 4. **Review** starts with **Review every step before you start it**: once started, a pipeline acts
    for you in the places you connected, so open it and go through every step (what it watches for,
    what the AI is told to do, and what it changes or sends). It arrives **stopped**. Then it lists
@@ -580,7 +603,7 @@ The starting points:
     **Connections** (each connection it uses, and **An AI provider** with the names of its AI
     steps), **Where it works** (the repo, with the access its connection's account needs on it,
     the local checkout, folders and channels), **Labels on the repo** and **Issue types** (each
-    one the pipeline uses, with what it is for; **Setup…** on the pipeline's canvas checks them
+    one the pipeline uses, with what it is for; **More ▾ → Setup…** on the pipeline's canvas checks them
     after it is made and can create the missing labels), and **Settings with a default** (such
     as **Label that starts it**, which starts as the sample has it). A sample with nothing to
     gather says "Nothing: it can be added as it is.";
@@ -757,8 +780,9 @@ The starting points:
       and remove `sdlc:needs-you` from the issue.
     - `sdlc-mergeable` (**SDLC 4 Keep PRs mergeable**): issues at `stage:built`. It finds the
       issue's pull request (from `sdlc/issue-<n>`) and watches it until it merges or closes: brings it up to date, has an AI resolve conflicts and fix failing
-      checks (three tries each, then it asks you; **try again** gives it three more), re-runs a flaky check once, marks a draft
-      ready, and turns on auto-merge or merges it, unless the issue has `review:code`. With pull requests in
+      checks (three tries each, then it asks you; **try again** gives it three more), re-runs a flaky check once
+      (**Re-runs left?** stops that after three in all; from then on it is fixed like any other), marks a draft
+      ready, and turns on auto-merge or merges it (only the commit it saw pass), unless the issue has `review:code`. With pull requests in
       several repos, it merges none until all can merge, and the issue's own repo last; if one is closed, or
       a later one can't merge, it stops and asks you, saying which have merged. After the merge
       it removes `stage:built` from the issue, waits for the base branch's checks, and marks the issue `sdlc:needs-you` and asks you if they
@@ -794,10 +818,14 @@ The starting points:
   the side panel and the new pipeline opens on its canvas. There is no Review step. See [Designing a
   pipeline with the Assistant](#designing-a-pipeline-with-the-assistant).
 - **Start empty:** a blank canvas. Details asks for a **Name** (the id is made from it, shown
-  under it); then Review and **Create pipeline**. Lay it out on the canvas.
+  under it, with a number on the end when another pipeline has it); then Review and **Create
+  pipeline**. Lay it out on the canvas.
 - **Import a file:** a pipeline file (YAML). Details has the file chooser and a box to paste it
   in; **Check it** shows what it would make and any problems, then Review has **Import, stopped**.
-  The result lists what it made and the secrets to set, with **Open it**.
+  The result lists what it made, any program its connections would start (nothing starts until you
+  approve it, see [Connections that start a program](#connections-that-start-a-program)) and the
+  secrets to set, with **Open it**. The pipeline is marked **Not reviewed**: look it over, then
+  press **Mark reviewed** before you start it.
 - **Copy a pipeline:** pick **Pipeline to copy** (any pipeline, from any project, listed by
   project), optionally a **Name**, then **Create pipeline**. The copy goes in the project picked first, with
   a new id. It has the same triggers, steps, lines and connections, but none of the source's items
@@ -896,7 +924,7 @@ When a newer version of that sample comes with an update of Night Shift:
    (its row in Pipelines and Home too), and **Resume** stays off. **Mark reviewed** resumes it. If you
    had paused it yourself before the upgrade, it stays paused after **Mark reviewed**; if you stop it
    meanwhile, it stays stopped. A stopped pipeline can't be started until it is marked reviewed.
-   **Versions…** has a new build and **Versions…** has a new build with **How** = **Upgraded** and the note
+   **Versions…** has a new build with **How** = **Upgraded** and the note
    "Upgraded from <sample> version 1 to 2". **Restore…** on the build before it rolls the upgrade
    back, and brings the update notice back too.
 
@@ -937,9 +965,10 @@ newer one.
 The top bar has **← Pipelines**, the name, the project the pipeline belongs to (its icon or
 initials and its name, whichever project is chosen in the side menu; **No project** when it has
 none), Running or Stopped, the **Live** and **Edit** modes,
-**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
+**Start**/**Stop** and **Pause**/**Resume** (Live; on a paused pipeline the button is yellow and reads Resume; Pause is disabled while the pipeline is stopped), **↶** and **↷** (undo and redo), **Save** and **Discard** (Edit), **Test item…**, **AI Analysis**
 (asks the Assistant to analyse the pipeline's runs and suggest improvements; see
-[AI Analysis](#ai-analysis)), **File…** and
+[AI Analysis](#ai-analysis)), **Documentation** (on a pipeline made from a sample that has it) and
+**More ▾**, a menu with **Setup…**, **Versions…**, **File…** and
 **Delete…** (the pipeline goes; its items and their history stay in Work, and unfinished ones wait: cancel those you don't need (they're still undone: see **Cancel…** under [Work](#work)). A file with a deleted pipeline's id can be imported again, but not into another project while it has unfinished items). In Live, a strip of totals sits under the bar (see [Live](#live)).
 While you edit, the project shown is the one picked in the **Project** field, even before you
 save.
@@ -973,11 +1002,18 @@ updates** connected, a folder with **Watch for changes** on) shows no countdown,
 
 When a pipeline is bigger than the window, drag an empty part of the canvas to move around it
 (or drag with the middle mouse button anywhere on it); the scroll bars and mouse wheel work too.
-Clicking an empty part without dragging clears the selection.
+Clicking an empty part without dragging clears the selection. In the canvas's corner, **−** and **+**
+zoom out and in, the percentage goes back to 100%, and **Fit** shows the whole pipeline; **Ctrl** (or
+**⌘**) with the mouse wheel zooms at the pointer.
+
+**With the keyboard:** Tab to the canvas, then use the arrow keys to go from box to box (**Home** and
+**End** for the first and last) and **Enter** or the space bar to open one in the inspector.
+**Outline** lists every trigger, step and sub-pipeline with where its lines go; pick one to go to it.
+Screen readers read each box's name, kind and state.
 
 #### Live
 
-Under the top bar, Live shows the pipeline's totals: **N active** (split into **running**, **waiting** and **need you**) and **N done today** and **N failed today** (the last 24 hours). They count items, not branches, so an item split across several steps counts once; Active matches **In flight** on Home. Click a count to open Work (or Needs you) filtered to this pipeline.
+Under the top bar, Live shows the pipeline's totals: **N active** (split into **running**, **waiting** and **need you**) and **N done in 24 hours** and **N failed in 24 hours**. They count items, not branches, so an item split across several steps counts once; Active matches **In flight** on Home. Click a count to open Work (or Needs you) filtered to this pipeline.
 
 Live shows where items are now: counts on each step (running in green, waiting in green with a slow pulse, paused and needs you in amber) and on
 each line. The waiting count in the totals strip uses the same pulsing green. With reduced motion turned on in your system, it doesn't pulse and has a dashed outline instead. Hover a count over a step to see which items are there: each item's number and
@@ -990,7 +1026,14 @@ has **Let N paused items go on**. With nothing selected, the side panel shows th
 #### Edit
 
 Edit changes a draft; nothing is saved until **Save**, which checks the graph first.
-**Discard** drops the draft.
+**↶** (**Ctrl+Z**, **⌘Z** on a Mac) undoes the last change and **↷** (**Ctrl+Y**, or **⇧⌘Z**) puts it
+back; what you type in one go is one change. In a text field the keys undo the typing there.
+**Discard** drops the whole draft, once you confirm it. Leaving the page, closing the window or
+restarting for an update with unsaved changes asks first.
+
+If the pipeline was saved somewhere else while you were editing (in another window, by the Assistant
+or with `ns`), **Save** saves nothing yet. It lists what changed there and asks: **Keep editing**,
+**Load theirs** (drops your changes) or **Save mine anyway** (theirs stays in **Versions…**).
 
 - **Add:** the **Add** panel on the left of the canvas lists every kind with a line on what it
   does, in five groups: **Start** (**Trigger**), **Decide** (**Decide**, **Ask me**), **Do**
@@ -1000,7 +1043,7 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   its top-left corner where you let go (snapped to a 10px grid). A dashed outline shows where it
   will land. The new box is selected. The **«** button folds the panel to a strip of symbols (hover
   one for its name and what it does), and **»** opens it again; Night Shift remembers which you
-  chose. The panel only shows in Edit.
+  chose. In a narrow window it starts folded, to leave room for the canvas. The panel only shows in Edit.
 - **Move** a box by dragging it from anywhere on it except its output dots (dragging a dot draws a line). A click without dragging only selects it.
 - **Select several** with **Shift-click** or **Ctrl-click** (**⌘-click** on a Mac), which adds a
   box or takes it out, or by **Shift-dragging** a rectangle on an empty part of the canvas: every
@@ -1008,6 +1051,8 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   relative to each other, and the move is one change to the draft. The inspector shows
   **N boxes selected**, their names, **Copy N boxes**, **Cut N boxes** and
   **Delete N boxes**. A plain drag on empty canvas still scrolls it.
+- **Delete** the selected boxes with **Delete** (or **Backspace**), which asks first, or with **Delete
+  step** in the inspector. Their lines go too. Undo brings them back.
 - **Copy and paste** boxes with **Ctrl+C** and **Ctrl+V** (**⌘C** and **⌘V** on a Mac), or
   **Ctrl+X** (**⌘X**) to cut. This works for one box or a selection, in Edit. Lines between the
   copied boxes come too; lines to boxes you didn't copy don't. Copying a sub-pipeline's marker
@@ -1022,22 +1067,23 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   in the same items once saved. Connections, tools and functions are pasted as written: if the
   pipeline's project doesn't have them, the problems list says so.
 
-  It all goes into the draft: **Discard** undoes it. In a text field, the keys copy and paste
+  It all goes into the draft, as one change to undo. In a text field, the keys copy and paste
   text as usual. What's copied is plain text (JSON) on the clipboard, so it can be shared and
   pasted on another computer.
 - **Auto-arrange** (at the bottom of the Add panel) lays every box out for you: in columns left to right
   the way the lines run, each column ordered so as few lines cross as it can, and each box lined up
   with the outputs that lead to it, so a chain of steps sits in a straight row, a step's branches
   spread evenly either side of it, and lines run straight where they can. A line that skips a column gets a gap of its own, and lines that
-  loop back go round the boxes. It changes only where the boxes are, in the draft: **Discard**
-  undoes it, **Save** keeps it. Each sub-pipeline gets a band of its own below the main flow, with
+  loop back go round the boxes. It changes only where the boxes are, in the draft: undo
+  puts them back, **Save** keeps it. Each sub-pipeline gets a band of its own below the main flow, with
   space round its frame, and columns are spaced so the tags on outputs don't reach the next column.
 - **Draw a line** by dragging from an output's dot onto a step, or onto a sub-pipeline's marker to
   send the output there. Let go on an empty part of the canvas and a small menu, **Send to a
   sub-pipeline**, lists the sub-pipelines and **New sub-pipeline…**. Select a line to see it or
   delete it: press **Delete** (or **Backspace**) while it is selected, or use **Delete line** in
-  the inspector. **Discard** brings it back.
-- **Edit a step or trigger** in the inspector on the right: **Name**, **Id** and **Description** first, then its settings by kind (below), **Fields it
+  the inspector. Undo brings it back.
+- **Edit a step or trigger** in the inspector on the right (drag its left edge to make it wider or
+  narrower; double-click the edge for its usual width): **Name**, **Id** and **Description** first, then its settings by kind (below), **Fields it
   writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
   **Turn off this step** (not on Ask me or Join; see [Turning a step off](#turning-a-step-off)),
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
@@ -1055,8 +1101,9 @@ Edit changes a draft; nothing is saved until **Save**, which checks the graph fi
   version analysis or flag a preset as changed. The AI is sent the step's name, kind, prompt,
   question, rules, outputs and neighbours, never its `input`, `config`, scripts, item data or secrets.
   The samples come with descriptions written (for triggers too), and the Assistant writes one for
-  each step it makes. A trigger's **Description** is a field in its inspector; its text is for people, and changing it doesn't change the graph.
-- **Rename** a step or trigger by changing its **Id**: its lines and an Ask me step's chat step follow. `visits('old-id')` and `source == 'old-id'` in rules do not, so fix them by hand. Ids must be unique. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
+  each step it makes. To have AI write them only when you ask, turn off **Write missing step
+  descriptions** in Settings → AI; `ns pipeline describe` still does it. A trigger's **Description** is a field in its inspector; its text is for people, and changing it doesn't change the graph.
+- **Rename** a step or trigger by changing its **Id**: its lines, an Ask me step's chat step, and `visits('old-id')` and `source == 'old-id'` in rules follow. An id another box has is refused. Renaming one of a step's outputs keeps its lines too. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
 - The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project**,
   **Most items at once** (see [How many items at once](#how-many-items-at-once)) and
   **Retries (seconds before each)**.
@@ -1114,7 +1161,7 @@ a **Remind me** sub-pipeline, for example.
   the path and goes on the item's timeline, and nothing it makes is undone. A pipeline has at most
   one. The Cancel dialog lists its steps under **What cancelling does**, and each run shows on the
   timeline as **When cancelled:** *step* **→** *output*. It runs with the pipeline as it is now, so
-  one you add also covers items already running. The SDLC samples use it to take off
+  one you add also covers items already running. For a test item it isn't run. The SDLC samples use it to take off
   `sdlc:running` and `sdlc:needs-you` and unassign you.
 
 ### Versions
@@ -1127,7 +1174,7 @@ say "Pipeline version 1.2.17".
   lines, retries, names, **Most items at once** and box positions all count. Saving with no change,
   and Start, Stop and Pause, make no build. Importing a pipeline, copying one, restoring a version
   and [upgrading it to a newer sample version](#sample-updates) save one too. A build number never resets, so a label is unique within a pipeline.
-- **Major** and **minor** are raised by hand: **Versions…** on the canvas bar, then **Raise minor**
+- **Major** and **minor** are raised by hand: **More ▾ → Versions…** on the canvas bar, then **Raise minor**
   (`1.2.17` → `1.3.18`) or **Raise major** (`1.3.18` → `2.0.19`), with an optional **Note** (up to 200
   characters). A raise makes a new build at once with the same settings, and new items start on it.
   Later saves keep the major and minor.
@@ -1190,7 +1237,7 @@ changes), even while the pipeline is stopped, and stops before every action unti
 
 #### Setup
 
-**Setup…** (between **AI Analysis** and **Versions…**) opens "<pipeline>: setup": what the pipeline
+**Setup…** (under **More ▾** on the canvas bar) opens "<pipeline>: setup": what the pipeline
 needs to find already set up on its code host, and whether it is there. Night Shift works the list
 out from the pipeline, and you can add to it in the file (see
 [Requirements: what a pipeline needs set up](#requirements-what-a-pipeline-needs-set-up)). With
@@ -1231,7 +1278,7 @@ unsaved changes it checks the draft and says "Checking your unsaved changes."
 
 #### Documentation
 
-**Documentation** (between **Versions…** and **File…**) shows on a pipeline made from a sample that has
+**Documentation** (on the canvas bar, before **More ▾**) shows on a pipeline made from a sample that has
 documentation; for now, that is the seven SDLC samples. It opens the same window as on the sample's page
 in **New pipeline**. It describes the sample as it comes with Night Shift, not changes you made to your
 pipeline. Night Shift recognizes the sample by the pipeline's steps, so pipelines you added
@@ -1240,7 +1287,7 @@ sample's steps are left (a step whose id you changed counts as gone).
 
 #### File
 
-**File…** shows the pipeline as a file, with the connections it uses: **Copy** or **Save as a
+**File…** (under **More ▾**) shows the pipeline as a file, with the connections it uses: **Copy** or **Save as a
 file**. Secrets are never written to it. It is the saved pipeline, without unsaved changes.
 
 ## Configuring pipelines in depth
@@ -1366,6 +1413,8 @@ checked by Night Shift, never run as code: comparisons (`==`, `!=`, `<`, `>`…)
 `contains`, `matches`, `and`, `or`, `not`, and `visits('step')`, `len`, `lower`, `upper`,
 `exists`, `now`, `age`, `days`, `hours`, `minutes`. For example `severity in ['high', 'critical']`,
 `title contains 'urgent' and not draft`, `visits('implement') < 3`, `age(created_at) > days(3)`.
+`matches` takes a regular expression. One that runs for more than a tenth of a second on a text is
+stopped, and the rule fails with a message: a repeat inside a repeat, like `(a+)+`, is the usual cause.
 
 ### Triggers
 
@@ -1424,7 +1473,8 @@ change it:
 - each condition, with **Not** where GitHub allows it, **Done** and **Remove**. Labels are typed or
   picked from the repo's labels (**From the repo:**); several labels in one condition mean any of
   them. Dates can be *in the last* N days or weeks, *more than … ago*, *since*, *before* or
-  *between*; numbers *more than*, *at least*, *fewer than*, *at most* or *exactly*.
+  *between*; numbers *more than*, *at least*, *fewer than*, *at most* or *exactly*. One that has no
+  value yet ends in **…** and isn't part of the search until you fill it in.
 
 **+ Add a condition** lists every search option the connection's host understands, by group, each
 with the qualifier it writes. For GitHub:
@@ -1604,7 +1654,8 @@ Times are the machine's local time. A day a month doesn't have (31 in April, 29 
 February) is skipped that month, not moved: use **Last** for the end of every month. **In months**
 without a day of the month runs on every day of those months, so for once a year pick a day of the
 month too. If Night Shift was closed when one or more runs fell due, the trigger runs once when it
-starts again, not once per missed run.
+starts again, not once per missed run. If the connection it reads can't be reached at its time, it is
+tried again after a minute, then less often (up to every 15 minutes), until it can.
 
 - Without a tool, each firing makes one item, titled by **Item title** (`title`).
 - With a read **tool** of a connection (**Connection to read**, **Read tool**, **Input**: a form of
@@ -1614,7 +1665,8 @@ starts again, not once per missed run.
   **Save from each result** (`save`) copies values onto the item.
 - **Key** (`key`, a template over the result row such as `{{number}}` or `{{html_url}}`; **Item title**
   reads the result row the same way): one open item per key, so the same thing is never
-  worked on twice at once. When a key comes up again after its item ended, `repeat` decides:
+  worked on twice at once. A result with nothing for the key is left out, and Home says so. When a key
+  comes up again after its item ended, `repeat` decides:
   - **Make a new item after a cooldown** (`cooldown`, after `cooldownMin` minutes, default 60);
   - **Ask me** (`needs-you`): the new item waits in Needs you for Run or Skip.
 
@@ -1724,7 +1776,9 @@ threshold, any choice of way. In a pipeline file it is `kind: decision`.
 - **Code** (`code`): a **Function** from an installed module, or a **Script (.mjs)** file. It gets
   the **Fields it reads** (`reads`) and returns an output and fields. A script runs in a separate,
   sandboxed process: it reads the fields on stdin and prints `{output, fields}`, may read only its
-  own file, gets no environment but `PATH`, and is stopped after `timeoutSec` (default 30).
+  own file, has no network and none of the app's environment, and is stopped after `timeoutSec`
+  (default 30). The file must be on this computer, not on a network share; a path that isn't full is
+  looked for in the Night Shift home.
 
 There is no separate if or gate step: a rule Decide step is the gate.
 
@@ -1782,7 +1836,9 @@ is `kind: build`. **Mode** (`mode`):
   `all`; `plugin:skill` and `plugin` also work when only one marketplace has a plugin of that
   name. With none, the step gets no plugin skills.
   - Only the skills picked are loaded: each run gets a copy of the plugin holding just those
-    skills, without the plugin's hooks, MCP servers, LSP servers, agents, commands or settings.
+    skills and the plugin's folders of scripts and references (`scripts`, `lib`, `assets` and the
+    like, and any the skill names), without its hooks, MCP servers, LSP servers, agents, commands,
+    programs (`bin`) or settings.
   - A skill uses only the tools the step allows. If its instructions run `npm` or a script, list
     that command in **Tools it may use**.
   - Only **Claude Code** accounts can use skills so far. A step with skills runs only on a job
@@ -1880,7 +1936,8 @@ An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rule
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
 a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
-branch deleted, a folder write restored). That includes a change whose answer never came back, or that
+branch deleted, a folder write restored). A file someone has changed since is left as it is, and so is a
+branch that got newer commits than the item's own; the timeline says so. That includes a change whose answer never came back, or that
 Night Shift was stopped in the middle of: an edit, an assignment, a pull request, a pushed branch.
 What can't be undone (a sent email, a merged pull request, a label removed) is listed in the Cancel
 dialog and, after the cancel, on the timeline as **Not undone**.
@@ -1959,7 +2016,8 @@ Windows notification, and, if set in Settings → App → **Also message me**, a
   `→ <answer>`, one block per question, followed by your note.
 - **When every question is answered, go on by** (`goOn`): one of the step's outputs. Once every
   question has an answer the card shows "Going on by **<output>** in 5 s" with **Wait**. The
-  countdown starts again after each change and pauses while you type in the card. **Wait** stops
+  countdown starts again after each change, pauses while you type in the card, and starts over while
+  the card isn't in view (scrolled away, or the window hidden or behind). **Wait** stops
   it until you change an answer. Without it, nothing goes on by itself; you press an output
   button, and the answers given so far go with it.
 
@@ -1976,7 +2034,8 @@ before it goes out: wire `changes` back to the AI Work step, `approved` on to th
 - **Join** waits for branches and goes on as one. **Waits for** (`join`): **The branches still
   running** (`active`, the default) or **Every incoming line** (`all`); in `all` mode, when a branch
   can no longer arrive because it went another way, the Join takes its `incomplete` output instead of
-  `done`.
+  `done`. When every branch of an item waits at Joins that lead to each other, none can go on: it comes
+  to Needs you, where `done` goes on with the lines that arrived. The checker warns about such Joins.
 - **If a branch fails** (`onFailure`): **Stop the others** (`stop`, the default) or **Let the others
   finish** (`continue`). See [When a branch into a Join fails](#when-a-branch-into-a-join-fails).
 - **Wait** delays the item: **Wait (seconds)** (`waitSec`), or **Or until** (`until`) a time or a
@@ -2027,13 +2086,16 @@ Branches that don't lead to that Join carry on either way.
 - **Loops are allowed:** a rework loop (Ask me `changes` → AI Work), or a Decide step that runs again.
   Night Shift counts each step's **visits** in a run, and a rule Decide step reads them to end a loop:
   `visits('implement') < 3` → `again`, otherwise → `visit limit exceeded`, drawn to an Ask me.
-  There are no built-in loop caps; you design the limit.
+  There are no built-in loop caps; you design the limit. The checker warns about a loop with AI in it
+  that no Ask me and no `visits()` rule can end.
 
 ### How many items at once
 
 **Most items at once** (`maxItems`, with nothing selected on the canvas) is the most items one
 pipeline works on at the same time. Left empty, there is no limit. Items
 taken in beyond it wait before their next step, oldest first, and their page says "Waiting its turn".
+An item that needs you, or that waits for a worktree or branch another item holds, gives its place to
+the next one.
 
 A GitHub trigger's **Sort** sets the order items are taken in. With **Most items at once**, items
 there is no room for stay at GitHub and are sorted again at every check, so a new urgent issue is taken
@@ -2116,7 +2178,8 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
   with its (new) prompt and your note. If you pick an earlier step, the item's branches are replaced
   by one new branch there. A step whose id was renamed starts fresh (no session or worktree carried
   over), and fields a changed earlier step would now write may be missing. Rules see the old visit
-  counts. Steps after the start step run again, so actions that write may write twice.
+  counts. Steps after the start step run again, so actions that write may write twice. A branch waiting
+  at a step the pipeline no longer has is ended.
 
 ### AI steps: prompts, grants and models
 
@@ -2177,7 +2240,9 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
   worktree this way may end with no change and goes on (it doesn't come to Needs you). With no
   repos in the project, the pipeline check reports an error and such steps fail.
 - **Clean-up:** the worktree is removed when the item is done or cancelled; one with uncommitted
-  work is kept and noted on the timeline. Files git ignores (build output, caches) don't count as
+  work is kept and noted on the timeline. Links in it to folders elsewhere (a `node_modules` that points
+  at your checkout, say) are taken away without touching what they point to. Commits that were never
+  pushed stay on their local branch, and a retry goes on from them instead of starting over. Files git ignores (build output, caches) don't count as
   uncommitted work and go with it, read-only ones and long paths too. The item's empty folders go too (its folder in the data
   folder's `workspaces`, and the emptied `<item>-<step>` folder in a project's worktree folder);
   a folder that holds files, such as a scratch folder with notes in it, is kept. Night Shift also
@@ -2196,6 +2261,9 @@ An AI Work step with **Agent run in a workspace** and **A git worktree of a repo
 git workspace (or a worktree the project required) in the item, never forcing. It writes `branch`, `head`, `repo` and `base` for the next steps, such
 as **Open pull requests** or an action calling `create_pr` with `head: "{{branch}}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
+Your repo's own git hooks don't run when Night Shift itself commits, merges or pushes, or in an AI step
+whose only shell commands are git ones, since an agent may have changed them. Have checks you rely on (tests, linting) run in the repo's CI, or as shell commands
+of the agent. Files kept with Git LFS are uploaded all the same.
 When the branch has no commits its base doesn't have (you chose **Go on with no change**, or a
 worktree the project required changed nothing), there's nothing to push or open a pull request
 for: `git-push` pushes nothing, the timeline says "nothing to push", and that branch of the item
@@ -2273,7 +2341,13 @@ with fields, such as `sdlc/issue-{{data.number}}`:
 span several repos (see Monitor above). **Merging** is a
 `merge_pr` action; put an Ask me before it to approve each merge. `merge_pr` merges only when
 the host allows it (checks, reviews and Azure DevOps branch policies as the repo requires), never a
-draft, and only into the default branch.
+draft, and only into the default branch. It then deletes the pull request's branch, unless that is in a
+fork or has newer commits.
+
+**Only the commit you checked.** `merge_pr` and `approve_pr` take an optional `sha`: the head commit the
+check was about, at least its first 7 characters (`head` from `get_pr` or **Watch the pull requests**, saved
+in a field). If someone pushed since, nothing is approved or merged and the step takes its `error` output.
+`delete_branch` takes `sha` too, and keeps a branch that has moved on (`{deleted: null, kept, head}`).
 
 ### GitHub sign-in
 
@@ -2382,7 +2456,8 @@ Results use GitHub's values on both: a pull request's `state` is `OPEN`, `MERGED
 `CHANGES_REQUESTED` or `REVIEW_REQUIRED` (Azure DevOps: from reviewer votes). An issue's `state` is
 `open` or `closed`. `list_comments` and `pr_reviews` give `{comments, withheld}` and `{reviews, withheld}` on both: `withheld` counts what an AI step wasn't given (see [Public repos and who can write](#public-repos-and-who-can-write); on Azure DevOps it is always 0). On GitHub, `list_comments` leaves out hidden (minimized) comments. With Azure DevOps, `list_comments` gives `canWrite` as unknown (`null`),
 `list_labels` lists the project's tags, and `list_issues` and `search_issues` look in the repo's
-project.
+project. On GitHub `search_issues` searches one repo: a search that names another (`repo:`, `org:` or
+`user:`) is refused.
 
 **Pull request tools.** `get_pr` also gives `autoMerge` (whether it will merge itself once it can)
 and `mergeCommit` (once merged). `mergeState` `BEHIND` means the base moved on and the branch
@@ -2454,6 +2529,9 @@ OK'd at the time, and an issue Night Shift opened from an untrusted item stays u
 pipeline that takes a stranger's issue (**Take them**) and adds `ai-ready` therefore can't pass it to
 a build pipeline on that label. A label added by the same account that Night Shift has no record of is
 taken as yours with `gh` sign-in or a saved token, and as unknown (not trusted) with a GitHub App.
+A label whose answer was lost counts as Night Shift's. If you update from a version before this record
+was kept, and the item's log was already cleared, a label from that time counts as Night Shift's too:
+take the label off and add it again to let the item in.
 **Your OK** is **Take it**, or any **Ask me** answered for the item, with any choice.
 
 **After the OK.** The item keeps the text it was taken with (`{{body}}` doesn't change). If the issue is
@@ -2544,15 +2622,18 @@ A module of functions never runs inside the app: each step runs it in a sandboxe
 own that may reach only:
 
 - its own folder (read) and its step's workspace (read and write);
-- no child processes, worker threads or native addons, and none of the app's environment;
+- no child processes, worker threads or native addons, no databases, no signals to other programs,
+  and none of the app's environment;
 - no network, except `fetch` to hosts it declares (the app makes the request);
 - connections, AI and state only through Night Shift, under the step's grants.
 
 A module asks for more in its `package.json` under `nightShift.permissions`: `network` (hosts,
-`*.example.org`, or `"*"` for any), `read` and `write` (folders). Night Shift's data folder can
-never be granted. The Modules screen shows what each module **May reach** before you **Trust…**
-it. A module that provides a connector or a provider runs inside the app with full access, and the
-Modules screen says so. Trust only code you've read.
+`*.example.org`, or `"*"` for any on the internet), `read` and `write` (folders). An address on this
+computer or its network must be named in full: a wildcard doesn't cover it. Night Shift's data folder
+can never be granted. A web answer over 25 MB is refused. The Modules screen shows what each module
+**May reach** before you **Trust…** it. A module that provides a connector or a provider runs inside
+the app with full access, so it needs a second OK of its own (see [Modules](#modules)). Trust only
+code you've read.
 
 ### Several pipelines, several machines
 
@@ -2795,7 +2876,8 @@ secrets: [...]      # names only, never values: {scope: connector, id, name}
 - A **project file** (`kind: project`, with a `project:` block and a `needs:` list of values left
   out) is a different file: **Import a file** points it to **Import project** (see
   [Exporting and importing a project](#exporting-and-importing-a-project)).
-- **Export:** the canvas's **File…**, or `ns pipeline export <id> > p.yml`. **Import:** Pipelines →
+- **Export:** the canvas's **More ▾ → File…**, or `ns pipeline export <id> > p.yml`. It is refused
+  when a value in it looks like a key or token, and says where: move that value to a secret. **Import:** Pipelines →
   **New pipeline** → **Import a file**, or `ns pipeline import p.yml --dry-run` to check, then `ns pipeline import p.yml
   --project <id>`. A file's pipelines go into that project (or the one the file names, if it's
   here); importing needs one. To copy a pipeline that's already here, use Pipelines → **Copy a
@@ -2846,16 +2928,27 @@ tool and whether it reads or writes).
 
 | Type | What it does |
 |---|---|
-| `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file so a cancel can restore it. |
+| `folder` | Files in a folder (or a shared drive). New files become work. Tools list, read, write, append, move, copy, rename and delete inside it; every write keeps the earlier file (in `.night-shift/trash`) so a cancel can restore it, unless someone has changed the file since. A file a pipeline wrote, moved, renamed or put back isn't taken in by that pipeline. On Windows, names kept for devices (`NUL`, `CON`, `COM1`…) are refused. |
 | `github` | A GitHub account: issues and pull requests matching a search as a trigger (in the project's repos, or where the search says); read tools (`get_issue`, `search_issues`, `get_pr`, `list_prs`, `read_file`, `list_labels`, `list_issue_types`, `list_issue_links`, `repo_info`, `account_repos`…) and write tools (`comment`, `add_labels`, `remove_label`, `update_issue`, `set_issue_type`, `link_issues`, `unlink_issues`, `close_issue`, `create_issue`, `create_issues`, `create_pr`, `merge_pr`, `close_pr`…). Signs in with the GitHub CLI, a token or a GitHub App (see [GitHub sign-in](#github-sign-in)). Can be replied to. |
-| `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. |
-| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. |
-| `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. |
-| `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. |
+| `freshdesk` | Freshdesk tickets in; notes, replies, status, priority and tags out. Can be replied to. Notes and replies are sent as plain text: line breaks are kept, and HTML in them is shown as typed. If a search matches more tickets than **Pages to read** covers, each check takes what it can read plus the latest changes, doesn't move on past the rest, and the log says to narrow the search. |
+| `slack` | A Slack workspace: one item per thread; channels, @mentions, a trigger reaction, DMs; thread replies, posts and reactions out. **Set up Slack** makes the Slack app for you. Can be replied to, and reacted to with **React to source**. Several pipelines can share one connection: each gets every message its own trigger asks for. |
+| `mcp` | Any MCP server, by program or web address. Its tools become the connector's tools. Mark which are read-only; every other tool counts as a write. A program that ends, or a server that restarts, is connected to again on the next use. |
+| `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. With Brave or Tavily, pages on this PC or a private network are never read, also when a public name or a redirect leads there. |
 | `script` | Runs your program on each check and takes in the items it prints. No AI. |
-| `webhook` | Posts messages to Teams, Slack, Discord or any incoming webhook. |
+| `webhook` | Posts messages to Teams, Slack, Discord or any incoming webhook. An address on this PC or your network needs **Allow a local address**. |
 | `discord` | Posts to a Discord channel through its webhook (mentions off). |
 | `email` | Sends email by SMTP (Gmail with an app password, Outlook, any server) to fixed recipients. |
+
+**Mentions in Slack messages.** Text a pipeline posts often repeats what a stranger wrote. **Mentions
+that notify**, on a `slack` connection and on a `webhook` one set to Slack, says which mentions in it
+work: **One person (<@U…>)** (the default), **Nobody**, or **Everyone and groups too (<!channel>,
+<!here>)**. With the first two, `<!channel>` and the like are shown as typed, and a link with its own text
+is shown as that text followed by its address. To ping a channel on purpose, choose the last one.
+
+**Programs on Windows.** For `script`, and `mcp` set to **Start a program on this computer**, a program
+that is a `.cmd` or `.bat` file, such as `npx`, can be typed by its name. One that isn't made by npm can't
+take arguments with `"`, `%`, `!`, `^`, `&`, `|`, `<` or `>` in them. A program that runs over its time
+limit is stopped together with everything it started.
 
 **Secrets** (keys, tokens, passwords) are set on the connector's page or in its setup. They are
 stored encrypted by Windows and never shown again; type a new value to replace one.
@@ -2873,6 +2966,19 @@ in are then listed too, marked "(invite the bot to read it)". You can always typ
 (e.g. `C0123ABCD`) instead. A trigger can only read a channel the bot is in.
 
 Folder modules (Settings → **Modules**) can add more connector types.
+
+### Connections that start a program
+
+A `script` connection, and an `mcp` one set to **Start a program on this computer**, run a program
+on your PC with your own access. When you type the program yourself, saving the connection is your
+OK for it. A connection that came from a file (an imported pipeline or project, or the Assistant's
+draft) starts nothing, not even to list its tools, until you approve it: its page in Settings →
+**Connectors** shows **Approve what this starts** with the whole command, its folder and its
+environment settings, and **Approve this program**. Until then a pipeline that uses it can't start.
+
+The approval is for that exact command. If any part of it changes outside the connection's own
+form, it has to be approved again. From the command line: `ns connector program <id>` shows the
+command and its hash, and `ns connector approve <id> <hash>` approves it.
 
 ## AI providers and models
 
@@ -2973,16 +3079,33 @@ boundary); job choices and chains stay global.
     Claude desktop app keeps for itself. So updating either one is enough. It looks again each time it
     starts Claude Code, so an update needs no restart. Open the saved account in **Settings → AI →
     Accounts & models** to see the version and path. Set **Program to run** to use a particular copy.
-  - **Agent runs and chats don't use Claude Code's settings files**, yours (in its usual folder or
+  - **Night Shift doesn't use Claude Code's settings files** for agent runs, chats or questions, yours (in its usual folder or
     the **Account folder**) or the repo's. Their permission rules (allow and deny), hooks,
     environment variables, plugins, skills, output style, effort level and default model don't
     apply, so an agent may do only what Night Shift allows it. Put commands it needs in the step's
     **Tools it may use**, or in the project's **Shell commands** for steps with no tools list of
     their own, and variables in the project's **Variables**. Settings your organization manages for
     Claude Code may still apply.
-  - If Claude Code needs a proxy or sign-in setup you keep in its settings file (`env`,
-    `apiKeyHelper`), agent runs don't see it, though the sign-in check and one-answer questions do.
-    Set it as environment variables on this computer instead, then restart Night Shift.
+  - If Claude Code needs a proxy or gateway you keep in its settings file (`env`), set it as
+    environment variables on this computer instead, then restart Night Shift. `apiKeyHelper` in a
+    settings file isn't used.
+  - **What it gets from this computer's environment:** the
+    variables Windows programs, proxies and certificates, git, ssh and `gh` (`GH_TOKEN` too), and
+    the usual build tools (Node, Python, Java, .NET, Go, Rust, Android) use, and Claude Code's own
+    harmless ones (its Git Bash path, time limits, telemetry off). Everything else is left out,
+    because the agent's commands could read it: other services' keys, and variables that would send
+    Claude Code to another account or address (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+    `CLAUDE_CODE_USE_BEDROCK` and the `AWS_…` ones it needs). If the account or a build needs one of those, add
+    its name to **Also pass these variables** on the account (one per line; a name ending in `*`
+    covers all that start with it). `ANTHROPIC_API_KEY` is never passed: choose **Anthropic API
+    key** as the **Sign-in method** instead. The log names `ANTHROPIC_…` variables it left out. For one project
+    only, use the project's **Variables**; those that would change the account (`ANTHROPIC_API_KEY`,
+    `ANTHROPIC_BASE_URL`, `CLAUDE_CONFIG_DIR` and the like) are ignored there, and the log says so.
+  - **What its file tools can't read:** the folders and files where sign-ins and keys are usually
+    kept (`.ssh`, `.aws`, `.azure`, `.kube`, `.gnupg`, GitHub CLI, git, npm and browser sign-ins,
+    Claude Code's and Codex's own) and Night Shift's secrets, database, logs and transcripts. These rules don't
+    bind a program that a shell command starts, so be sparing with **Shell commands**.
+  - A run that reaches **Most steps per run** fails and says so; it doesn't count as finished.
   - **The repo's CLAUDE.md still applies:** the one at the top of the run's folder, and of each
     folder added to the run, is loaded, and the agent is told to read any others where it works. Your
     personal CLAUDE.md and a repo's `CLAUDE.local.md` aren't loaded.
@@ -3011,6 +3134,11 @@ boundary); job choices and chains stay global.
     no model (Codex's own default) records no model and its cost stays unknown.
   - Questions whose answer has a free-form map (a record of any keys) aren't sent to Codex; their
     job chain's next step answers them.
+  - Codex gets the same part of this computer's environment as Claude Code
+    ("What it gets from this computer's environment", above), with **Also pass these variables** for more.
+    `OPENAI_API_KEY` and `CODEX_API_KEY` are never passed, and a project's variables can't set them.
+  - Codex can read any file you can, whatever the project's boundary says: its sandbox limits only
+    changes.
   - Your own Codex settings file (`config.toml`) isn't used: runs get only Night Shift's
     connections and never stop to ask. The sign-in is kept in the account folder's `auth.json`.
   - A `web-search` connection's provider-native backend (Claude Code's own web tools) does
@@ -3019,7 +3147,9 @@ boundary); job choices and chains stay global.
 - `anthropic` (Anthropic API): by API key; structured answers and agent runs (no plugin skills
   yet). Questions and the model list go to the Anthropic API directly. Agent runs start the Claude
   Code program installed on this computer, given only this key and settings of its own (your Claude
-  Code settings and sign-in are not used), so they need Claude Code installed. Without it only agent
+  Code settings and sign-in are not used), so they need Claude Code installed. They get the
+  project's **Variables**, the repo's CLAUDE.md, and the same part of this computer's environment as a
+  Claude Code account, with **Also pass these variables** for more. Without it only agent
   runs fail (the step says how to install it; questions still work), and the account's status says
   "agent runs need Claude Code, which isn't installed". **Claude Code program** points at another
   copy; leave it empty to use the newest Claude Code on this computer, including the Claude desktop
@@ -3078,6 +3208,7 @@ The list shows each account with what holds it (**Paused: usage limit**, **Over 
   Claude Code or the Claude desktop app (the account's page shows the version in use) and refresh
   again. Just after an update it can take a second refresh. The line under the button says what it
   found, including when the vendor couldn't be reached and the list shown is from an earlier day.
+  After a failure the list isn't asked for again by itself for a minute; the button asks at once.
   The list is also refreshed by itself once a day;
 - **Versions:** a name that follows the newest model (Claude Code's family names, such as `opus`,
   `fable`, `sonnet` and `haiku`; `jev-latest` and `jev-preview` on TypeSafe) shows which version it
@@ -3119,7 +3250,8 @@ default-model settings picked. A provider file with such a list (an import) is m
   tile shows ▲/▼ and the change against the previous range. Cost, average, median and per-item
   tiles are green when down and red when up, and counts are uncoloured. The **Breakdown** shows
   arrows on **Cost**, **AI calls** and **Average**, and **new** for a row that wasn't in the
-  previous range. **Cost by AI provider** sits beside **Cost over time**, or below it when there isn't
+  previous range. Pipelines show by name. **Show as table** under a chart gives its figures as a table
+  (**Show as chart** goes back). **Cost by AI provider** sits beside **Cost over time**, or below it when there isn't
   room for both, and stacks the same cost by AI provider. Notes under it say how much of the cost is
   API-equivalent (not billed) and how many calls with cost unknown the chart leaves out. **See
   providers and models** opens the **AI providers** tab on the same range.
@@ -3175,6 +3307,11 @@ Settings → **Budgets**. All optional.
   waits until the period resets or you raise it; a provider budget instead makes routing skip that
   provider. **Agent runs already going are stopped** when a budget is reached, and resume their
   session later.
+- Questions still being answered count too, at an estimate, so several started at once can't all
+  pass a budget that one of them would use up: the rest wait, usually under a minute. A call that
+  failed but was billed (an answer cut off at its length limit) counts what it cost.
+- A call counts for the project its pipeline was in when it was made. Moving a pipeline to another
+  project doesn't move what it already spent.
 - There is no cost ceiling per item or per step.
 - `ns limits` lists everything holding AI work now.
 
@@ -3237,10 +3374,13 @@ project removes its log. From a script or the command line, `ns project log-writ
 that has no pipeline or item.
 
 **Settings** has the project's **Project name** and **What it is**, the pipelines in it, **Show
-only this** (the same as picking it in the side menu), **Save** and **Remove…**
+only this** (the same as picking it in the side menu), **Save** (**Save…** when it asks first) and **Remove…**
 (**Remove project**: its budgets, secrets and log are removed. A project that still has pipelines
 can't be removed: move them to another project or delete them first).
 Changes take effect when you press **Save**. Everything below (Backup, the boundary) is on this tab.
+When a change would let the project's pipelines and their agents do more than now (a repo, folder or
+connection added, a higher access level, a shell command, the boundary taken away), the button says
+**Save…** and asks first, listing what they could newly do; **Save and allow** saves it.
 
 ### The project boundary (its workspace)
 
@@ -3303,8 +3443,10 @@ tiles; pick a tile to change it in the panel beside them:
   projects that don't limit their accounts.
 - **Folders** (**+ Folder**, a full path): folders agent runs are given in place, never copied.
   **Read only** (the default) or **Read and write**. An agent run may change files only in its
-  own worktrees and the folders marked **Read and write**. Its file tools can still read outside
-  the folders: the boundary limits changes, not reading.
+  own worktrees and the folders marked **Read and write**. On Claude Code and Anthropic API accounts
+  its file tools may read only those, the project's other folders, the checkouts of its repos and
+  the skills it was given: add a folder here if a run needs to read it. Commands it runs, and Codex, can still read
+  anything you can.
 - **Services** (**+ Connection**): the connections its pipelines may use, including the ones its
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
   use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
@@ -3342,8 +3484,10 @@ tiles; pick a tile to change it in the panel beside them:
   - **Variables**: environment variables given to agent runs and the setup command (**Name**,
     **Value**; letters, digits and `_`, not starting with a digit). Tick **Secret: saved encrypted
     now, never shown again** for a key or password: it is saved at once (not on **Save**), kept
-    with your other secrets, and only its name is shown ("•••• secret"). Its value is replaced
-    with `[secret]` in setup output and agent transcripts.
+    with your other secrets, and only its name is shown ("•••• secret"). Removing a secret asks first,
+    then deletes it at once too. Other variables are saved with **Save**. A secret's value is replaced
+    with `[secret]` in setup output and agent transcripts, also where it's escaped, encoded or
+    split over lines; values under 4 characters aren't.
   - **Shell commands**: Claude Code Bash rules (for example `npm test:*`) agents may run as well
     as the step's defaults. A step with its own tools list gets only its own. They run as you,
     with your access to this PC.
@@ -3404,7 +3548,8 @@ next change, or **Back up now**, tries again.
 - `README.md`: a note that Night Shift writes the folder and overwrites edits.
 
 **Secret values are never written**, only their names. Variables, connection settings (channel ids,
-URLs), folder paths and prompts are, so use a private repo. Each backup rebuilds the whole folder:
+URLs), folder paths and prompts are, so use a private repo. A backup fails, and says where, when a
+value looks like a key or token: move that value to a secret. Each backup rebuilds the whole folder:
 files of deleted or moved pipelines are removed, and nothing outside the folder is touched. With no
 change there is no commit.
 
@@ -3456,17 +3601,20 @@ templates are turned into `{{field}}`. The wizard's steps:
 2. **Project**: **Project name**, **What it is**, the file's icon ("The file's icon comes with it.") and the id it will get (a taken id gets the next free one).
 3. **Pipelines**: one box per pipeline, all ticked. Unticked pipelines, and connections only they use, aren't imported. A pipeline whose id is taken gets a new id ("id taken, will be …").
 4. **Connections**: for each connection in the file, **Use my** (a list of your connections of the same type) or **Make a new one**. One that looks the same (same GitHub sign-in kind, Azure DevOps organization, Freshdesk domain, MCP address, and so on) is pre-selected and marked "looks the same"; otherwise the choice is **Make a new one**. The project and its pipelines then point at the connections you chose. Yours are never changed. A connection from a module you haven't installed can't be made: install and trust it in **Settings → Modules** and try again, or untick the pipelines that use it.
-5. **This computer**: the folders, checkouts and program paths the file left out, for the new connections and the project. They can be left empty (the pipeline check and the project page show what's missing). A step that names an AI account you don't have is set to **auto** or an account you pick. A connection that runs a program ("This runs a program on your computer") is shown here, so check it.
-6. **Review**: what will be made or reused, and the problems the pipelines have. **Import, stopped** saves everything together or nothing.
+5. **This computer**: the folders, checkouts and program paths the file left out, for the new connections and the project. They can be left empty (the pipeline check and the project page show what's missing); a path or program a hand-made file does hold isn't used, and is asked for like the rest. A step that names an AI account you don't have is set to **auto** or an account you pick. **What the file's project asks to do on this computer** lists, word for word, its setup commands, the shell commands and writable folders its agents would get, and its environment settings. Nothing there is ticked: what you leave unticked is left out, and you can add it later in the project's settings.
+6. **Review**: what will be made or reused, what was allowed and left out, the programs its connections would start, and the problems the pipelines have. **Import, stopped** saves everything together or nothing.
 7. **Secrets**: a field for each secret of the connections that were made (GitHub on its default sign-in asks for none) and of the project's variables. Each is saved as you go; **Skip for now** is fine.
 8. **Done**: **Show this project**, or **Open** the first pipeline.
 
-Everything arrives **stopped**, and keeps its version label.
+Everything arrives **stopped** and **Not reviewed**, and keeps its version label. A connection that
+starts a program does nothing until you approve it (see [Connections that start a
+program](#connections-that-start-a-program)).
 
-From the command line: `ns project import <file.zip or p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConnection=myConnection]… [--set at=value]… [--dry-run]`.
+From the command line: `ns project import <file.zip or p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConnection=myConnection]… [--set at=value]… [--allow <what>]… [--dry-run]`.
 Without `--use`, every connection is made new (ids already taken are renamed). `--set` gives the
 values the file left out; the `at` names are in the file's `needs` list and in the output's "not
-set" lines. The command never takes secrets: it prints the `ns secret set …` lines to run.
+set" lines. Setup commands, shell commands, writable folders and environment settings are left out
+and listed; `--allow` keeps the one named. The command never takes secrets: it prints the `ns secret set …` lines to run.
 
 ## Settings
 
@@ -3475,11 +3623,23 @@ and **App**. Projects has its own page in the side menu; an old link to Settings
 opens it.
 The first four are described in their own chapters above.
 
+**Unsaved changes.** Leaving a form with changes you haven't saved (another page, another project,
+for example) asks **Leave without saving?** and names them. Closing Night Shift and **Update Now** say
+what isn't saved, together with the steps that are running, and automatic updates wait until nothing is unsaved. If what you're
+editing is changed somewhere else meanwhile (the command line, the Assistant, an import), a notice
+says so: **Load that version** drops your edits, **Keep my changes** keeps them, to be saved over it.
+**Delete…** beside a saved secret asks first; a deleted secret can't be brought back.
+
 ### Modules
 
 Folder modules live in the `modules` folder of the Night Shift home. A folder module runs code on
-this computer, so it loads only after you **Trust…** its exact contents; any change to its files
-needs trusting again (`ns module trust <name>`). The list shows each module's state, what it
+this computer, so it loads only after you **Trust…** its exact contents (`ns module trust <name>`).
+What runs is a copy of what you trusted: if the files change, the version you trusted keeps running
+until you trust the new one. A module that provides a connector or an AI provider runs inside Night
+Shift with full access to this computer, so it asks for a second OK before it loads: its state is **needs full
+access** until you choose **Allow full access…** (`--full` on the command line).
+**Untrust…** (`ns module untrust <name>`) ends the approval and stops the module; one that ran inside Night Shift
+stops completely after a restart. A module can't hold links to other folders. The list shows each module's state, what it
 **Provides**, and what it **May reach** (see
 [Functions from modules](#functions-from-modules-and-their-permissions)). **Installed** lists every
 module, built in or not. Writing modules is described in `docs/WRITING-MODULES.md` in the source.
@@ -3503,7 +3663,7 @@ steps pick the skills they may use under **Skills it may use** (see
   `skills` folder, plus any skill paths its marketplace entry or `plugin.json` lists.
 - **Update** fetches the marketplace again and reinstalls its installed plugins at what it now
   lists (`ns plugin marketplace update [name]`). Nothing changes until you update.
-- **Uninstall** and **Remove** (a marketplace, with its installed plugins) take them away. Steps
+- **Uninstall…** and **Remove…** (a marketplace, with its installed plugins) ask first, then take them away. Steps
   that use their skills then fail their check.
 - A skill is instructions and scripts the AI may follow and run, within the step's tools. Only add
   marketplaces you trust.
@@ -3522,15 +3682,16 @@ steps pick the skills they may use under **Skills it may use** (see
     within a minute arrive as one. **Quiet hours** hold them until the hours end.
     **Flash the taskbar button** (on by default) makes the taskbar button flash while something
     is waiting in Needs you and the window is in the background. It stops when you open the
-    window, and it ignores quiet hours and the notification setting.
+    window, and it ignores quiet hours and the notification setting. Clicking a notification about one
+    item opens that item.
 - **Theme:** Dark, Light or Follow Windows.
 - **Global pause:** **Pause all work** / **Resume all**.
 - **Starting and updates:** **Start Night Shift when I sign in to this PC** (it starts minimized
   and runs nothing until a pipeline is started) and **Update automatically**. On: it downloads in
   the background and installs when nothing is running. Off: it checks only, and nothing
-  downloads until you press **Update Now** in the title bar. An update that is downloaded but
-  not yet installed installs the next time Night Shift quits, after a backup (see
-  [The window](#the-window)). Below them are the version you're
+  downloads until you press **Update Now** in the title bar. While it is on, an update that is
+  downloaded but not yet installed installs the next time Night Shift quits, after a backup (see
+  [The window](#the-window)); turned off, it isn't installed. Below them are the version you're
   running and **Check for updates**, which checks right away and says whether Night Shift is up
   to date, a newer version is available (then **Update Now** appears in the title bar), or the
   check failed and why.
@@ -3546,7 +3707,8 @@ steps pick the skills they may use under **Skills it may use** (see
 - **Data retention:** **Keep transcripts (days)** of finished work (default 90) and **Keep full
   logs (days)** (step inputs and outputs, AI requests and responses, tool calls; default 30). 0
   keeps them. **Keep project log (days)** (default 0, forever) removes older project log
-  entries. Cost, timing, the path and timeline records are kept forever.
+  entries. When the new days would delete something at once, the button says **Save…** and asks
+  first (**Save and delete**). Cost, timing, the path and timeline records are kept forever.
 - **About:** version, data folder, storage and runtime, and **Update now**, which checks for a
   newer version and, if there is one, installs it straight away and restarts Night Shift, whether
   or not **Update automatically** is on. It asks first when steps are running (if you choose not
@@ -3561,7 +3723,9 @@ Notices to channels aren't a setting: they are action steps in a pipeline (see
 Press **Ctrl+K** or the speech-bubble button at the right of the title bar (**Show the Assistant**; the
 same button hides it). Slash commands run in the app without AI and cost
 nothing. Anything else you type is a question for the AI, sent straight away when you send it (one AI call
-each). If no AI provider is set up, the Assistant says so and points you to **Settings → AI
+each). While it's answering, **Stop** (next to **Send**) stops the answer (what the AI has done by then
+may still be charged), and a new question stays in the box until the answer is in; slash commands
+that use no AI still run. If no AI provider is set up, the Assistant says so and points you to **Settings → AI
 Providers**; slash commands still work. The AI is
 given this guide, and for pipeline questions the pipeline file's shape and the exact settings of
 the connectors you mention, plus a summary of the app's state. It doesn't change anything by
@@ -3836,7 +4000,7 @@ model, tokens and cost; **Spend → AI calls** lists them all.
 | `/start <pipeline>` / `/stop <pipeline>` | Starts or stops a pipeline (stop also lifts its own pause). |
 | `/check <pipeline>` | Checks a pipeline's triggers for new work now. |
 | `/retry <work id> [step]` | Runs a failed item's step again; with a step, carries the item on from that step with the pipeline as it is now (see **Retry from…**). |
-| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Asks **Should Night Shift pick it up again later?**, shows what will be undone and the When cancelled steps, then **Cancel #**_id_ or **Keep running** (Esc). Ctrl+Enter doesn't cancel. |
+| `/cancel [work id]` | Cancels a work item (the open one if you give no id). Asks **Should Night Shift pick it up again later?**, shows what will be undone and the When cancelled steps, then **Cancel #**_id_ or **Keep running** (**Leave it as it is** on a failed item; Esc does the same). Ctrl+Enter doesn't cancel. |
 | `/run <command> [json]` | Runs any engine command (the same as `ns call`). One that changes something asks you first. |
 | `/help [name]` | Lists the commands and skills, or explains one. |
 | `/skills` | Shows the AI skills and where your skills folder is. |
@@ -4022,6 +4186,8 @@ ns pipeline focus --clear        # lift an --only focus
   pause or resume all, **r** refresh. It refreshes every 2 seconds (`--interval s`, at least 1).
   `--no-color` or the `NO_COLOR` variable turns colour off. A small terminal (under 60 columns or 15
   rows) shows just the header and the pipelines.
+- `ns` leaves control characters out of what it shows, so a title from outside can't change your
+  terminal.
 - **Plain and JSON output.** Without a terminal (a scheduled task, a log file, CI), or with
   `--plain`, `ns run` prints one line per event with a time, such as `#42 started  support  "Fix
   login"`, `#42 at build`, `#42 needs you: approval "Post reply?" (ns approve 17)` and `#42 done`,
@@ -4070,7 +4236,9 @@ ns pipeline focus --clear        # lift an --only focus
   (see `logs\home-move.log`). A Night Shift 1 `night-shift` folder is renamed to `night-shift-1` and
   otherwise left as it is; don't run Night Shift 1 after upgrading.
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
-  into pipeline files. In step logs they are replaced with `[secret]`. A project's secret
+  into pipeline files. Once Night Shift has read or saved one, it is replaced with `[secret]`
+  wherever it logs: steps, errors, tool and AI calls, questions and the timeline (values of 6 or
+  more characters). What earlier versions logged isn't changed. A project's secret
   variables are replaced with `[secret]` in setup output and agent transcripts too.
 - **Project backups** copy a project's settings and pipelines into a Git repo you choose
   (**Projects → Settings → Backup**). Secret values are never written, but variables, connection

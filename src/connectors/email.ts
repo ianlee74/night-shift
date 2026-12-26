@@ -1,6 +1,6 @@
 import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { cleanAddress, sendMail, type Security } from "./smtp.js";
-import { isPrivateHost } from "./web-search.js";
+import { isPrivateHost } from "../core/outbound.js";
 
 /**
  * Email connector: sends notices through an SMTP server to a fixed list of recipients.

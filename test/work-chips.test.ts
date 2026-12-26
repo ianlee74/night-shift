@@ -12,7 +12,7 @@ describe("chipFor", () => {
     expect(go("work", { stage: "failed" })).toBe("failed");
     expect(go("work", { stage: "done" })).toBe("done");
     expect(go("work", { active: "1" })).toBe("active");
-    expect(go("work", { stage: "running" })).toBe("all");
+    expect(go("work", { stage: "running" })).toBe("active");
     expect(go("work", { id: "5" })).toBe("all");
     expect(go("work", { pipeline: "p" })).toBe("all");
   });

@@ -57,7 +57,7 @@ export default defineConnector({
         command: z
           .string()
           .optional()
-          .describe("For a program: the program to start, e.g. npx or the full path to the server. Put each extra word in Arguments, not here.")
+          .describe("For a program: the program to start, e.g. npx or the full path to the server. Put each extra word in Arguments, not here. On Windows a .cmd or .bat file works too, if its arguments have none of \" % ! ^ & | < >.")
           .meta({ title: "Program" }),
         args: z
           .array(z.string().describe("One argument, exactly as the program should receive it."))
@@ -151,9 +151,10 @@ export default defineConnector({
       trustReadOnlyHints: boolean;
       timeoutSec: number;
     };
-    let client: McpClient | null = null;
-    const connect = async () => {
-      if (client) return client;
+    let client: Promise<McpClient> | null = null;
+    // One client, however many ask at once: a second would start a second program nobody ends.
+    const connect = () => (client ??= make().catch((e) => ((client = null), Promise.reject(e))));
+    const make = async () => {
       if (cfg.transport === "stdio") {
         const env = { ...cfg.env };
         for (const [k, name] of Object.entries(cfg.secretEnv)) {
@@ -161,9 +162,9 @@ export default defineConnector({
           if (v === undefined) throw new Error(`Secret "${name}" isn't set for ${ctx.name}`);
           env[k] = v;
         }
-        client = new McpClient(stdioTransport(cfg.command!, cfg.args, env, cfg.cwd, (m) => ctx.log(`server: ${m}`)));
+        return new McpClient(stdioTransport(cfg.command!, cfg.args, env, cfg.cwd, (m) => ctx.log(`server: ${m}`)));
       } else {
-        client = new McpClient(
+        return new McpClient(
           httpTransport(cfg.url!, async () => {
             const h = { ...cfg.headers };
             for (const [k, name] of Object.entries(cfg.secretHeaders)) {
@@ -175,7 +176,6 @@ export default defineConnector({
           }),
         );
       }
-      return client;
     };
 
     let cache: { at: number; tools: McpTool[] } | null = null;
@@ -229,7 +229,7 @@ export default defineConnector({
         const c = client;
         client = null;
         cache = null;
-        await c?.close();
+        await (await c?.catch(() => null))?.close();
       },
     };
   },

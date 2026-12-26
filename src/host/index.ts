@@ -5,7 +5,7 @@ import { BUILTINS } from "../builtin/index.js";
 import type net from "node:net";
 import { Engine } from "../core/engine.js";
 import { Registry } from "../core/modules.js";
-import { files, pipeName } from "../shared/home.js";
+import { files, newPipeName } from "../shared/home.js";
 import type { AppStatus, HostMessage, HostRequest } from "../shared/protocol.js";
 import { coreCommands, dispatch, type CommandTable } from "./commands.js";
 import { Designer, designCommands } from "./designer.js";
@@ -19,7 +19,7 @@ import { Notifier } from "./notifier.js";
 import { startPipeServer } from "./pipe.js";
 import { HostSecrets } from "./secrets.js";
 import { openStorage } from "./storage.js";
-import { ensureToken } from "./token.js";
+import { ensureToken, ownerOnly } from "./token.js";
 
 /**
  * The engine host, run by main as an Electron utilityProcess. It owns storage, the module registry,
@@ -64,7 +64,7 @@ async function main() {
   };
   const registry = new Registry();
   for (const m of BUILTINS) registry.register(m);
-  const pipe = pipeName(home, dev);
+  const pipe = newPipeName(home, dev);
   // The bridge runs as plain Node from this same executable (Electron with ELECTRON_RUN_AS_NODE).
   const bridgeScript = path.join(path.dirname(fileURLToPath(import.meta.url)), "bridge.js");
   const bridge = () =>
@@ -139,14 +139,24 @@ async function main() {
 
   let server: net.Server | null = null;
   try {
-    server = await startPipeServer(pipe, ensureToken(files.token(home)), () => table, async (token, op, args) => {
-      if (op === "list") return engine.bridges.list(token);
-      if (op === "call") return engine.bridges.call(token, String(args?.name ?? ""), args?.args);
-      throw new Error("Unknown bridge request");
-    });
+    const token = ensureToken(files.token(home));
+    server = await startPipeServer(
+      pipe,
+      token,
+      () => table,
+      async (token, op, args) => {
+        if (op === "list") return engine.bridges.list(token);
+        if (op === "call") return engine.bridges.call(token, String(args?.name ?? ""), args?.args);
+        throw new Error("Unknown bridge request");
+      },
+      (t) => engine.bridges.known(t),
+    );
+    fs.writeFileSync(files.pipe(home), pipe, { mode: 0o600 });
+    void ownerOnly(files.token(home)).catch((e) => log(`couldn't limit who can read the install token: ${(e as Error).message}`));
   } catch (e) {
     log(`pipe failed: ${(e as Error).message}`);
     if (headless) post({ type: "fatal", message: `Night Shift can't serve its command pipe: ${(e as Error).message}` });
+    else post({ type: "notify", title: "The ns command and AI tools can't reach Night Shift", body: `Its command pipe couldn't be opened: ${(e as Error).message}. Restart Night Shift to try again.`, page: "home" });
   }
 
   const tick = setInterval(() => {
@@ -173,6 +183,7 @@ async function main() {
     server?.close();
     await engine.gateway.closeAll().catch(() => {});
     storage.db?.close();
+    log("host stopped");
     process.exit(0);
   }
 
@@ -181,5 +192,7 @@ async function main() {
 
 main().catch((e) => {
   log(`host failed: ${(e as Error).stack ?? e}`);
-  process.exit(1);
+  post({ type: "fatal", message: `The engine couldn't start: ${(e as Error).message ?? e}` });
+  // Long enough for the message to leave: an exit right away drops it.
+  setTimeout(() => process.exit(1), 200);
 });

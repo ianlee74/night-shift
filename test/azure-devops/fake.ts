@@ -19,6 +19,8 @@ export interface FakeWI {
   createdBy: string;
   created: string;
   comments: { id: number; text: string; by: string; at: string }[];
+  /** Raised by each change of a field. */
+  changes?: number;
   /** Its links, as Azure DevOps keeps them: one on each side. */
   relations: { rel: string; url: string; attributes?: { name: string } }[];
 }
@@ -40,6 +42,7 @@ export interface FakePR {
   labels: string[];
   created: string;
   closed?: string;
+  fork?: boolean;
   threads: { id: number; comments: { id: number; content: string; by: string; at: string; commentType: string }[] }[];
   workItems: number[];
   evaluations: { status: string; isBlocking?: boolean }[];
@@ -120,7 +123,7 @@ export class FakeAzureDevOps {
   private wiJson(w: FakeWI, expand?: string) {
     return {
       id: w.id,
-      rev: w.relations.length + 1,
+      rev: w.relations.length + 1 + (w.changes ?? 0),
       ...(expand === "relations" && w.relations.length ? { relations: w.relations } : {}),
       fields: {
         "System.TeamProject": w.project,
@@ -150,6 +153,7 @@ export class FakeAzureDevOps {
       createdBy: { uniqueName: p.createdBy },
       sourceRefName: p.source,
       targetRefName: p.target,
+      ...(p.fork ? { forkSource: { name: p.source } } : {}),
       lastMergeSourceCommit: { commitId: p.head },
       ...(p.status === "completed" ? { lastMergeCommit: { commitId: `merge-${p.id}` } } : {}),
       mergeStatus: p.mergeStatus,
@@ -203,7 +207,7 @@ export class FakeAzureDevOps {
   private patch(w: FakeWI, ops: { op: string; path: string; value?: any }[]) {
     for (const o of ops) {
       if (o.path === "/rev") {
-        if (o.value !== w.relations.length + 1) throw { status: 412, message: "The work item changed." };
+        if (o.value !== w.relations.length + 1 + (w.changes ?? 0)) throw { status: 412, message: "The work item changed." };
         continue;
       }
       if (o.path.startsWith("/relations/")) {
@@ -211,6 +215,7 @@ export class FakeAzureDevOps {
         continue;
       }
       const field = o.path.replace("/fields/", "");
+      w.changes = (w.changes ?? 0) + 1;
       const v = o.value;
       if (field === "System.Title") w.title = v;
       else if (field === "System.Description") w.description = v;

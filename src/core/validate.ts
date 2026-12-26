@@ -491,6 +491,23 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
     }
   }
 
+  // ── loops ──
+  // A loop nothing in it can end: no Ask me (you end it) and no step that counts visits.
+  const open = p.steps.filter((s) => s.kind !== "ask" && !readsOf(s).visits.length);
+  const openIds = new Set(open.map((s) => s.id));
+  const loop = { ...p, edges: p.edges.filter((e) => openIds.has(e.from) && openIds.has(e.to)) };
+  const after = (id: string) => reach(loop, loop.edges.filter((e) => e.from === id).map((e) => e.to));
+  const told = new Set<string>();
+  for (const s of open) {
+    if (told.has(s.id) || s.disabled || !(s.kind === "build" || (s.kind === "decision" && s.method !== "rule" && s.method !== "code"))) continue;
+    const round = after(s.id);
+    if (!round.has(s.id)) continue;
+    for (const id of round) if (after(id).has(s.id)) told.add(id);
+    warn(`"${s.name}" is in a loop that nothing limits, so an item could go round it, and pay for AI, without end. Add a rule Decide step that leaves the loop, such as visits('${s.id}') >= 5.`, s.id);
+  }
+  const joins = p.steps.filter((s) => s.kind === "join");
+  for (const [i, a] of joins.entries()) for (const b of joins.slice(i + 1)) if (reach(p, [a.id]).has(b.id) && reach(p, [b.id]).has(a.id)) warn(`"${a.name}" and "${b.name}" are Joins that lead to each other, so each can end up waiting for the other. Then you are asked how to go on.`, a.id);
+
   // ── reachability ──
   const live = reach(p, p.triggers.flatMap((t) => p.edges.filter((e) => e.from === t.id).map((e) => e.to)));
   for (const s of p.steps) if (!live.has(s.id) && !idle.has(s.id) && p.edges.some((e) => e.to === s.id)) warn(`No trigger reaches "${s.name}".`, s.id);

@@ -198,6 +198,13 @@ table.stage-grid.home-grid .cell .old {
   color: var(--dim);
   flex: none;
 }
+.home-steps > li.done {
+  padding: 8px 0;
+}
+.home-steps > li.done .home-step-n {
+  border-color: var(--ok);
+  color: var(--ok);
+}
 .home-step-text {
   flex: 1 1 280px;
   min-width: 0;

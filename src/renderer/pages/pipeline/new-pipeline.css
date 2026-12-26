@@ -330,6 +330,11 @@
 }
 
 /* Review: the warning and the table. */
+.np-left {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
 .np-warn {
   border: 1px solid var(--warn-text);
   background: var(--warn-bg);

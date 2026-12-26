@@ -250,16 +250,65 @@ describe("Azure DevOps connector tools", () => {
     await impl.call("approve_pr", { ref: r.ref });
     expect(f.prs.at(-1)!.reviewers).toEqual([{ id: "me-id", uniqueName: "bot@example.com", vote: 10 }]);
 
-    f.prs.at(-1)!.head = "abc123";
-    await expect(impl.call("merge_pr", { ref: r.ref, sha: "zzz" })).rejects.toThrow(/new commits since it was approved/);
-    expect(await impl.call("merge_pr", { ref: r.ref, sha: "abc" })).toMatchObject({ merged: true, sha: `merge-${r.number}` });
+    f.prs.at(-1)!.head = "abc1234";
+    await expect(impl.call("merge_pr", { ref: r.ref, sha: "fff0000" })).rejects.toThrow(/new commits since fff0000 was checked/);
+    // Too short to tell commits apart.
+    await expect(impl.call("merge_pr", { ref: r.ref, sha: "abc" })).rejects.toThrow(/isn't a commit/);
+    expect(await impl.call("merge_pr", { ref: r.ref, sha: "abc1234" })).toMatchObject({ merged: true, sha: `merge-${r.number}` });
     const done = f.calls.find((x) => x.method === "PATCH" && x.body?.status === "completed")!;
-    expect(done.body).toMatchObject({ lastMergeSourceCommit: { commitId: "abc123" }, completionOptions: { mergeStrategy: "noFastForward", deleteSourceBranch: true } });
+    expect(done.body).toMatchObject({ lastMergeSourceCommit: { commitId: "abc1234" }, completionOptions: { mergeStrategy: "noFastForward", deleteSourceBranch: true } });
     await expect(impl.call("merge_pr", { ref: r.ref })).rejects.toThrow(/already merged/);
 
     await impl.call("delete_branch", { branch: "feature" });
     expect(f.branches.has("Game/App:feature")).toBe(false);
     await expect(impl.call("delete_branch", { branch: "main" })).rejects.toThrow(/default branch/);
+  });
+
+  it("approves only the commit that was checked, taking its vote back when a push came in between", async () => {
+    const { impl } = await connector();
+    const p = f.addPR(1, { head: "abc1234" });
+    await expect(impl.call("approve_pr", { ref: `${A}!1`, sha: "fff0000" })).rejects.toThrow(/new commits since/);
+    expect(p.reviewers).toEqual([]);
+    const real = f.fetch;
+    setAzureDevOpsFetchForTests(async (input, init) => {
+      const res = await real(input, init);
+      if (init?.method === "PUT" && p.head === "abc1234") p.head = "eee9999";
+      return res;
+    });
+    const pushed = (await connector()).impl;
+    await expect(pushed.call("approve_pr", { ref: `${A}!1`, sha: "abc1234" })).rejects.toThrow(/new commits since/);
+    expect(p.reviewers.map((r) => r.vote)).toEqual([0]);
+    expect(await pushed.call("approve_pr", { ref: `${A}!1`, sha: "eee9999" })).toMatchObject({ approved: true, sha: "eee9999" });
+  });
+
+  it("leaves a fork's branch name alone, and doesn't take a fork's pull request for its own", async () => {
+    const { impl } = await connector();
+    f.addPR(1, { source: "refs/heads/feature", fork: true });
+    expect(await impl.call("find_pr", { repo: A, branch: "feature" })).toBeNull();
+    f.addPR(2, { source: "refs/heads/feature" });
+    expect(await impl.call("find_pr", { repo: A, branch: "feature" })).toMatchObject({ number: 2 });
+    await impl.call("enable_auto_merge", { ref: `${A}!1` });
+    await impl.call("merge_pr", { ref: `${A}!1` });
+    expect(f.calls.filter((c) => c.body?.completionOptions).map((c) => c.body.completionOptions.deleteSourceBranch)).toEqual([false, false]);
+    expect(await impl.call("delete_branch", { repo: A, branch: "feature", sha: "fff0000" })).toMatchObject({ deleted: null, kept: "feature", head: "abc123" });
+    expect(f.branches.has("Game/App:feature")).toBe(true);
+  });
+
+  it("keeps a tag someone else adds while it changes the tags", async () => {
+    const w = f.addItem(7, { tags: ["bug"] });
+    const real = f.fetch;
+    let raced = false;
+    setAzureDevOpsFetchForTests(async (input, init) => {
+      if (init?.method === "PATCH" && !raced) {
+        raced = true;
+        w.tags.push("theirs");
+        w.changes = (w.changes ?? 0) + 1;
+      }
+      return real(input, init);
+    });
+    const { impl } = await connector();
+    await impl.call("add_labels", { ref: "Game#7", labels: ["mine"] });
+    expect(w.tags).toEqual(["bug", "theirs", "mine"]);
   });
 
   it("won't merge a draft, a blocked or a non-default-branch PR", async () => {

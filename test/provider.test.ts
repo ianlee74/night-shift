@@ -90,7 +90,7 @@ async function setup(opts: { providerCfg?: object; secrets?: MemorySecrets } = {
   );
   cleanup.push(() => server.close(), () => db.isOpen && db.close());
   const s = engine.store;
-  s.putConfig("provider", { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE], ...opts.providerCfg }, isDefault: true });
+  s.putConfig("provider", { id: "cc", name: "Claude Code", type: "claude-code", config: { command: [process.execPath, FAKE], passEnv: ["FAKE_CLAUDE_*"], ...opts.providerCfg }, isDefault: true });
   s.putConfig("connector", { id: "vault", name: "Vault", type: "vault", config: {}, enabled: true });
   /** A pipeline whose one step is an agent build with the prompt given; returns a new item's id. */
   let n = 0;
@@ -258,7 +258,7 @@ describe("Claude Code provider", () => {
     dirs.push(cwd);
     const req = (over: Record<string, unknown>) =>
       ({ prompt: "x", cwd, system: "Step rules.", sessionId: "s-x", resume: false, tools: ["Read"], allowedTools: ["Read"], mcpServers: {}, transcriptPath: path.join(t.home, "t.jsonl"), dryRun: false, signal: new AbortController().signal, onEvent: () => {}, ...over }) as never;
-    const p = await claudeCode.create({ id: "cc", name: "cc", config: { command: [process.execPath, FAKE], auth: "subscription", timeoutMin: 1, configDir: "C:\\cfg-b" }, secret: async () => null, log: () => {} } as never);
+    const p = await claudeCode.create({ id: "cc", name: "cc", config: { command: [process.execPath, FAKE], passEnv: ["FAKE_CLAUDE_*"], auth: "subscription", timeoutMin: 1, configDir: "C:\\cfg-b" }, secret: async () => null, log: () => {} } as never);
     // A project variable can't turn the CLAUDE.md of added folders off.
     await p.run!(req({ addDirs: ["/lib", cwd], env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "0" } }));
     await p.run!(req({ resume: true }));

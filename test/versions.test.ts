@@ -191,7 +191,7 @@ describe("pipeline versions", () => {
     await s.run("pipeline.put", { config: cfg() });
     await s.run("pipeline.version-raise", { id: "inbox", part: "minor" });
     const add = (version: number, ref: string, cost: number) => {
-      const id = s.e.runs.createItem({ pipeline: "inbox", version, trigger: "t", connector: "c", ref, title: "x", fields: {}, first: [] });
+      const id = s.e.runs.createItem({ pipeline: "inbox", version, trigger: "t", connector: "c", ref, title: "x", fields: {}, first: [], test: ref.startsWith("test-") });
       s.db.prepare("UPDATE work SET stage = 'done' WHERE id = ?").run(id);
       s.db.prepare("INSERT INTO step_runs (work_id, pipeline, step, kind, attempt, graph_version, started_at, ended_at, status, cost_usd) VALUES (?, 'inbox', 'triage', 'decision', 1, ?, 1000, 3000, 'ok', ?)").run(id, version, cost);
     };
@@ -231,5 +231,39 @@ describe("pipeline versions", () => {
     const e = new Engine({ db, home, registry: new Registry(), secrets: new MemorySecrets(), clock: () => 1, publish: () => {} });
     expect(e.runs.listVersions("p")[0]).toMatchObject({ label: "1.0.4", source: "migrated" });
     expect((db.prepare("SELECT graph_version AS v FROM tool_calls").get() as any).v).toBe(4);
+  });
+});
+
+describe("saving over someone else's change", () => {
+  it("with the build it was made from, a save is refused once a newer one is there", async () => {
+    const s = setup();
+    const a = await s.run("pipeline.put", { config: cfg() });
+    const b = await s.run("pipeline.put", { config: cfg({ name: "Theirs" }), base: a.version });
+    expect(b.version).toBe(a.version + 1);
+    await expect(s.run("pipeline.put", { config: cfg({ name: "Mine" }), base: a.version })).rejects.toThrow(/was saved since you opened it/);
+    expect(s.e.store.getConfig("pipeline", "inbox")!.name).toBe("Theirs");
+    expect((await s.run("pipeline.live", { id: "inbox" })).version.version).toBe(b.version);
+    // Without it (ns pipeline put), a save replaces what's there.
+    await s.run("pipeline.put", { config: cfg({ name: "Mine" }) });
+    expect(s.e.store.getConfig("pipeline", "inbox")!.name).toBe("Mine");
+  });
+
+  it("doesn't start or stop the pipeline", async () => {
+    const s = setup();
+    const on = { triggers: [{ id: "t", kind: "schedule", everySec: 3600 }], steps: [{ id: "ask", name: "Ask", kind: "ask", question: "ok?", outputs: ["ok"] }], edges: [{ from: "t", to: "ask" }] };
+    const a = await s.run("pipeline.put", { config: cfg({ ...on, running: true }) });
+    expect(a.problems.filter((x: any) => x.level === "error")).toEqual([]);
+    expect(a.pipeline.running).toBe(true);
+    const b = await s.run("pipeline.put", { config: cfg({ ...on, name: "Edited", running: false }), base: a.version });
+    expect(b.pipeline).toMatchObject({ name: "Edited", running: true });
+  });
+
+  it("two new pipelines with one name get an id each", async () => {
+    const s = setup();
+    const made = await Promise.all([1, 2].map(() => s.run("pipeline.create", { name: "Inbox", project: "pj" })));
+    expect(made.map((r) => r.pipeline.id).sort()).toEqual(["inbox", "inbox-2"]);
+    expect(made[0].pipeline).toMatchObject({ name: "Inbox", project: "pj", running: false, steps: [] });
+    await expect(s.run("pipeline.create", { name: " ", project: "pj" })).rejects.toThrow(/needs a name/);
+    await expect(s.run("pipeline.create", { name: "x", project: "nope" })).rejects.toThrow();
   });
 });

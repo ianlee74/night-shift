@@ -25,6 +25,11 @@ export function callBridge(pipe: string, token: string, op: "list" | "call", arg
         reject(e);
       }
     });
+    // It quit, or stopped listening to us: don't wait out the time limit. (After an answer this does nothing.)
+    sock.on("close", () => {
+      clearTimeout(timer);
+      reject(new Error("Night Shift closed the connection before it answered."));
+    });
     sock.on("error", (e) => {
       clearTimeout(timer);
       reject(new Error(`Can't reach Night Shift: ${e.message}`));

@@ -10,12 +10,13 @@ import { readPermissions, runSandboxed, type Permissions } from "./sandbox.js";
  * Module registry: built-in modules (shipped with the app) plus folder modules from
  * `<home>/modules/<name>/`. A folder module loads only once the owner has trusted its exact
  * contents: the hash covers every file in its folder, dependencies included, so any change needs a
- * new approval.
+ * new approval. What runs is a copy of what was approved, kept in `<home>/module-store`, so editing
+ * the folder changes nothing until the new contents are trusted.
  *
  * A folder module that provides only functions never runs inside the app: it's read in a sandboxed
  * process (see sandbox.ts) and each step runs there, with only the permissions its package.json
  * declares. A module that provides a connector or a provider runs inside the app, with full access
- * to this PC, and the Modules screen says so.
+ * to this PC. That only shows once its code has been read, so it takes a second approval.
  */
 
 export interface FolderModule {
@@ -24,6 +25,10 @@ export interface FolderModule {
   hash: string;
   trusted: boolean;
   loaded: boolean;
+  /** The contents running now: what was approved, which the folder may have moved on from. */
+  running?: string;
+  /** It provides a connector or provider, and the owner hasn't yet let it run inside the app. */
+  needsFull?: boolean;
   provides: string[];
   /** What its package.json asks for (nightShift.permissions), shown before you trust it. */
   permissions?: Permissions;
@@ -58,6 +63,17 @@ export class Registry {
     this.origin.set(`${def.kind}:${key}`, from);
   }
 
+  /** Takes out everything a folder module gave. Code already running inside the app stays in memory until a restart. */
+  private unregister(name: string) {
+    for (const [k, from] of this.origin) {
+      if (from !== `folder:${name}`) continue;
+      const [kind, key] = [k.slice(0, k.indexOf(":")), k.slice(k.indexOf(":") + 1)];
+      (kind === "connector" ? this.connectors : kind === "function" ? this.functions : this.providers).delete(key);
+      this.sandboxed.delete(key);
+      this.origin.delete(k);
+    }
+  }
+
   list() {
     const out: { kind: string; name: string; title: string; from: string }[] = [];
     for (const [k, d] of this.connectors) out.push({ kind: "connector", name: k, title: d.title, from: this.origin.get(`connector:${k}`)! });
@@ -66,61 +82,138 @@ export class Registry {
     return out;
   }
 
-  /** Finds folder modules and loads the trusted ones. */
+  /**
+   * Finds folder modules and loads the trusted ones. `isTrusted` is asked with the hash of a module's
+   * contents, and with `full:<hash>` for whether it may run inside the app.
+   */
   async loadFolder(dir: string, isTrusted: (name: string, hash: string) => boolean, log: (m: string) => void, home = path.dirname(dir)) {
-    // Modules already loaded stay loaded (a changed one needs a restart once it's trusted again).
     const prev = new Map(this.folder.filter((m) => m.loaded).map((m) => [m.name, m]));
+    const store = path.join(home, "module-store");
     this.folder = [];
-    if (!fs.existsSync(dir)) return;
-    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!ent.isDirectory()) continue;
-      const mdir = path.join(dir, ent.name);
-      const m: FolderModule = { name: ent.name, dir: mdir, hash: hashDir(mdir), trusted: false, loaded: false, provides: [] };
-      m.trusted = isTrusted(m.name, m.hash);
-      const old = prev.get(m.name);
-      if (old) {
-        this.folder.push(old.hash === m.hash ? old : { ...m, loaded: false, provides: old.provides, error: "changed since it loaded; restart after trusting it" });
-        continue;
-      }
+    const names = fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).filter((x) => x.isDirectory()).map((x) => x.name) : [];
+    // One whose folder is gone stops too.
+    for (const name of prev.keys()) if (!names.includes(name)) this.unregister(name);
+    for (const name of names) {
+      const mdir = path.join(dir, name);
+      const m: FolderModule = { name, dir: mdir, hash: "", trusted: false, loaded: false, provides: [] };
       this.folder.push(m);
+      const old = prev.get(name);
       try {
+        m.hash = hashDir(mdir);
         m.permissions = readPermissions(mdir);
       } catch (e) {
         m.error = (e as Error).message;
-        continue;
       }
-      if (!m.trusted) continue;
-      try {
-        const entry = entryOf(mdir);
-        // Read it in the sandbox first: functions only, and it never loads inside the app.
-        const probe = (await runSandboxed({ mode: "probe", dir: mdir, entry, permissions: m.permissions, home, timeoutMs: 30_000 })) as ProbedDef[];
-        if (!Array.isArray(probe) || !probe.length) throw new Error("exports no modules (expected a default export)");
-        if (probe.every((d) => d.kind === "function")) {
-          for (const d of probe) {
-            const fn = probedFunction(d);
-            checkDef(fn);
-            this.register(fn, `folder:${m.name}`);
-            this.sandboxed.set(fn.name, { dir: mdir, entry, permissions: m.permissions, hasUndo: !!d.hasUndo });
-            m.provides.push(`function:${fn.name}`);
-          }
-          m.access = "sandboxed";
-          m.loaded = true;
+      m.trusted = !m.error && isTrusted(name, m.hash);
+      if (old) {
+        const stillOk = isTrusted(name, old.running!) && (old.access !== "full" || isTrusted(name, `full:${old.running}`));
+        const keep = { loaded: true, running: old.running, access: old.access, provides: old.provides };
+        if (!stillOk) {
+          this.unregister(name);
+          if (old.access === "full") m.error = "No longer trusted. It ran inside Night Shift, so restart to stop it completely";
+        } else if (m.error) {
+          Object.assign(m, keep);
           continue;
-        }
-        m.access = "full";
-        const mod = await import(/* @vite-ignore */ `${pathToFileURL(entry).href}?v=${m.hash.slice(0, 12)}`);
-        const defs: unknown[] = [mod.default ?? mod.modules].flat().filter(Boolean);
-        if (!defs.length) throw new Error("exports no modules (expected a default export)");
-        for (const d of defs) {
-          checkDef(d);
-          this.register(d, `folder:${m.name}`);
-          m.provides.push(`${d.kind}:${d.kind === "function" ? d.name : d.type}`);
-        }
-        m.loaded = true;
-      } catch (e) {
-        m.error = (e as Error).message;
-        log(`module ${m.name} failed to load: ${m.error}`);
+        } else if (m.hash === old.running) {
+          Object.assign(m, keep);
+          continue;
+        } else if (!m.trusted) {
+          Object.assign(m, keep, { error: "changed since you trusted it; the version you trusted keeps running until you trust the new one" });
+          continue;
+        } else if (old.access === "full") {
+          Object.assign(m, keep, { error: "The new version is trusted; restart Night Shift to run it" });
+          continue;
+        } else this.unregister(name);
       }
+      if (!m.trusted || m.error) continue;
+      try {
+        await this.load(m, storedCopy(m, store), home, isTrusted(name, `full:${m.hash}`));
+      } catch (e) {
+        this.unregister(name);
+        m.provides = [];
+        m.error = (e as Error).message;
+        log(`module ${name} failed to load: ${m.error}`);
+      }
+    }
+    // Copies of contents nobody runs any more, from earlier versions: only at start, when nothing uses one.
+    if (!prev.size) dropUnused(store, new Set(this.folder.filter((x) => x.running).map((x) => copyName(x))));
+  }
+
+  /** Loads one trusted module from its approved copy. */
+  private async load(m: FolderModule, dir: string, home: string, full: boolean) {
+    const entry = entryOf(dir);
+    // Read it in the sandbox first: functions only, and it never loads inside the app.
+    const probe = (await runSandboxed({ mode: "probe", dir, entry, permissions: m.permissions!, home, timeoutMs: 30_000 })) as ProbedDef[];
+    if (!Array.isArray(probe) || !probe.length) throw new Error("exports no modules (expected a default export)");
+    if (probe.every((d) => d.kind === "function")) {
+      for (const d of probe) {
+        const fn = probedFunction(d);
+        checkDef(fn);
+        this.register(fn, `folder:${m.name}`);
+        this.sandboxed.set(fn.name, { dir, entry, permissions: m.permissions!, hasUndo: !!d.hasUndo });
+        m.provides.push(`function:${fn.name}`);
+      }
+      m.access = "sandboxed";
+    } else {
+      m.access = "full";
+      if (!full) {
+        m.needsFull = true;
+        m.error = "It provides a connector or an AI provider, which runs inside Night Shift with full access to this PC. Allow that to load it";
+        return;
+      }
+      const mod = await import(/* @vite-ignore */ pathToFileURL(entry).href);
+      const defs: unknown[] = [mod.default ?? mod.modules].flat().filter(Boolean);
+      if (!defs.length) throw new Error("exports no modules (expected a default export)");
+      for (const d of defs) {
+        checkDef(d);
+        this.register(d, `folder:${m.name}`);
+        m.provides.push(`${d.kind}:${d.kind === "function" ? d.name : d.type}`);
+      }
+    }
+    m.loaded = true;
+    m.running = m.hash;
+  }
+}
+
+const copyName = (m: { name: string; hash: string }) => `${m.name}-${m.hash.slice(0, 32)}`;
+
+/**
+ * The copy of a trusted module's exact contents that runs, made when it isn't there yet. It is checked
+ * each time, so neither a file changed while it was copied nor one changed in the store gets to run.
+ */
+function storedCopy(m: FolderModule, store: string): string {
+  const to = path.join(store, copyName(m));
+  if (fs.existsSync(to)) {
+    if (safeHash(to) === m.hash) return to;
+    fs.rmSync(to, { recursive: true, force: true });
+  }
+  const part = `${to}.part`;
+  fs.rmSync(part, { recursive: true, force: true });
+  fs.cpSync(m.dir, part, { recursive: true });
+  if (safeHash(part) !== m.hash) {
+    fs.rmSync(part, { recursive: true, force: true });
+    throw new Error("its files changed while it was loading; check it and trust it again");
+  }
+  fs.renameSync(part, to);
+  return to;
+}
+
+function safeHash(dir: string): string | null {
+  try {
+    return hashDir(dir);
+  } catch {
+    return null;
+  }
+}
+
+function dropUnused(store: string, used: ReadonlySet<string>) {
+  if (!fs.existsSync(store)) return;
+  for (const name of fs.readdirSync(store)) {
+    if (used.has(name)) continue;
+    try {
+      fs.rmSync(path.join(store, name), { recursive: true, force: true });
+    } catch {
+      /* in use or locked: next start */
     }
   }
 }
@@ -178,7 +271,10 @@ function entryOf(dir: string) {
   throw new Error("no entry file (package.json main, index.mjs or index.js)");
 }
 
-/** sha256 over every file's relative path and contents, in a fixed order. */
+/**
+ * sha256 over every file's relative path and contents, in a fixed order. A folder with links in it has
+ * no hash: what a link leads to can change without the folder changing.
+ */
 export function hashDir(dir: string): string {
   const h = createHash("sha256");
   const walk = (d: string) => {
@@ -190,7 +286,7 @@ export function hashDir(dir: string): string {
         h.update("\0");
         h.update(fs.readFileSync(full));
         h.update("\0");
-      }
+      } else throw new Error(`${path.relative(dir, full)} is a link; a module must hold its own files (npm install copies them, pnpm and npm link don't)`);
     }
   };
   walk(dir);

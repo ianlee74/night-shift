@@ -1,13 +1,35 @@
-import type { ProviderError } from "../sdk/index.js";
+import type { ProviderError, Usage } from "../sdk/index.js";
 import { retryAfter } from "../connectors/http.js";
 
 export function perr(code: ProviderError["code"], message: string, resetsAt?: string): ProviderError {
   return Object.assign(new Error(message), { code, resetsAt }) as ProviderError;
 }
 
+/** An error of a call that was made and billed all the same: Night Shift records what it used. */
+export function billed<E extends Error>(e: E, usage: Usage | undefined, model?: string): E {
+  return Object.assign(e, usage ? { usage } : {}, model ? { model } : {});
+}
+
+/** Waits, unless `signal` stops the call first (it then throws the signal's reason). */
+export function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(t);
+      reject(signal!.reason);
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
 /**
  * JSON over HTTPS for API-key providers: bearer auth (or the vendor's own key header), 429s retried after Retry-After (up to three
- * times, at most two minutes each), 401/403 reported as signed out. The key is never logged.
+ * times, at most two minutes each), 401 reported as signed out. A 403 is only this call's failure (a
+ * model or feature the key may not use), so it doesn't hold the account's other work. The key is never logged.
  */
 export async function callJson<T>(o: {
   name: string;
@@ -53,10 +75,10 @@ export async function callJson<T>(o: {
     if ((o.retry ?? [429]).includes(r.status) && attempt < 3) {
       const wait = Math.min(retryAfter(r.headers.get("retry-after"), ex?.waitS ?? (r.status === 429 ? 10 : 2 ** (attempt + 1))), 120);
       o.log(`${r.status === 429 ? "rate limited" : `answered ${r.status}`}; waiting ${wait}s`);
-      await new Promise((res) => setTimeout(res, wait * 1000));
+      await pause(wait * 1000, o.signal);
       continue;
     }
-    if (r.status === 401 || r.status === 403) throw perr("signed_out", `${o.name} refused the API key (${r.status})`);
+    if (r.status === 401) throw perr("signed_out", `${o.name} refused the API key (401)`);
     const detail = ex?.message ?? (typeof body?.error?.message === "string" ? body.error.message : text.slice(0, 300));
     throw new Error(`${o.name} answered ${r.status}${detail ? `: ${detail}` : ""}`);
   }

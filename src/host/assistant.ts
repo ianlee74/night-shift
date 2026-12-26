@@ -11,7 +11,8 @@ import { PipelineConfig, contentHash } from "../core/graph.js";
 import { MAX_DIFF_CHARS, diffSettings } from "../core/pipeline-diff.js";
 import { catalogParts } from "./designer.js";
 import { CommandFailure, dispatch, type CommandTable } from "./commands.js";
-import { SECRET_VALUE, scrub } from "../shared/secrets-shape.js";
+import { SECRET_VALUE, scrub as hideKeys } from "../shared/secrets-shape.js";
+import { scrub as hideKnown } from "../core/store.js";
 import { REPORT_REPO, REPORT_BRANCH, reportMissing, reportReady, reportBody, reportLabels, reportType, validShot, type ReportDraft } from "../shared/report.js";
 import { files } from "../shared/home.js";
 
@@ -59,6 +60,9 @@ const DAY_MS = 24 * 3600_000;
 
 const NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const CMD_RE = /^[a-z][\w.-]*$/i;
+
+/** Anything shaped like a key, and every saved secret Night Shift knows. */
+const scrub = (s: string) => hideKeys(hideKnown(s));
 
 /**
  * Commands marked read that still call an AI, wait on a person or reach out to another system;
@@ -503,6 +507,8 @@ export interface AskArgs {
    * names, asks for the draft's differences from that version too.
    */
   editor?: unknown;
+  /** A name for this question, which assistant.stop takes. */
+  turn?: unknown;
 }
 
 export interface Attached {
@@ -645,6 +651,12 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
   const now = d.clock ?? Date.now;
   const folder = path.join(d.home, "skills");
   let asking = false;
+  /** The question being answered, as the panel names it, and what ends its AI call. */
+  let going: { turn: string; stop: AbortController } | null = null;
+  const begin = (turn: unknown): AbortSignal => {
+    going = { turn: typeof turn === "string" ? turn : "", stop: new AbortController() };
+    return going.stop.signal;
+  };
 
   /** The owner's skill files, and the files that couldn't be read as skills. */
   const ownSkills = (): { skills: LoadedSkill[]; problems: { file: string; error: string }[] } => {
@@ -794,6 +806,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI → Accounts & models, then ask again.");
     if (asking) throw new CommandFailure("busy", "The AI is still answering the last question.");
     asking = true;
+    const signal = begin(a.turn);
     try {
       const data: { cmd: string; args?: unknown; json: string; truncated: boolean }[] = [];
       let total = 0;
@@ -836,10 +849,13 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
         add("connector.tools", await connectionTools(table));
       }
 
+      // A key typed into an ordinary setting, or found in an item, stays on this computer.
+      for (const x of data) x.json = scrub(x.json);
+
       const history = (Array.isArray(a.history) ? a.history : [])
         .filter((h): h is { who: "you" | "ai"; text: string } => !!h && typeof h === "object" && ((h as { who?: unknown }).who === "you" || (h as { who?: unknown }).who === "ai") && typeof (h as { text?: unknown }).text === "string")
         .slice(-MAX_HISTORY)
-        .map((h) => ({ who: h.who, text: h.text.length > MAX_HISTORY_CHARS ? `${h.text.slice(0, MAX_HISTORY_CHARS)}…` : h.text }));
+        .map((h) => ({ who: h.who, text: scrub(h.text.length > MAX_HISTORY_CHARS ? `${h.text.slice(0, MAX_HISTORY_CHARS)}…` : h.text) }));
 
       const reference = referenceFor(text, history, !!editor);
       const prompt = buildPrompt({ text, skill, history, data, reference: reference.text });
@@ -881,7 +897,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       let offered: { label?: unknown; pipeline?: unknown }[] = [];
       let design = "";
       try {
-        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM + (editor ? EDIT_RULES : "") + (draft && !skill ? DRAFT_RULES : ""), schema }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE, ...(typeof a.project === "string" && e.store.getConfig("project", a.project) ? { project: a.project } : {}) });
+        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM + (editor ? EDIT_RULES : "") + (draft && !skill ? DRAFT_RULES : ""), schema, signal }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE, ...(typeof a.project === "string" && e.store.getConfig("project", a.project) ? { project: a.project } : {}) });
         const v = r.value as { answer: string; changes?: unknown; design?: unknown; fixes?: unknown };
         answer = v.answer.trim();
         if (skill?.name === "research" && Array.isArray(v.fixes)) offeredFixes = v.fixes;
@@ -932,6 +948,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       };
     } finally {
       asking = false;
+      going = null;
     }
   };
 
@@ -968,7 +985,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
   };
   const githubConnections = () => e.store.listConfig("connector").filter((c) => c.type === "github" && c.enabled);
 
-  const reportDraft = async (a: { text?: unknown; draft?: unknown; history?: unknown; context?: unknown }) => {
+  const reportDraft = async (a: { text?: unknown; draft?: unknown; history?: unknown; context?: unknown; turn?: unknown }) => {
     const text = typeof a.text === "string" ? a.text.trim() : "";
     if (!text) throw new CommandFailure("bad_args", "Write what you want to report.");
     if (text.length > MAX_TEXT) throw new CommandFailure("bad_args", "That is too long to send in one go.");
@@ -976,6 +993,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     if (!e.store.listConfig("provider").length) throw new CommandFailure("no_provider", "No AI provider is set up. Add one in Settings → AI → Accounts & models, then try again.");
     if (asking) throw new CommandFailure("busy", "The AI is still answering the last question.");
     asking = true;
+    const signal = begin(a.turn);
     try {
       const draft = cleanDraft(a.draft);
       const history = (Array.isArray(a.history) ? a.history : [])
@@ -1006,7 +1024,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       });
       let v: { answer: string; draft: Record<string, unknown>; ready: boolean };
       try {
-        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM, schema }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE });
+        const r = await e.ai.askFull(undefined, { prompt, system: SYSTEM, schema, signal }, { task: ASSISTANT_TASK, stage: ASSISTANT_STAGE });
         v = r.value as typeof v;
       } catch (err) {
         const code = (err as { code?: unknown }).code;
@@ -1034,6 +1052,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       };
     } finally {
       asking = false;
+      going = null;
     }
   };
 
@@ -1081,7 +1100,7 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
     "assistant.report-draft": {
       access: "write",
       summary: "Updates an issue report draft from one message (it costs one AI call): {text, draft?, history?, context?}. Returns the AI's reply, the draft and whether it is ready. Nothing is filed.",
-      run: (a: { text?: unknown; draft?: unknown; history?: unknown; context?: unknown }) => reportDraft(a ?? {}),
+      run: (a: { text?: unknown; draft?: unknown; history?: unknown; context?: unknown; turn?: unknown }) => reportDraft(a ?? {}),
     },
     "assistant.report-file": {
       access: "write",
@@ -1187,6 +1206,15 @@ export function assistantCommands(d: AssistantDeps): CommandTable {
       access: "write",
       summary: "Asks the AI one question (it costs what one AI call costs): {text, skill?, attach?: [{cmd, args}], history?, editor?: {pipeline, config}}. Only read commands can be attached. With editor, the answer may offer changes to that pipeline (changes); nothing is saved.",
       run: (a: AskArgs) => ask(a ?? {}),
+    },
+    "assistant.stop": {
+      access: "write",
+      summary: "Ends the AI call of the question being answered: {turn}, the name it was asked with. What the AI has done by then may still be charged.",
+      run: (a: { turn?: unknown }) => {
+        const mine = !!going && typeof a?.turn === "string" && a.turn !== "" && going.turn === a.turn;
+        if (mine) going!.stop.abort(new CommandFailure("aborted", "You stopped the answer."));
+        return { stopped: mine };
+      },
     },
     "assistant.open-skills": {
       access: "write",

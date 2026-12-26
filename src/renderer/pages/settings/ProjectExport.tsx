@@ -30,7 +30,7 @@ export function ProjectExport({ project, pipelines, onClose }: { project: { id: 
     <Modal title="Export project" onClose={onClose} wide>
       <div data-testid="project-export">
         <p className="dim small" style={{ marginTop: 0 }}>
-          One zip file with {project.name}'s settings, {out?.icon ? "its icon, " : ""}the pipelines you pick and the connections they use. Someone else imports it with Settings → Projects → Import project.
+          One zip file with {project.name}'s settings, {out?.icon ? "its icon, " : ""}the pipelines you pick and the connections they use. Someone else imports it with Projects → Import project….
         </p>
         <div className="row">
           <b>Pipelines to include</b>

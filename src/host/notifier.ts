@@ -12,6 +12,8 @@ export interface Notice {
   body: string;
   /** The page to open when it's clicked. */
   page: "needs" | "work" | "overview";
+  /** The item it's about, when it's about one. */
+  work?: number;
 }
 
 export interface NotifySettings {
@@ -44,6 +46,8 @@ export function inQuiet(q: NotifySettings["quiet"], at: Date): boolean {
 
 export class Notifier {
   private seenNeeds = new Set<number>();
+  /** The items the pending notices are about. */
+  private about = new Set<number>();
   private pending: { needs: string[]; failed: string[]; signIn: string[]; backups: string[] } = { needs: [], failed: [], signIn: [], backups: [] };
   private lastSent = -Infinity;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -94,15 +98,18 @@ export class Notifier {
         this.seenNeeds.add(n.id);
         const title = this.store.work(n.work_id)?.title ?? `Work ${n.work_id}`;
         this.pending.needs.push(`${title}: ${n.question}`);
+        this.about.add(n.work_id);
       }
     } else if (topic === "work.changed" && data?.stage === "verifying" && data?.from !== "verifying") {
       const w = this.store.work(Number(data.id));
       this.pending.needs.push(`${w?.title ?? `Work ${data.id}`}: ready for you to check`);
+      this.about.add(Number(data.id));
     } else if (topic === "provider.signed-out") {
       this.pending.signIn.push(String(data?.name ?? data?.id ?? "An AI provider"));
     } else if (topic === "work.changed" && data?.stage === "failed") {
       const w = this.store.work(Number(data.id));
       this.pending.failed.push(w ? `${w.title}${w.reason ? `: ${w.reason}` : ""}` : `Work ${data.id}`);
+      this.about.add(Number(data.id));
     } else if (topic === "backup.changed" && data?.ok === false) {
       const name = this.store.getConfig("project", String(data.project))?.name ?? String(data.project);
       this.pending.backups.push(`Backup of ${name} failed: ${String(data.error ?? "unknown error")}`);
@@ -116,6 +123,7 @@ export class Notifier {
     const s = this.settings();
     if (!s.enabled) {
       this.pending = { needs: [], failed: [], signIn: [], backups: [] };
+      this.about.clear();
       return;
     }
     const now = this.clock();
@@ -127,6 +135,9 @@ export class Notifier {
     }
     const { needs, failed, signIn, backups } = this.pending;
     this.pending = { needs: [], failed: [], signIn: [], backups: [] };
+    // One item, one notice about it and nothing else: a click opens that item.
+    const work = this.about.size === 1 && !signIn.length && !backups.length ? [...this.about][0] : undefined;
+    this.about.clear();
     this.lastSent = now;
     const parts: string[] = [];
     if (signIn.length) parts.push(`Sign in to ${[...new Set(signIn)].join(", ")}: its work waits until you do.`);
@@ -134,7 +145,7 @@ export class Notifier {
     if (failed.length) parts.push(failed.length === 1 ? `Failed: ${failed[0]}` : `${failed.length} items failed`);
     if (backups.length) parts.push(backups.length === 1 ? backups[0]! : `${backups.length} backups failed`);
     const page = signIn.length ? "overview" : needs.length ? "needs" : failed.length ? "work" : backups.length ? "overview" : "work";
-    this.send({ title: needs.length || signIn.length ? "Night Shift needs you" : failed.length ? "Night Shift: work failed" : "Night Shift: backup failed", body: parts.join("\n").slice(0, 300), page });
+    this.send({ title: needs.length || signIn.length ? "Night Shift needs you" : failed.length ? "Night Shift: work failed" : "Night Shift: backup failed", body: parts.join("\n").slice(0, 300), page, ...(work ? { work } : {}) });
   }
 
   stop() {

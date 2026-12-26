@@ -63,7 +63,10 @@ describe("project rules", () => {
     const p = project({ folders: [{ path: "C:\\Art", write: false }, { path: "D:\\Notes\\", write: true }], shell: ["npm test:*"] });
     const r = runAccess(p, ["Read", "Edit", "Write"], false, "win32");
     expect(r.tools).toEqual(["Read", "Edit", "Write", "Bash(npm test:*)"]);
-    expect(r.allowed).toEqual(["Read", "Bash(npm test:*)", "Edit(./**)", "Edit(D:/Notes/**)", "Read(C:/Art/**)", "Read(D:/Notes/**)"]);
+    expect(r.allowed).toEqual(["Bash(npm test:*)", "Edit(./**)", "Edit(D:/Notes/**)", "Read(./**)", "Read(C:/Art/**)", "Read(D:/Notes/**)"]);
+    // Reading is by folder too: a bare Read, Glob or Grep rule would allow the whole disk.
+    const q = runAccess(project({ repos: [{ connector: "github", repo: "org/app", access: "read", path: "E:\\app" }] }), ["Read", "Glob", "Grep"], true, "win32");
+    expect(q).toMatchObject({ tools: ["Read", "Glob", "Grep"], allowed: ["Read(./**)", "Read(E:/app/**)"] });
     expect(r.addDirs).toEqual(["C:\\Art", "D:\\Notes\\"]);
     // A step with its own tools list gets no shell commands from the project.
     expect(runAccess(p, ["Read"], true, "win32").tools).toEqual(["Read"]);
@@ -91,6 +94,10 @@ describe("project rules", () => {
       expect(bad).toMatchObject({ ok: false, output: "nope" });
       const leak = await runSetup(`node -e "console.log('key=' + process.env.KEY)"`, dir, { KEY: "s3cr3t-value" }, { hide: ["s3cr3t-value"] });
       expect(leak.output).toBe("key=[secret]");
+      // Only the end of a long output is kept: a secret on the cut leaves no tail.
+      const cut = await runSetup(`node -e "console.log(process.env.KEY + 'x'.repeat(7990))"`, dir, { KEY: "s3cr3t-value-that-is-long" }, { hide: ["s3cr3t-value-that-is-long"] });
+      expect(cut.output.length).toBeLessThanOrEqual(8010);
+      expect(cut.output).not.toMatch(/long|value/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -351,6 +358,22 @@ describe("a project's workspace in the engine", () => {
     expect(runs.length).toBe(1);
     const waiting = t.e.runs.branches(runs[0]!.cwd.includes(`${a}-`) ? b : a);
     expect(waiting.some((x) => /Waiting for a worktree: 1 are open in Harbor Lights/.test(x.reason ?? ""))).toBe(true);
+  });
+
+  it("an item that waits for a worktree gives its place to the item that holds it", async () => {
+    const t = await setup();
+    const p = t.s.getConfig("project", "hl")!;
+    await t.call("project.put", { config: { ...p, workspace: { ...p.workspace, worktrees: { ...p.workspace!.worktrees, max: 1 } } } });
+    const a = t.e.testItem("fix", undefined, { title: "first" });
+    await t.settle();
+    // The first holds the worktree and has given its place away (it needed you, say). The second takes the only place.
+    t.s.update(a, { slot: 0 });
+    t.s.putConfig("pipeline", { ...t.s.getConfig("pipeline", "fix")!, maxItems: 1 });
+    const b = t.e.testItem("fix", undefined, { title: "second" });
+    t.s.update(b, { slot: 1 });
+    await t.settle();
+    expect(t.e.runs.branches(b).some((x) => /Waiting for a worktree/.test(x.reason ?? ""))).toBe(true);
+    expect(t.s.work(b)!.slot).toBe(0);
   });
 
   it("refuses a connection the project leaves out, and says so before the pipeline starts", async () => {
@@ -785,6 +808,40 @@ describe("a project's workspace in the engine", () => {
     await t.settle();
     expect(remote(t, "sdlc/issue-11")).toBe(head);
     expect(t.s.timeline(a).map((e: any) => e.text).join("\n")).toMatch(/Kept sdlc\/issue-11: others pushed to it after this item/);
+  });
+
+  it("keeps a branch of its own too when someone else pushed to it, and follows its own later pushes", async () => {
+    const t = await setup();
+    await sharedLine(
+      t,
+      "s",
+      [
+        { id: "build", name: "Build", kind: "build" },
+        { id: "push", name: "Push", kind: "action", function: "git-push" },
+        { id: "build2", name: "Build again", kind: "build", workspace: { type: "git", connector: "github", repo: "org/app" } },
+        { id: "push2", name: "Push again", kind: "action", function: "git-push" },
+        { id: "check", name: "Check", kind: "ask", question: "OK?", outputs: ["ok"] },
+      ],
+      undefined,
+    );
+    // No shared branch: each item gets its own.
+    const cfg = (await t.call("pipeline.show", { id: "s" })) as any;
+    for (const x of cfg.steps) if (x.workspace) delete x.workspace.branch;
+    await t.call("pipeline.put", { config: cfg });
+    const [a, b] = [t.e.testItem("s", undefined, { title: "One", data: { number: 12 } }), t.e.testItem("s", undefined, { title: "Two", data: { number: 13 } })];
+    await t.settle();
+    await releaseAll(t, "s", ["push", "push2"]);
+    const branchOf = (id: number) => (t.s.view(t.s.work(id)!).links.find((l: any) => l.role === "branch") as any).ref.split("@")[1] as string;
+    // Somebody else's commit on b's branch.
+    git(t.checkout, "fetch", "-q", "origin");
+    const theirs = git(t.checkout, "commit-tree", `origin/${branchOf(b)}^{tree}`, "-p", `origin/${branchOf(b)}`, "-m", "mine").trim();
+    git(t.checkout, "push", "-q", "origin", `${theirs}:refs/heads/${branchOf(b)}`);
+    for (const id of [a, b]) t.e.cancel(id);
+    await t.settle();
+    const said = (id: number) => t.s.timeline(id).map((e: any) => e.text).join("\n");
+    expect(said(a)).toContain(`Undone: Delete branch ${branchOf(a)} in org/app`);
+    expect(said(b)).toContain(`Kept ${branchOf(b)}: others pushed to it`);
+    expect(said(b)).not.toContain("Undone: Delete branch");
   });
 
   it("never lets a shared branch be the default branch", async () => {

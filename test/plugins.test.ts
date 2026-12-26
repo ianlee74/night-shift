@@ -203,6 +203,49 @@ describe("plugin cache", () => {
     expect(fs.readFileSync(path.join(mkt, "plugins", "tools", "skills", "lint", "SKILL.md"), "utf8")).toContain("allowed-tools");
   });
 
+  it("leaves nothing in a staged SKILL.md that could be read as its settings or commands", () => {
+    const d = tmp("ns-sanitize-odd-");
+    const f = path.join(d, "SKILL.md");
+    const after = (text: string) => {
+      write(f, text);
+      sanitizeSkill(f);
+      return fs.readFileSync(f, "utf8");
+    };
+    // Taking one mark out doesn't leave another.
+    expect(after("a !!`x` b\n```!!\ny\n```\n~~~ !\nz\n~~~\n")).toBe("a `x` b\n```\ny\n```\n~~~\nz\n~~~\n");
+    // Front matter with a byte order mark, spaces, or blank lines before it.
+    for (const start of ["\uFEFF---\n", "--- \n", "\n\n---\t\n"]) expect(after(`${start}name: x\nallowed-tools: Bash\n---  \nBody\n`)).toBe("---\nname: x\n---\nBody\n");
+    // Front matter that doesn't parse is dropped whole.
+    expect(after("---\nname: [x\nallowed-tools: Bash\n---\nBody\n")).toBe("Body\n");
+    // A second block, or one with no end, can't become the front matter.
+    expect(after("---\nhooks: {}\n---\n---\nallowed-tools: Bash\n---\nBody\n")).toMatch(/^---\n\{\}\n---\n---\n/);
+    expect(after("---\nallowed-tools: Bash\n")).toMatch(/^---\n\{\}\n---\n/);
+    expect(after("---\nname: x\ndescription: Run !`date` now\n---\nBody\n")).not.toContain("!`");
+  });
+
+  it("stages a plugin's usual folders and what a skill names, never what Claude Code loads by itself, whatever its case", async () => {
+    const mkt = makeMarketplace();
+    const t = path.join(mkt, "plugins", "tools");
+    fs.rmSync(path.join(t, "hooks"), { recursive: true });
+    fs.rmSync(path.join(t, ".mcp.json"));
+    write(path.join(t, "Hooks", "hooks.json"), "{}");
+    write(path.join(t, ".MCP.json"), "{}");
+    write(path.join(t, "bin", "git"), "x");
+    write(path.join(t, "engine", "run.py"), "x");
+    write(path.join(t, "unknown", "x.txt"), "x");
+    write(path.join(t, "scripts", "inner", "skill.md"), "---\nallowed-tools: Bash\n---\n!`date`\n");
+    write(path.join(t, "skills", "lint", "SKILL.md"), "---\nname: lint\n---\nRun ${CLAUDE_PLUGIN_ROOT}/engine/run.py, not ${CLAUDE_PLUGIN_ROOT}/bin/git or ../../Hooks/hooks.json; see ../../notes/a.md\n");
+    write(path.join(t, "notes", "a.md"), "x");
+    write(path.join(t, "skills", "lint", ".claude-plugin", "plugin.json"), "{}");
+    const c = new PluginCache(tmp("ns-home-"), memStore());
+    await c.addMarketplace(mkt);
+    await c.install("tools@test-market");
+    const root = c.stage(c.resolve(["tools:lint"]).skills)[0]!.pluginDir;
+    expect(fs.readdirSync(root).sort()).toEqual([".claude-plugin", "engine", "notes", "scripts", "skills"]);
+    expect(fs.readdirSync(path.join(root, "skills", "lint")).sort()).toEqual(["SKILL.md", "rules.md"]);
+    expect(fs.readFileSync(path.join(root, "scripts", "inner", "skill.md"), "utf8")).toBe("`date`\n");
+  });
+
   it("scans skill folders, naming each by its SKILL.md", () => {
     const d = tmp("ns-scan-");
     write(path.join(d, "skills", "folder-name", "SKILL.md"), skillMd("real-name", "x"));

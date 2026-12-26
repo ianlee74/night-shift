@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Err } from "../../components";
+import { Err, StatusText } from "../../components";
 import { LinkedText } from "../../LinkedText";
 import { call, cls, useAction } from "../../lib";
 import { emptyPicks, toAnswers, type Picks } from "./askAnswers";
@@ -20,15 +20,16 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
   const qs = v.questions?.length ? v.questions : null;
   const [picks, setPicks] = useState<Picks>(() => emptyPicks(qs?.length ?? 0));
   const [typing, setTyping] = useState(false);
-  // A new question starts with no answers.
+  // A new question starts with no answers, no note and nothing checked.
   useEffect(() => {
     setPicks(emptyPicks(qs?.length ?? 0));
     setNotes("");
+    setTicked(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.needs]);
   const withAnswers = qs ? { answers: toAnswers(picks) } : {};
   const send = (choice: string) =>
-    void act.run(() => call("needs.answer", { id: v.needs, choice, ...withAnswers, ...(notes.trim() ? { text: notes.trim() } : {}) }), `Answered: ${choice}.`).then((r) => r && (setNotes(""), onDone()));
+    void act.attempt(() => call("needs.answer", { id: v.needs, choice, ...withAnswers, ...(notes.trim() ? { text: notes.trim() } : {}) }), `Answered: ${choice}.`).then((r) => r.ok && (setNotes(""), onDone()));
   return (
     <section
       className={cls(plain ? "wk-block" : "card", "wk-verify")}
@@ -160,13 +161,13 @@ export function AskCard({ id, v, onDone, plain }: { id: number; v: AskCardData; 
           </button>
         ))}
         {!v.choices.length && (
-          <button className="primary" disabled={busy || !notes.trim()} onClick={() => void act.run(() => call("needs.answer", { id: v.needs, text: notes.trim() }), "Answered.").then((r) => r && (setNotes(""), onDone()))}>
+          <button className="primary" disabled={busy || !notes.trim()} onClick={() => void act.attempt(() => call("needs.answer", { id: v.needs, text: notes.trim() }), "Answered.").then((r) => r.ok && (setNotes(""), onDone()))}>
             Answer
           </button>
         )}
       </div>
       <Err error={act.error} />
-      {act.done && <p className="ok-text small">{act.done}</p>}
+      <StatusText text={act.done} />
     </section>
   );
 }
@@ -191,9 +192,9 @@ function AskChat({ id, v, onDone }: { id: number; v: AskCardData; onDone(): void
   );
   const send = () => {
     const msg = text.trim();
-    if (!msg) return;
-    void act.run(() => call("ask.chat", { id, text: msg }), "").then((r) => {
-      if (r === undefined) return;
+    if (!msg || act.busy || v.chatting || v.held) return;
+    void act.attempt(() => call("ask.chat", { id, text: msg })).then((r) => {
+      if (!r.ok) return;
       setLog((l) => [...l.slice(-50), { who: "you", text: msg }]);
       setText("");
       onDone();
@@ -218,7 +219,7 @@ function AskChat({ id, v, onDone }: { id: number; v: AskCardData; onDone(): void
           value={text}
           disabled={v.held}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && !v.chatting && send()}
+          onKeyDown={(e) => e.key === "Enter" && send()}
         />
         {v.chatting ? (
           <button onClick={() => void act.run(() => call("ask.chat-stop", { id }), "Stopped the reply.").then(onDone)}>Stop</button>

@@ -154,7 +154,7 @@ export class Runs {
     const rows = this.db
       .prepare(
         `SELECT g.version, g.major, g.minor, g.at, g.source, g.note,
-           (SELECT COUNT(*) FROM work w WHERE w.pipeline = g.pipeline AND w.graph_version = g.version AND w.origin_ref NOT LIKE 'test-%') AS items
+           (SELECT COUNT(*) FROM work w WHERE w.pipeline = g.pipeline AND w.graph_version = g.version AND w.test = 0) AS items
          FROM graph_versions g WHERE g.pipeline = ? ORDER BY g.version DESC`,
       )
       .all(pipeline) as { version: number; major: number; minor: number; at: number; source: string; note: string | null; items: number }[];
@@ -174,13 +174,13 @@ export class Runs {
     const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
     const columns = groups.map((g) => {
       const vs = g.versions.map(Number).filter(Number.isInteger).join(",") || "-1";
-      const test = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.graph_version IN (${vs}) AND w.origin_ref LIKE 'test-%'`).get(pipeline) as { n: number }).n);
+      const test = Number((this.db.prepare(`SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.graph_version IN (${vs}) AND w.test = 1`).get(pipeline) as { n: number }).n);
       const works = this.db
         .prepare(
           `SELECT w.id, w.stage, w.created_at, w.updated_at,
              COALESCE((SELECT SUM(COALESCE(r.cost_usd, (SELECT SUM(c.cost_usd) FROM ai_calls c WHERE c.step_run = r.id), 0)) FROM step_runs r WHERE r.work_id = w.id), 0) AS cost,
              COALESCE((SELECT SUM(MAX(0, r.ended_at - r.started_at)) FROM step_runs r WHERE r.work_id = w.id AND r.ended_at IS NOT NULL), 0) AS ms
-           FROM work w WHERE w.pipeline = ? AND w.graph_version IN (${vs}) AND w.origin_ref NOT LIKE 'test-%'`,
+           FROM work w WHERE w.pipeline = ? AND w.graph_version IN (${vs}) AND w.test = 0`,
         )
         .all(pipeline) as { id: number; stage: string; created_at: number; updated_at: number; cost: number; ms: number }[];
       const fin = works.filter((w) => w.stage === "done" || w.stage === "failed");
@@ -207,7 +207,7 @@ export class Runs {
           `SELECT r.step, r.status, r.started_at, r.ended_at,
              COALESCE(r.cost_usd, (SELECT SUM(c.cost_usd) FROM ai_calls c WHERE c.step_run = r.id), 0) AS cost
            FROM step_runs r JOIN work w ON w.id = r.work_id
-           WHERE r.pipeline = ? AND r.graph_version IN (${vs}) AND w.origin_ref NOT LIKE 'test-%'`,
+           WHERE r.pipeline = ? AND r.graph_version IN (${vs}) AND w.test = 0`,
         )
         .all(pipeline) as { step: string; status: string; started_at: number; ended_at: number | null; cost: number }[];
       const steps: Record<string, { runs: number; avgMs: number; p90Ms: number; avgUsd: number; errors: number }> = {};
@@ -277,13 +277,15 @@ export class Runs {
     /** How much its source text was trusted (see WorkRow.trust), and since when a person or a trusted label vouched for it. */
     trust?: WorkRow["trust"];
     approvedAt?: number | null;
+    /** Made with Run a test item. */
+    test?: boolean;
   }): number {
     return this.store.tx(() => {
       const now = this.now();
       const r = this.db
         .prepare(
-          `INSERT INTO work (pipeline, origin_connector, origin_ref, origin_url, origin_data, title, description, stage, links, created_at, updated_at, stage_since, graph_version, fields, trigger, visits, trust, approved_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+          `INSERT INTO work (pipeline, origin_connector, origin_ref, origin_url, origin_data, title, description, stage, links, created_at, updated_at, stage_since, graph_version, fields, trigger, visits, trust, approved_at, test)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)`,
         )
         .run(
           o.pipeline,
@@ -302,6 +304,7 @@ export class Runs {
           o.trigger,
           o.trust ?? null,
           o.approvedAt ?? null,
+          o.test ? 1 : 0,
         );
       const id = Number(r.lastInsertRowid);
       this.db.prepare("INSERT INTO stage_events (work_id, pipeline, stage, entered_at) VALUES (?, ?, 'running', ?)").run(id, o.pipeline, now);
@@ -348,6 +351,7 @@ export class Runs {
     return this.db.prepare("SELECT * FROM branches WHERE status = 'ready' AND (not_before IS NULL OR not_before <= ?) ORDER BY id").all(now) as unknown as BranchRow[];
   }
   setBranch(id: number, set: Partial<Omit<BranchRow, "id">>) {
+    if (set.reason) set = { ...set, reason: scrub(set.reason) };
     const keys = Object.keys(set);
     if (!keys.length) return;
     this.db.prepare(`UPDATE branches SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => (set as Record<string, string | number | null>)[k]!), this.now(), id);
@@ -362,19 +366,19 @@ export class Runs {
   startStep(o: { workId: number; branchId: number | null; pipeline: string; step: string; kind: string; attempt: number; version: number | null; input: unknown }): number {
     const r = this.db
       .prepare("INSERT INTO step_runs (work_id, branch_id, pipeline, step, kind, attempt, graph_version, started_at, status, input) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
-      .run(o.workId, o.branchId, o.pipeline, o.step, o.kind, o.attempt, o.version, this.now(), j(o.input));
+      .run(o.workId, o.branchId, o.pipeline, o.step, o.kind, o.attempt, o.version, this.now(), j(scrub(o.input)));
     return Number(r.lastInsertRowid);
   }
   endStep(id: number, o: { status: StepRunRow["status"]; output?: string | null; result?: unknown; error?: string | null }) {
     const cost = (this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) AS c FROM ai_calls WHERE step_run = ?").get(id) as { c: number }).c;
-    this.db.prepare("UPDATE step_runs SET ended_at = ?, status = ?, output = ?, result = ?, error = ?, cost_usd = ? WHERE id = ?").run(this.now(), o.status, o.output ?? null, j(o.result), o.error ?? null, cost, id);
+    this.db.prepare("UPDATE step_runs SET ended_at = ?, status = ?, output = ?, result = ?, error = ?, cost_usd = ? WHERE id = ?").run(this.now(), o.status, o.output ?? null, j(scrub(o.result)), scrub(o.error) ?? null, cost, id);
   }
   /** Adds to a step run's recorded input (e.g. the prompt as it was filled in). */
   noteInput(id: number, add: Record<string, unknown>) {
     const r = this.db.prepare("SELECT input FROM step_runs WHERE id = ?").get(id) as { input: string | null } | undefined;
     if (!r) return;
     const cur = r.input ? (JSON.parse(r.input) as Record<string, unknown>) : {};
-    this.db.prepare("UPDATE step_runs SET input = ? WHERE id = ?").run(JSON.stringify({ ...cur, ...add }), id);
+    this.db.prepare("UPDATE step_runs SET input = ? WHERE id = ?").run(JSON.stringify({ ...cur, ...scrub(add) }), id);
   }
   stepRuns(workId: number): StepRunRow[] {
     return this.db.prepare("SELECT * FROM step_runs WHERE work_id = ? ORDER BY id").all(workId) as unknown as StepRunRow[];
@@ -397,7 +401,7 @@ export class Runs {
         `INSERT INTO tool_calls (at, work_id, step_run, connector, tool, access, input, result, ok, error, duration_ms, graph_version)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT r.graph_version FROM step_runs r WHERE r.id = ?), (SELECT w.graph_version FROM work w WHERE w.id = ?)))`,
       )
-      .run(this.now(), c.workId ?? null, c.stepRun ?? null, c.connector, c.tool, c.access, j(c.input), j(c.result), c.ok ? 1 : 0, c.error ?? null, c.ms, c.stepRun ?? null, c.workId ?? null);
+      .run(this.now(), c.workId ?? null, c.stepRun ?? null, c.connector, c.tool, c.access, j(scrub(c.input)), j(scrub(c.result)), c.ok ? 1 : 0, c.error === undefined ? null : (scrub(c.error) as string), c.ms, c.stepRun ?? null, c.workId ?? null);
   }
   /** Count one trigger check or blocker lookup in the hour's counter row. */
   countApi(c: { connector: string; pipeline?: string; trigger?: string; kind: "poll" | "blockers"; ok: boolean; ms: number }) {
@@ -475,34 +479,6 @@ export class Runs {
       .prepare("SELECT DISTINCT c.work_id AS workId, w.trust AS trust, w.approved_at AS approvedAt FROM created_refs c LEFT JOIN work w ON w.id = c.work_id WHERE c.ref = ?")
       .all(ref) as { workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null }[];
     return rows.filter((r) => r.workId !== null) as { workId: number; trust: WorkRow["trust"]; approvedAt: number | null }[];
-  }
-
-  /**
-   * Successful calls of these tools whose result holds `"key":value` (the logged result is JSON), with
-   * when each was made and how trusted the item it was made for was. Calls made for no item have
-   * `workId: null` (the Assistant, a person acting).
-   */
-  callsMaking(tools: string[], key: string, value: string | number): { at: number; workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null; input: string | null }[] {
-    const needle = `%${JSON.stringify(key)}:${JSON.stringify(value).replace(/([%_\\])/g, "\\$1")}%`;
-    return this.db
-      .prepare(
-        `SELECT t.at AS at, t.work_id AS workId, w.trust AS trust, w.approved_at AS approvedAt, t.input AS input
-         FROM tool_calls t LEFT JOIN work w ON w.id = t.work_id
-         WHERE t.ok = 1 AND t.tool IN (${tools.map(() => "?").join(",")}) AND t.result LIKE ? ESCAPE '\\' ORDER BY t.at`,
-      )
-      .all(...tools, needle) as { at: number; workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null; input: string | null }[];
-  }
-
-  /** Night Shift's own `add_labels` calls that added this label to this ref (the ref as the tool gives it back, in full). */
-  labelledByUs(ref: string, label: string): { at: number; workId: number | null; trust: WorkRow["trust"]; approvedAt: number | null }[] {
-    return this.callsMaking(["add_labels"], "ref", ref).filter((c) => {
-      try {
-        const labels = (JSON.parse(c.input ?? "{}") as { labels?: unknown }).labels;
-        return Array.isArray(labels) && labels.includes(label);
-      } catch {
-        return false;
-      }
-    });
   }
 
   /** Whether the trigger's last check searched a public repo; null before one did. */
@@ -626,7 +602,7 @@ export class Runs {
       | { version: number; major: number; minor: number }
       | undefined;
     if (!cur) return null;
-    const fin = "w.pipeline = ? AND w.stage IN ('done','failed') AND w.origin_ref NOT LIKE 'test-%'";
+    const fin = "w.pipeline = ? AND w.stage IN ('done','failed') AND w.test = 0";
     const prevRow = this.db
       .prepare(`SELECT MAX(w.graph_version) AS v FROM work w WHERE ${fin} AND w.graph_version < ? AND w.graph_version IN (SELECT version FROM graph_versions WHERE pipeline = ?)`)
       .get(pipeline, cur.version, pipeline) as { v: number | null };
@@ -686,9 +662,9 @@ export class Runs {
     const out = { versions, since: versions[0]?.at ?? null, items, steps, triggers };
     if (!versions.length) return out;
     const vs = versions.map((v) => Number(v.version)).join(",");
-    const real = "w.pipeline = ? AND w.graph_version IN (" + vs + ") AND w.origin_ref NOT LIKE 'test-%'";
+    const real = "w.pipeline = ? AND w.graph_version IN (" + vs + ") AND w.test = 0";
 
-    items.test = Number((this.db.prepare("SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.graph_version IN (" + vs + ") AND w.origin_ref LIKE 'test-%'").get(pipeline) as { n: number }).n);
+    items.test = Number((this.db.prepare("SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.graph_version IN (" + vs + ") AND w.test = 1").get(pipeline) as { n: number }).n);
     const works = this.db.prepare("SELECT w.id, w.stage, w.trigger, w.created_at, w.updated_at FROM work w WHERE " + real).all(pipeline) as { id: number; stage: string; trigger: string | null; created_at: number; updated_at: number }[];
     items.total = works.length;
     for (const w of works) {

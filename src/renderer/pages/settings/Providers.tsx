@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Empty, Err, Field, Loading, Modal, ModelChoices, SchemaForm, type ModelInfoLite, type ModelsByProvider } from "../../components";
+import { ConfirmDialog, ConflictNote, Empty, Err, Field, FormProblems, Loading, ModelChoices, SchemaForm, StatusText, useFormProblems, type ModelInfoLite, type ModelsByProvider } from "../../components";
+import { useDraft } from "../../draft";
 import { call, cls, LIVE, money, useAction, useCall } from "../../lib";
+import { leaving, useUnsaved } from "../../unsaved";
 import { usedBy, useAiData, type Routing } from "./Ai";
 import { day, modelRows, refreshNote } from "./models-view";
 import { ProviderIcon } from "./ProviderIcon";
@@ -54,7 +56,8 @@ export function AccountsView({ initial }: { initial?: string }) {
   const [sel, setSel] = useState<string | null>(initial ?? null);
   const [draft, setDraft] = useState<Provider | null>(null);
   const [adding, setAdding] = useState(false);
-  if (list.error) return <Err error={list.error} />;
+  // A failed reload never takes the editor, and what was typed in it, off the screen.
+  if (list.error && !list.data) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const types = (mods.data?.types ?? []).filter((t) => t.kind === "provider");
   const current = draft ?? list.data.find((p) => p.id === sel) ?? list.data[0] ?? null;
@@ -120,7 +123,7 @@ export function AccountsView({ initial }: { initial?: string }) {
     <Split
       list={
         <>
-          <button className="primary" onClick={() => setAdding(true)} data-testid="provider-add">
+          <button className="primary" onClick={() => leaving(() => setAdding(true))} data-testid="provider-add">
             Add account…
           </button>
           <ul className="pick-list">
@@ -141,7 +144,7 @@ export function AccountsView({ initial }: { initial?: string }) {
               const l = line(p);
               return (
                 <li key={p.id}>
-                  <button className={cls("pick", "pick-icon", p.id === current?.id && !draft && "on")} onClick={() => (setDraft(null), setSel(p.id))} data-testid={`provider-${p.id}`}>
+                  <button className={cls("pick", "pick-icon", p.id === current?.id && !draft && "on")} onClick={() => (draft || p.id !== current?.id) && leaving(() => (setDraft(null), setSel(p.id)))} data-testid={`provider-${p.id}`}>
                     <span className="connector-badge">
                       <ProviderIcon type={p.type} />
                     </span>
@@ -214,8 +217,21 @@ function ProviderEditor({
   onRemoved(): void;
   onCancel(): void;
 }) {
-  const [v, setV] = useState(p);
+  const edit = useDraft<Provider>(p, { key: `provider:${p.id}`, label: `the settings of ${p.name}` });
+  const { value: v, set: setV } = edit;
+  useUnsaved(`provider-new:${p.id}`, isNew, `the new account ${v.name}`);
+  const problems = useFormProblems();
   const act = useAction();
+  const save = async () => {
+    const r = await act.attempt(() => call<Provider>("provider.put", { config: v }), "Saved.");
+    if (!r.ok) return;
+    edit.accept(v, r.value);
+    onSaved(r.value.id);
+  };
+  const remove = async () => {
+    const r = await act.attempt(() => call("provider.remove", { id: p.id }));
+    if (r.ok) onRemoved();
+  };
   const check = useAction();
   const refresh = useAction();
   const [status, setStatus] = useState<Status | null>(null);
@@ -236,8 +252,7 @@ function ProviderEditor({
   }, [isNew, p.id, p.type, JSON.stringify(p.config), refresh.busy, check.busy]);
   const listed = models?.[p.id];
   const own = { models: isNew ? [] : (listed?.models ?? []), empty: isNew ? "save the account to list its models" : !models ? "loading its models…" : listed?.error ? "its models can't be listed" : "it lists no models" };
-  useEffect(() => setV(p), [p]);
-  const dirty = isNew || JSON.stringify(v) !== JSON.stringify(p);
+  const dirty = isNew || edit.dirty;
   return (
     <div className="stack">
       <section className="card">
@@ -255,7 +270,7 @@ function ProviderEditor({
               Remove…
             </button>
           )}
-          <button className="primary" disabled={!dirty || act.busy} onClick={() => void act.run(() => call<Provider>("provider.put", { config: v }), "Saved.").then((r) => r && onSaved(r.id))}>
+          <button className="primary" disabled={!dirty || edit.conflict || problems.list.length > 0 || act.busy} title={problems.list[0]} onClick={() => void save()}>
             Save
           </button>
         </div>
@@ -266,14 +281,15 @@ function ProviderEditor({
             {cli?.file && <div className="mono dim">{cli.file}</div>}
           </div>
         )}
-        <Err error={act.error} />
-        {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
+        <Err error={confirm ? null : act.error} />
+        <ConflictNote what={p.name} draft={edit} />
+        <StatusText text={dirty ? null : act.done} />
         {problem && <p className="bad-box">{problem}</p>}
         {!type && <p className="warn-box">The "{p.type}" provider type isn't installed.</p>}
         {!isNew && (
           <>
           <div className="row">
-            <button disabled={check.busy} onClick={() => void check.run(() => call<Record<string, Status>>("provider.status", { name: p.id })).then((r) => r && setStatus(r[p.id] ?? null))}>
+            <button disabled={check.busy} onClick={() => void check.attempt(() => call<Record<string, Status>>("provider.status", { name: p.id })).then((r) => r.ok && setStatus(r.value[p.id] ?? null))}>
               Check sign-in
             </button>
             <button
@@ -298,12 +314,12 @@ function ProviderEditor({
           <p className="dim small">When it hits a usage limit or a budget, each job moves to the next step of its chain (Per job), or waits until it resets.</p>
           <Err error={check.error} />
           {status && (
-            <p className={status.ok ? "ok-text" : "bad"}>
+            <p role="status" className={status.ok ? "ok-text" : "bad"}>
               {status.ok ? "Signed in and working." : "Not working."} {status.detail}
               {status.pausedUntil ? ` Paused until ${new Date(status.pausedUntil).toLocaleString()}.` : ""}
             </p>
           )}
-          {check.done && <p className="ok-text small">{check.done}</p>}
+          <StatusText text={check.done} stay />
           </>
         )}
       </section>
@@ -318,7 +334,7 @@ function ProviderEditor({
               title="Lists its models again and reads their prices from the vendor's price page."
               onClick={() => {
                 const started = Date.now();
-                void refresh.run(() => call<ModelsByProvider>("models.list", { provider: p.id, refresh: true }), (r) => refreshNote(r[p.id], started, p.name)).then((r) => r && models && setModels({ ...models, ...r }));
+                void refresh.attempt(() => call<ModelsByProvider>("models.list", { provider: p.id, refresh: true }), (r) => refreshNote(r[p.id], started, p.name)).then((r) => r.ok && models && setModels({ ...models, ...r.value }));
               }}
             >
               {refresh.busy ? "Loading…" : `Refresh from ${p.name}`}
@@ -328,8 +344,8 @@ function ProviderEditor({
             Turn a model off to stop it being offered anywhere. Prices are dollars per million tokens (per image for images), read from the vendor's price page when you refresh; a model without one records its calls as "cost unknown". Open a model to correct what it can do or its price. A name like <span className="mono">opus</span> follows the newest version: show its versions to see or pick a fixed one.
           </p>
           <Err error={refresh.error} />
-          {refresh.done && <p className="ok-text small">{refresh.done}</p>}
-          {listed?.error && <p className="bad">{listed.error}</p>}
+          <StatusText text={refresh.done} stay />
+          <Err error={listed?.error} />
           {!models ? (
             <Loading />
           ) : !own.models.length ? (
@@ -381,7 +397,9 @@ function ProviderEditor({
         </div>
         {/* Its own default-model settings only show when it lists no models to pick from in Per job. */}
         <ModelChoices.Provider value={{ ...own, hide: own.models.length > 0 }}>
-          <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+          <FormProblems.Provider value={problems.report}>
+            <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV((x) => ({ ...x, config }))} />
+          </FormProblems.Provider>
         </ModelChoices.Provider>
       </section>
       {type && type.secrets.length > 0 && (
@@ -397,16 +415,9 @@ function ProviderEditor({
         </section>
       )}
       {confirm && (
-        <Modal title={`Remove ${p.name}?`} onClose={() => setConfirm(false)}>
+        <ConfirmDialog title={`Remove ${p.name}?`} confirm="Remove" keep="Keep it" busy={act.busy} error={act.error} onConfirm={() => void remove()} onClose={() => setConfirm(false)}>
           <p>Its steps are taken out of every job's chain; a job left with none uses Most work's chain again.</p>
-          <div className="row">
-            <span className="grow" />
-            <button onClick={() => setConfirm(false)}>Keep it</button>
-            <button className="primary" onClick={() => void act.run(() => call("provider.remove", { id: p.id })).then((r) => (setConfirm(false), r && onRemoved()))}>
-              Remove
-            </button>
-          </div>
-        </Modal>
+        </ConfirmDialog>
       )}
     </div>
   );
@@ -463,9 +474,10 @@ function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider
   const source = shown ? priceSource(m) : null;
   const lc = m.price?.longContext;
   const dirty = JSON.stringify(price) !== JSON.stringify(fieldsOf(m.price));
+  useUnsaved(`price:${provider}:${m.id}`, dirty, `the price of ${m.id}`);
   const tag = (cap: string, on: boolean) => {
     const caps = on ? [...m.capabilities, cap] : m.capabilities.filter((c) => c !== cap);
-    void act.run(() => call("models.tag", { provider, model: m.id, capabilities: caps })).then((r) => r && onSaved());
+    void act.attempt(() => call("models.tag", { provider, model: m.id, capabilities: caps })).then((r) => r.ok && onSaved());
   };
   const savePrice = () => {
     const p: Partial<Record<PriceKey, number>> & { longContext?: Record<string, number> } = {};
@@ -473,14 +485,14 @@ function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider
     const above = num(price["lc.above"]);
     const rates = Object.fromEntries(LC_KEYS.filter(({ k }) => k !== "above" && num(price[`lc.${k}`]) !== undefined).map(({ k }) => [k, num(price[`lc.${k}`])!]));
     if (above && Object.keys(rates).length) p.longContext = { above, ...rates };
-    void act.run(() => call("models.price", { provider, model: m.id, price: Object.keys(p).length ? p : null })).then((r) => r && onSaved());
+    void act.attempt(() => call("models.price", { provider, model: m.id, price: Object.keys(p).length ? p : null })).then((r) => r.ok && onSaved());
   };
   return (
     <>
       <tr className={cls(m.hidden && "dim", version && "model-version")} data-testid={`model-${m.id}`}>
         <td>
           <label className="toggle" title={m.hidden ? "Not offered in model lists" : "Offered in model lists"}>
-            <input type="checkbox" aria-label={`Offer ${m.id}`} checked={!m.hidden} disabled={act.busy} onChange={(e) => void act.run(() => call("models.offer", { provider, model: m.id, offered: e.target.checked })).then((r) => r && onSaved())} />
+            <input type="checkbox" aria-label={`Offer ${m.id}`} checked={!m.hidden} disabled={act.busy} onChange={(e) => void act.attempt(() => call("models.offer", { provider, model: m.id, offered: e.target.checked })).then((r) => r.ok && onSaved())} />
           </label>
         </td>
         <td>
@@ -537,7 +549,7 @@ function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider
                     </label>
                   ))}
                 </div>
-                <button className="ghost small" disabled={act.busy} onClick={() => void act.run(() => call("models.tag", { provider, model: m.id, capabilities: null })).then((r) => r && onSaved())}>
+                <button className="ghost small" disabled={act.busy} onClick={() => void act.attempt(() => call("models.tag", { provider, model: m.id, capabilities: null })).then((r) => r.ok && onSaved())}>
                   Use the vendor's tags
                 </button>
               </div>
@@ -567,7 +579,7 @@ function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider
                   Save price
                 </button>
                 {m.priceFrom === "owner" && (
-                  <button className="ghost small" disabled={act.busy} title="Drops your price; the vendor's (from the last refresh) is used." onClick={() => void act.run(() => call("models.price", { provider, model: m.id, price: null })).then((r) => r && onSaved())}>
+                  <button className="ghost small" disabled={act.busy} title="Drops your price; the vendor's (from the last refresh) is used." onClick={() => void act.attempt(() => call("models.price", { provider, model: m.id, price: null })).then((r) => r.ok && onSaved())}>
                     Use the vendor's price
                   </button>
                 )}

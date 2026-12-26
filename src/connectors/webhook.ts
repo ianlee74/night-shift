@@ -1,7 +1,9 @@
 import { defineConnector, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
 import { callSignal } from "../core/call-signal.js";
-import { isPrivateHost } from "./web-search.js";
+import { cant } from "../core/step-errors.js";
+import { outbound } from "../core/outbound.js";
+import { slackMentions, slackText, type SlackMentions } from "./slack-text.js";
 
 /**
  * Webhook connector: posts a message to an incoming-webhook URL. Covers Discord, Slack incoming
@@ -14,13 +16,13 @@ import { isPrivateHost } from "./web-search.js";
 
 type Format = "discord" | "slack" | "teams" | "json";
 
-export function webhookBody(format: Format, text: string, title?: string, extra?: Record<string, unknown>) {
+export function webhookBody(format: Format, text: string, title?: string, extra?: Record<string, unknown>, mentions?: SlackMentions) {
   const full = title ? `**${title}**\n${text}` : text;
   switch (format) {
     case "discord":
       return { content: full.slice(0, 2000), allowed_mentions: { parse: [] } };
     case "slack":
-      return { text: (title ? `*${title}*\n${text}` : text).slice(0, 40_000) };
+      return { text: slackText(title ? `*${title}*\n${text}` : text, mentions).slice(0, 40_000) };
     case "teams":
       return {
         type: "message",
@@ -81,9 +83,10 @@ export default defineConnector({
         .default(false)
         .describe("Turn on to post to a service on this computer or your local network (also allows plain http addresses). Leave it off for internet services.")
         .meta({ title: "Allow a local address" }),
+      mentions: slackMentions(z).describe("Slack only. Messages often repeat text other people wrote, such as an issue's title. Choose which mentions in them notify anyone. With the first two, a link always shows the address it goes to."),
     }),
   create(ctx) {
-    const cfg = ctx.config as { format: Format; allowPrivate: boolean };
+    const cfg = ctx.config as { format: Format; allowPrivate: boolean; mentions?: SlackMentions };
     return {
       tools: webhookTools,
       async call(tool, input) {
@@ -92,10 +95,15 @@ export default defineConnector({
         const url = await ctx.secret("url");
         if (!url) throw new Error(`${ctx.name} needs its url secret`);
         const u = new URL(url);
-        if (u.protocol !== "https:" && !(cfg.allowPrivate && u.protocol === "http:")) throw new Error("Webhook URLs must use https");
-        if (!cfg.allowPrivate && isPrivateHost(u.hostname)) throw new Error("The webhook URL is on this machine or a private network; turn on allowPrivate to use it");
+        const check = (to: URL) => {
+          if (to.protocol !== "https:" && !cfg.allowPrivate) throw new Error("Webhook URLs must use https");
+        };
         for (let attempt = 0; ; attempt++) {
-          const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data)), signal: callSignal(30_000) });
+          const r = await outbound(u, { allowPrivate: cfg.allowPrivate, check, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data, cfg.mentions)), signal: callSignal(30_000) }).catch((e: Error) => {
+            // Says what to do, not where it is: the URL is the secret.
+            throw /private network/.test(e.message) ? cant("The webhook URL is on this machine or a private network; turn on Allow a local address to use it") : e;
+          });
+          await r.body?.cancel().catch(() => {});
           if (r.status === 429 && attempt < 2) {
             const wait = Math.min(retryAfter(r.headers.get("retry-after"), 2), 30);
             await new Promise((res) => setTimeout(res, wait * 1000));

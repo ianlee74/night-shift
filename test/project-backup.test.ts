@@ -204,13 +204,15 @@ describe("committing to the branch", () => {
     await t.call("project.backup", { id: "web" });
     const c = t.other("foreign.txt");
     git(c, "pull", "--quiet", "--rebase", "origin", "main");
-    // The foreign push happens just before ours, after our fetch.
-    const hook = path.join(t.checkout, ".git", "hooks", "pre-push");
-    fs.writeFileSync(hook, `#!/bin/sh\nif [ -f "${t.home.replace(/\\/g, "/")}/armed" ]; then rm "${t.home.replace(/\\/g, "/")}/armed"; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; git -C "${c.replace(/\\/g, "/")}" push -q origin HEAD:main; fi\nexit 0\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(t.home, "armed"), "");
+    // The foreign push lands just before ours, after our fetch. On the remote's side: the checkout's hooks don't run.
+    git(c, "push", "--quiet", "origin", "HEAD:refs/heads/foreign");
+    const armed = path.join(t.home, "armed").replace(/\\/g, "/");
+    fs.writeFileSync(path.join(t.origin, "hooks", "update"), `#!/bin/sh\nif [ -f "${armed}" ]; then rm "${armed}"; git update-ref refs/heads/main refs/heads/foreign; fi\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(armed, "");
     await t.project("web", {}, { description: "changed" });
     const r = await t.call("project.backup", { id: "web" });
     expect(r).toMatchObject({ ok: true });
+    expect(fs.existsSync(armed)).toBe(false);
     expect(t.files()).toContain("foreign.txt");
     expect(t.show("main", "night-shift/web/project.yaml")).toMatch(/description: changed/);
     expect(git(t.origin, "log", "--format=%s", "main")).toMatch(/foreign foreign\.txt/);

@@ -1,5 +1,6 @@
 import { spawn, execFile } from "node:child_process";
 import path from "node:path";
+import { maskOf } from "../shared/mask.js";
 import { cant } from "./step-errors.js";
 import { REPO_ACCESS, type ProjectConfig, type RepoAccess } from "./config.js";
 
@@ -99,10 +100,14 @@ export interface RunAccess {
   writeDirs: string[];
 }
 
+const READ_TOOLS = new Set(["Read", "Glob", "Grep"]);
+
 /**
  * The tools and permission rules of an agent run in a project. With a workspace, file changes are
- * allowed only in the run's own folder and the folders marked read and write, the project's
- * folders are added to the run, and its shell commands are added unless the step lists its own tools.
+ * allowed only in the run's own folder and the folders marked read and write; reading is allowed
+ * there, in the project's other folders and in its repos' checkouts (Read rules also cover Glob and
+ * Grep; a bare `Read` would allow the whole disk). The project's folders are added to the run, and
+ * its shell commands too unless the step lists its own tools.
  */
 export function runAccess(p: ProjectConfig | undefined, tools: string[], ownTools: boolean, platform: NodeJS.Platform = process.platform): RunAccess {
   const ws = p?.workspace;
@@ -110,9 +115,10 @@ export function runAccess(p: ProjectConfig | undefined, tools: string[], ownTool
   const shell = ownTools ? [] : ws.shell.map((s) => `Bash(${s})`);
   const all = [...tools, ...shell];
   const edits = all.some((t) => t === "Edit" || t === "Write");
-  const allowed = all.filter((t) => t !== "Edit" && t !== "Write");
+  const allowed = all.filter((t) => t !== "Edit" && t !== "Write" && !READ_TOOLS.has(t));
   if (edits) allowed.push("Edit(./**)", ...ws.folders.filter((f) => f.write).map((f) => `Edit(${rulePath(f.path, platform)}/**)`));
-  allowed.push(...ws.folders.map((f) => `Read(${rulePath(f.path, platform)}/**)`));
+  if (all.some((t) => READ_TOOLS.has(t))) allowed.push("Read(./**)");
+  allowed.push(...[...ws.folders.map((f) => f.path), ...ws.repos.flatMap((r) => (r.path ? [r.path] : []))].map((d) => `Read(${rulePath(d, platform)}/**)`));
   return { tools: [...new Set(all)], allowed: [...new Set(allowed)], addDirs: ws.folders.map((f) => f.path), writeDirs: edits ? ws.folders.filter((f) => f.write).map((f) => f.path) : [] };
 }
 
@@ -150,10 +156,13 @@ export interface SetupResult {
   ms: number;
 }
 
-/** Replaces each secret value in a text with [secret]. */
+/** Replaces each secret value in a text with [secret], also where it's escaped, encoded or split over lines (see mask.ts). */
 export function hideSecrets(text: string, values: string[]): string {
-  return values.reduce((s, v) => (v.length >= 4 ? s.split(v).join("[secret]") : s), text);
+  return maskOf(values).text(text);
 }
+
+/** How much of a setup command's output is kept, from its end (characters). */
+const OUTPUT_SHOWN = 8000;
 
 /** Runs the project's setup command in a new worktree. Owner's text only; never item fields. Its output never shows `hide` (the project's secret values). */
 export function runSetup(
@@ -166,12 +175,17 @@ export function runSetup(
   const started = Date.now();
   return new Promise((resolve) => {
     const child = spawn(cmd, { cwd, env: { ...process.env, ...env }, shell: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const mask = maskOf(hide);
     let out = "";
-    const add = (b: Buffer) => {
-      out = (out + b.toString("utf8")).slice(-8000);
+    // Some more than is shown, so a secret on the cut is still found whole.
+    const add = (s: string) => {
+      out = (out + s).slice(-(OUTPUT_SHOWN + mask.longest));
     };
-    child.stdout.on("data", add);
-    child.stderr.on("data", add);
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8");
+      stream.on("data", add);
+      stream.on("error", () => {});
+    }
     const kill = () => {
       if (process.platform === "win32" && child.pid) execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {});
       else child.kill();
@@ -189,7 +203,7 @@ export function runSetup(
     child.on("close", (code) => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      resolve({ ok: code === 0 && !signal?.aborted, output: hideSecrets(out, hide).trim(), ms: Date.now() - started });
+      resolve({ ok: code === 0 && !signal?.aborted, output: mask.text(out, Math.max(0, out.length - OUTPUT_SHOWN)).trim(), ms: Date.now() - started });
     });
   });
 }

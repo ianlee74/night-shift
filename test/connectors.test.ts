@@ -7,7 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import mcp from "../src/connectors/mcp.js";
-import webSearch, { domainAllowed, htmlToText, isPrivateHost } from "../src/connectors/web-search.js";
+import webSearch, { domainAllowed } from "../src/connectors/web-search.js";
+import { htmlToText, tidyLines } from "../src/connectors/html-text.js";
+import { isPrivateHost, outbound } from "../src/core/outbound.js";
 import webhook, { webhookBody } from "../src/connectors/webhook.js";
 import { Bridges } from "../src/core/bridge.js";
 import { Engine } from "../src/core/engine.js";
@@ -118,6 +120,7 @@ describe("MCP connector", () => {
     const e = new Engine({ db, home: dir, registry: r, secrets: new MemorySecrets() });
     cleanup.push(() => (e.gateway.closeAll(), db.close(), fs.rmSync(dir, { recursive: true, force: true })));
     e.store.putConfig("connector", { id: "srv", name: "Server", type: "mcp", config: { ...stdio, readTools: ["echo"] }, enabled: true });
+    e.store.programs.approve(e.store.getConfig("connector", "srv")!);
     const worker = { id: "w", name: "W", grants: [{ connector: "srv", access: "read" as const }] };
     const b = new Bridges(e.gateway);
     const t = b.open({ worker, dryRun: false, connectors: ["srv"], workId: 1 });
@@ -139,7 +142,7 @@ describe("Web search connector", () => {
     expect(domainAllowed({ allowedDomains: [], blockedDomains: ["x.com"] }, "a.x.com")).toBe(false);
     for (const h of ["localhost", "127.0.0.1", "10.1.2.3", "192.168.0.4", "172.20.0.1", "169.254.169.254", "[::1]", "printer", "nas.local"]) expect(isPrivateHost(h), h).toBe(true);
     for (const h of ["example.com", "8.8.8.8", "172.32.0.1"]) expect(isPrivateHost(h), h).toBe(false);
-    expect(htmlToText("<p>Hi&amp;<script>alert(1)</script><b>there</b></p><style>x{}</style>")).toBe("Hi& there");
+    expect(tidyLines(htmlToText("<p>Hi&amp;<script>alert(1)</script><b>there</b></p><style>x{}</style>"))).toBe("Hi& there");
   });
 
   it("native backend turns on the provider's web tools with domain rules, and has no bridge tools", async () => {

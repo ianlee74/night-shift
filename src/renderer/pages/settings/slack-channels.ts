@@ -11,3 +11,6 @@ export function slackChannelOffers(list: SlackChannel[]): { value: string; label
     .sort((a, b) => Number(b.member) - Number(a.member) || a.name.localeCompare(b.name))
     .map((c) => ({ value: c.id, label: `${c.private ? "🔒 " : "#"}${c.name}${c.member ? "" : " (invite the bot to read it)"}` }));
 }
+
+/** Whether any pipeline takes work in from this connection (a trigger watches it). */
+export const watchesConnector = (pipelines: { triggers?: { connector?: string }[] }[], id: string) => pipelines.some((p) => p.triggers?.some((t) => t.connector === id));

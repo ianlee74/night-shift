@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Err, Field } from "../../components";
+import { Err, Field, StatusText } from "../../components";
 import { call, cls, copy, useNav } from "../../lib";
 import { explainSlackError, tokenProblem } from "../../../shared/slack-setup";
 import type { SlackChannel } from "./shared";
@@ -37,6 +37,7 @@ const STEPS: Record<Mode, { id: Step; label: string }[]> = {
 export interface WizardConnector {
   id: string;
   name: string;
+  enabled?: boolean;
   config: Record<string, unknown>;
 }
 
@@ -65,7 +66,8 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
     const cfg = { ...config, ...patch };
     const name = existing?.name ?? (team ? `Slack (${team})` : "Slack");
     await call("connector.put", {
-      config: { id: cid, name, type: "slack", config: cfg, enabled: true },
+      // Running the guide again never switches a connection back on that you turned off.
+      config: { id: cid, name, type: "slack", config: cfg, enabled: existing?.enabled ?? true },
     });
     setId(cid);
     setConfig(cfg);
@@ -116,7 +118,8 @@ export function SlackWizard({ existing, taken, startMode = "notices", onClose, o
               if (teamName) setTeam(teamName);
               next();
             }}
-            ensure={async () => save(mode === "notices" ? { socketMode: false } : {})}
+            // A new one that only posts needs no live connection. One set up before keeps what it has.
+            ensure={async () => save(mode === "notices" && config.socketMode === undefined ? { socketMode: false } : {})}
           />
         )}
 
@@ -269,7 +272,7 @@ function ConnectStep({ existingId, ensure, onBack, onConnected }: { existingId: 
     <>
       <h3>Install the app and copy its token</h3>
       {already && !ok && (
-        <p className="ok-text">
+        <p role="status" className="ok-text">
           Already connected to {already.team} as {already.bot}. Click Next to keep it, or paste a new token below to change it.
         </p>
       )}
@@ -293,8 +296,8 @@ function ConnectStep({ existingId, ensure, onBack, onConnected }: { existingId: 
         />
       </Field>
       {problem && <p className="warn-box small">{problem}</p>}
-      {error && <p className="bad">{error}</p>}
-      {ok && <p className="ok-text">{ok}</p>}
+      <Err error={error} />
+      <StatusText text={ok} stay />
       <p className="dim small">Lost the Slack page? Go to api.slack.com/apps, click your app, and choose Install App on the left.</p>
       {already && !token.trim() ? (
         <Nav onBack={onBack} onNext={() => onConnected(already.team)} />
@@ -352,7 +355,7 @@ function LiveStep({ id, onBack, onNext, onSkip, turnOn }: { id: string; onBack()
         <input type="password" autoComplete="off" placeholder="xapp-…" value={token} onChange={(e) => (setToken(e.target.value), setError(null))} />
       </Field>
       {problem && <p className="warn-box small">{problem}</p>}
-      {error && <p className="bad">{error}</p>}
+      <Err error={error} />
       <div className="wizard-nav">
         <button className="ghost" onClick={onBack}>
           ← Back
@@ -467,8 +470,8 @@ function ChannelsStep({ id, mode, appName, onBack, onNext }: { id: string; mode:
           </button>
         </div>
       )}
-      {error && <p className="bad">{error}</p>}
-      {sent && <p className="ok-text">{sent}</p>}
+      <Err error={error} />
+      <StatusText text={sent} stay />
       <Nav onBack={onBack} onNext={onNext} />
     </>
   );

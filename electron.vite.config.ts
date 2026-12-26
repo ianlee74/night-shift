@@ -26,6 +26,14 @@ export default defineConfig({
   renderer: {
     root: "src/renderer",
     build: { rollupOptions: { input: { index: resolve("src/renderer/index.html") } } },
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        // Only the dev server's page may open its reload socket.
+        name: "dev-csp",
+        apply: "serve",
+        transformIndexHtml: (html: string) => html.replace("connect-src 'self'", "connect-src 'self' ws://localhost:*"),
+      },
+    ],
   },
 });

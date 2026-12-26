@@ -17,8 +17,8 @@ import type { RunSkill } from "../sdk/index.js";
  *   (`github`, `url`, `git-subdir` sources) cloned into `sources/<marketplace>/<plugin>/`, at the
  *   commit the marketplace pins when it pins one.
  * - Only a plugin's skills are used: each run gets a staged copy of the plugin (`staged/<hash>/`)
- *   holding only the skills its step picked, with the plugin's hooks, MCP and LSP servers, agents,
- *   commands and settings left out. Each staged SKILL.md keeps only descriptive front matter (no
+ *   holding only the skills its step picked and the folders of scripts and references they use; the
+ *   plugin's hooks, MCP and LSP servers, agents, commands, programs and settings are left out. Each staged SKILL.md keeps only descriptive front matter (no
  *   `allowed-tools`, `hooks`, `model`…) and its inline `!` commands become plain code, so a skill
  *   can't widen the step's permissions, run hooks or run commands as it loads.
  */
@@ -85,13 +85,22 @@ export type Git = (args: string[], cwd?: string) => Promise<string>;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const GITHUB_REPO = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/;
 
-/** Parts of a plugin a staged copy leaves out: everything but its skills and their files. */
-const NOT_STAGED = new Set([".git", ".claude-plugin", "hooks", ".mcp.json", ".lsp.json", "agents", "commands", "output-styles", "monitors", "settings.json", "skills"]);
+/**
+ * The parts of a plugin that Claude Code loads by itself, never staged (names compared in lower
+ * case, as Windows finds `Hooks` where it looks for `hooks`).
+ */
+const NOT_STAGED = new Set([".git", ".claude-plugin", ".mcp.json", ".lsp.json", "settings.json", "settings.local.json", "hooks", "agents", "commands", "output-styles", "monitors", "workflows", "themes", "bin", "skills"]);
+/** Folders of files that skills run or read, staged with them. Anything else is staged only when a picked skill names it. */
+const SUPPORT = new Set(["scripts", "references", "reference", "assets", "templates", "resources", "shared", "lib", "src", "data", "docs", "examples", "schemas", "prompts", "tools", "utils", "node_modules", "package.json", "requirements.txt", "pyproject.toml"]);
+/** Parts of a skill's own folder that would make it a plugin. */
+const NOT_IN_SKILL = new Set([".git", ".claude-plugin", ".mcp.json", ".lsp.json"]);
+
+const notStaged = (name: string) => NOT_STAGED.has(name.toLowerCase());
 
 /** Front matter a staged SKILL.md keeps; anything else (allowed-tools, hooks, model, context…) could change what the run may do. */
 const SAFE_FRONT_MATTER = new Set(["name", "description", "when_to_use", "argument-hint", "license", "version", "metadata"]);
 /** Bumped when staging changes, so older staged copies are made again. */
-const STAGE_FORMAT = "2";
+const STAGE_FORMAT = "3";
 /** Folders never hashed or copied from a plugin. */
 const NEVER_COPIED = new Set([".git", "node_modules"]);
 
@@ -106,27 +115,75 @@ function checkGit(url: string, ref?: string, sha?: string) {
 }
 
 /**
- * Rewrites a staged SKILL.md: only descriptive front matter, and inline commands (`` !`cmd` ``,
- * ```` ```! ```` blocks) turned into plain code the AI can read but that doesn't run as it loads.
+ * A SKILL.md's front matter and the rest. Read more loosely than Claude Code documents (a byte
+ * order mark, spaces or blank lines around the `---`), so nothing it might take for front matter is
+ * passed over. `yaml` is undefined when there is none.
+ */
+function splitFront(text: string): { yaml?: string; body: string } {
+  const t = text.replace(/^[\s\uFEFF]+(?=---)|^\uFEFF/, "");
+  const m = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(t);
+  return m ? { yaml: m[1] ?? "", body: t.slice(m[0].length) } : { body: t };
+}
+
+/** The fields of a front matter, or none when it doesn't parse. */
+function frontFields(yaml: string | undefined): Record<string, unknown> {
+  try {
+    const y: unknown = parseYaml(yaml ?? "");
+    return y && typeof y === "object" && !Array.isArray(y) ? (y as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Turns inline commands into plain code, again and again until none is left (taking one out can make another). */
+function plainCommands(text: string): string {
+  for (;;) {
+    const next = text.replace(/(`{3,}|~{3,})[ \t]*!+/g, "$1").replace(/!+(?=`)/g, "");
+    if (next === text) return text;
+    text = next;
+  }
+}
+
+/**
+ * Rewrites a staged SKILL.md: only descriptive front matter (none of it when it doesn't parse), and
+ * inline commands (`` !`cmd` ``, ```` ```! ```` blocks) turned into plain code the AI can read but
+ * that doesn't run as it loads.
  */
 export function sanitizeSkill(file: string) {
-  const text = fs.readFileSync(file, "utf8");
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  let front = "";
-  let body = text;
-  if (m) {
-    body = text.slice(m[0].length);
-    let y: Record<string, unknown> = {};
-    try {
-      y = (parseYaml(m[1]!) as Record<string, unknown> | null) ?? {};
-    } catch {
-      y = {};
-    }
-    const kept = Object.fromEntries(Object.entries(y).filter(([k]) => SAFE_FRONT_MATTER.has(k)));
-    front = `---\n${stringifyYaml(kept).trimEnd()}\n---\n`;
+  const { yaml, body } = splitFront(fs.readFileSync(file, "utf8"));
+  const kept = Object.fromEntries(Object.entries(frontFields(yaml)).filter(([k]) => SAFE_FRONT_MATTER.has(k)));
+  // A body that starts with `---` gets ours before it, so it can't be read as front matter itself.
+  const front = Object.keys(kept).length ? `---\n${stringifyYaml(kept).trimEnd()}\n---\n` : /^\s*---/.test(body) ? "---\n{}\n---\n" : "";
+  fs.writeFileSync(file, plainCommands(front + body));
+}
+
+/** Sanitizes every SKILL.md in a staged copy, whatever the case of its name and however deep. */
+function sanitizeAll(dir: string) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) sanitizeAll(full);
+    else if (e.name.toLowerCase() === "skill.md") sanitizeSkill(full);
   }
-  body = body.replace(/```!/g, "```").replace(/!`/g, "`");
-  fs.writeFileSync(file, front + body);
+}
+
+/** The text of a skill's own files, to see which of its plugin's other files it names. */
+function skillText(dir: string): string {
+  let out = "";
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (!NEVER_COPIED.has(e.name)) walk(full);
+      } else if (e.isFile() && fs.statSync(full).size < 512 * 1024) out += `${fs.readFileSync(full, "utf8")}\n`;
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** The top-level names a skill's files point at in its plugin: `${CLAUDE_PLUGIN_ROOT}/name` or `../name`. */
+function namedByText(text: string): Set<string> {
+  return new Set([...text.matchAll(/(?:CLAUDE_PLUGIN_ROOT\}?["']?[\\/]+|(?:\.\.[\\/]+)+)([A-Za-z0-9_.-]+)/g)].map((m) => m[1]!.toLowerCase()));
 }
 
 /** A quick fingerprint of a folder (paths, sizes, change times), skipping .git and node_modules. */
@@ -193,15 +250,8 @@ function readJson(file: string): any {
 
 /** A SKILL.md's frontmatter (name, description), if it has any. */
 export function skillMeta(file: string): { name?: string; description?: string } {
-  const text = fs.readFileSync(file, "utf8");
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!m) return {};
-  try {
-    const y = parseYaml(m[1]!) as Record<string, unknown> | null;
-    return { name: typeof y?.name === "string" ? y.name : undefined, description: typeof y?.description === "string" ? y.description : undefined };
-  } catch {
-    return {};
-  }
+  const y = frontFields(splitFront(fs.readFileSync(file, "utf8")).yaml);
+  return { name: typeof y.name === "string" ? y.name : undefined, description: typeof y.description === "string" ? y.description : undefined };
 }
 
 /**
@@ -497,22 +547,23 @@ export class PluginCache {
       if (!fs.existsSync(path.join(root, ".claude-plugin", "plugin.json"))) {
         const tmp = `${root}.tmp-${process.pid}`;
         fs.rmSync(tmp, { recursive: true, force: true });
-        // The plugin's other files (scripts its skills run), without its hooks, servers, agents and commands.
-        copyTree(src, tmp, (n) => NOT_STAGED.has(n));
+        // The plugin's other files its skills run or read: the usual folders, and what the picked skills name.
+        const named = new Set(picked.flatMap((s) => [...namedByText(skillText(s.dir))]));
+        copyTree(src, tmp, (n) => notStaged(n) || !(SUPPORT.has(n.toLowerCase()) || named.has(n.toLowerCase())));
         for (const s of picked) {
           // A listed skill folder outside skills/ was copied with the rest; it moves under skills/.
           const rel = path.relative(src, s.dir);
           const top = rel.split(/[\\/]/)[0]!;
-          if (rel && !NOT_STAGED.has(top) && !rel.startsWith("..")) fs.rmSync(path.join(tmp, top), { recursive: true, force: true });
-          copyTree(s.dir, path.join(tmp, "skills", s.skill));
+          if (rel && !notStaged(top) && !rel.startsWith("..")) fs.rmSync(path.join(tmp, top), { recursive: true, force: true });
+          copyTree(s.dir, path.join(tmp, "skills", s.skill), rel ? (n) => NOT_IN_SKILL.has(n.toLowerCase()) : notStaged);
         }
         // Folders other listed skills came from aren't staged either.
         for (const s of this.skills().skills.filter((x) => x.plugin === p.name && x.marketplace === p.marketplace && !skillDirs.has(path.resolve(x.dir)))) {
           const rel = path.relative(src, s.dir);
           const top = rel.split(/[\\/]/)[0]!;
-          if (rel && !rel.startsWith("..") && !NOT_STAGED.has(top)) fs.rmSync(path.join(tmp, top), { recursive: true, force: true });
+          if (rel && !rel.startsWith("..") && !notStaged(top)) fs.rmSync(path.join(tmp, top), { recursive: true, force: true });
         }
-        for (const s of picked) sanitizeSkill(path.join(tmp, "skills", s.skill, "SKILL.md"));
+        sanitizeAll(tmp);
         fs.mkdirSync(path.join(tmp, ".claude-plugin"), { recursive: true });
         fs.writeFileSync(path.join(tmp, ".claude-plugin", "plugin.json"), JSON.stringify({ name: p.name, ...(p.version ? { version: p.version } : {}) }, null, 2));
         fs.rmSync(root, { recursive: true, force: true });

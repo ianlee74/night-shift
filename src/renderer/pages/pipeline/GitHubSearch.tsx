@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, useCall } from "../../lib";
 import { SuggestInput } from "../../components";
 import {
@@ -6,18 +6,22 @@ import {
   condDef,
   isAdvanced,
   joinList,
-  parseSearch,
+  readDate,
   sentence,
   splitList,
+  unfinished,
+  writeDate,
   writeSearch,
   type Cond,
   type CondDef,
+  type DateMode,
   type Host,
   type Kind,
   type Scope,
   type Search,
   type State,
 } from "../../../shared/github-search";
+import { editSearch, follow, modelOf } from "./search-model";
 import "./pipeline.css";
 
 /**
@@ -41,11 +45,19 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
   const host: Host = props.host ?? "github";
   const ado = host === "azure-devops";
   const advanced = isAdvanced(props.value);
-  const s = useMemo(() => parseSearch(props.value), [props.value]);
+  const [held, setHeld] = useState(() => modelOf(props.value));
+  const model = follow(held, props.value);
+  if (model !== held) setHeld(model);
+  const s = model.s;
   const [open, setOpen] = useState<Part | null>(null);
   const [menu, setMenu] = useState(false);
   const [text, setText] = useState<string | null>(advanced ? props.value : null);
-  const put = (next: Search) => props.onChange(writeSearch(next));
+  const put = (next: Search) => {
+    const m = editSearch(model, next);
+    setHeld(m);
+    if (m.query !== props.value) props.onChange(m.query);
+  };
+  const waiting = s.conds.some(unfinished) || s.where.some((w) => !w.value.trim());
   const p = sentence(s, host);
   const same = (a: Part | null, b: Part) => !!a && a.kind === b.kind && (a.kind !== "cond" || (b.kind === "cond" && a.i === b.i));
   const fill = (part: Part, label: string, key?: string) => (
@@ -83,6 +95,11 @@ export function GitHubSearch(props: { value: string; onChange(q: string): void; 
             ))}
             {p.words ? <>, {fill({ kind: "words" }, p.words)}</> : null}
           </p>
+          {waiting && (
+            <p className="small warn-text" data-testid="gs-unfinished">
+              What ends in … isn't filled in yet, so it isn't part of the search.
+            </p>
+          )}
           {open && (
             <div className="gs-editor">
               <PartEditor part={open} s={s} put={put} host={host} connector={props.connector} pipeline={props.pipeline} onClose={() => setOpen(null)} onRemove={(i) => (put({ ...s, conds: s.conds.filter((_, j) => j !== i) }), setOpen(null))} />
@@ -454,28 +471,10 @@ function NumberEditor({ value, onChange }: { value: string; onChange(v: string):
   );
 }
 
-type DateMode = "last" | "ago" | "since" | "before" | "between";
-
 function DateEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
-  let m: RegExpMatchArray | null;
-  let mode: DateMode = "last";
-  let n = "7";
-  let unit = "d";
-  let a = "";
-  let b = "";
-  if ((m = value.match(/^>=?@today-(\d+)([dw])$/))) [mode, n, unit] = ["last", m[1]!, m[2]!];
-  else if ((m = value.match(/^<=?@today-(\d+)([dw])$/))) [mode, n, unit] = ["ago", m[1]!, m[2]!];
-  else if ((m = value.match(/^>=?(\d{4}-\d{2}-\d{2})$/))) [mode, a] = ["since", m[1]!];
-  else if ((m = value.match(/^<=?(\d{4}-\d{2}-\d{2})$/))) [mode, a] = ["before", m[1]!];
-  else if ((m = value.match(/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/))) [mode, a, b] = ["between", m[1]!, m[2]!];
-  const write = (o: { mode?: DateMode; n?: string; unit?: string; a?: string; b?: string }) => {
-    const x = { mode, n, unit, a, b, ...o };
-    if (x.mode === "last") onChange(`>=@today-${x.n || 1}${x.unit}`);
-    else if (x.mode === "ago") onChange(`<@today-${x.n || 1}${x.unit}`);
-    else if (x.mode === "since") onChange(`>=${x.a}`);
-    else if (x.mode === "before") onChange(`<${x.a}`);
-    else onChange(`${x.a}..${x.b}`);
-  };
+  const at = readDate(value);
+  const { mode, n, unit, a, b } = at;
+  const write = (o: Partial<typeof at>) => onChange(writeDate({ ...at, ...o }));
   return (
     <div className="gs-row">
       <select aria-label="When" value={mode} onChange={(e) => write({ mode: e.target.value as DateMode })}>

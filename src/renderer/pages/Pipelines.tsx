@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { mergeDescriptions } from "./pipeline/merge-descriptions";
-import { Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
+import { ConfirmDialog, Err, Field, Loading, Modal, type JsonSchema, type ModelsByProvider } from "../components";
 import { copyIds, fragmentOf, fragmentText, pasteFragment, readFragment } from "./pipeline/clipboard";
 import { askInAssistant, call, copy, useAction, useCall, useEditorHandle, useNav, useProject, useViewing } from "../lib";
 import { pipelineProjectLabel } from "../project-avatar";
 import { PipelineRows } from "./home/PipelineRows";
 import { ExportView } from "./pipeline/FileTab";
+import { clearUnsaved, leaving } from "../unsaved";
+import { ConflictDialog, InspectorEdge, MoreMenu, useCanvasRoom } from "./pipeline/CanvasFrame";
+import { NARROW } from "./pipeline/canvas-view";
+import { latest } from "./pipeline/latest";
+import { readDelays, writeDelays } from "./pipeline/raw-text";
+import { RawInput } from "./pipeline/RawInput";
+import { renameBox } from "./pipeline/refs";
+import { unsavedKey, usePipelineDraft } from "./pipeline/use-draft";
 import { NewPipeline } from "./pipeline/NewPipeline";
 import { GraphCanvas, W, type Sel } from "./pipeline/GraphCanvas";
 import { LiveSummary } from "./pipeline/LiveSummary";
@@ -123,7 +130,8 @@ const kindOf = (p: Pipeline) => (x: string): "step" | "trigger" | "sub" => (p.st
 const isMac = typeof navigator !== "undefined" && /Mac/.test(`${navigator.platform} ${navigator.userAgent}`);
 
 function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void; check?: boolean; onNewLatest(l: LatestInfo): void }) {
-  const saved = useCall<Pipeline>("pipeline.show", { id }, ["config.changed"]);
+  const d = usePipelineDraft(id);
+  const { p, saved, draft, dirty, edit: update } = d;
   const sampleUpdate = useCall<{ update: SampleUpdate | null; setIds: string[]; left: string[] }>("pipeline.update-status", { id }, ["config.changed"]);
   /** The pipelines in the upgrade dialog (this one, or the whole set). */
   const [upgrading, setUpgrading] = useState<{ ids: string[]; left: string[] } | null>(null);
@@ -136,12 +144,16 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
   const nav = useNav();
   const scope = useProject();
   const [mode, setMode] = useState<"live" | "edit">(nav.params.mode === "edit" ? "edit" : "live");
-  const [draft, setDraft] = useState<Pipeline | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   useViewing({ pipeline: id, ...(sel?.kind === "step" ? { step: sel.id } : sel?.kind === "trigger" ? { trigger: sel.id } : {}) });
   const [checked, setChecked] = useState<Problem[] | null>(null);
-  const [modal, setModal] = useState<"test" | "file" | "delete" | "versions" | "setup" | null>(null);
+  const [modal, setModal] = useState<"test" | "file" | "delete" | "versions" | "setup" | "discard" | null>(null);
+  /** The boxes the Delete key is about to take out, until that's confirmed. */
+  const [removing, setRemoving] = useState<string[] | null>(null);
+  const room = useCanvasRoom((page) => (mode === "edit" ? (page < NARROW ? 56 : 202) : 0));
+  const inspector = useRef<HTMLElement>(null);
   const act = useAction();
+  const del = useAction();
   /** After Start and after an import: what the pipeline needs that its code host doesn't have. It never blocks. */
   const [notice, setNotice] = useState<string | null>(null);
   const checkNeeds = () =>
@@ -152,60 +164,67 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
   // Once, when the pipeline has loaded: a just-made one, or one still Not reviewed, is checked on every open.
   const checkedOnOpen = useRef(false);
   useEffect(() => {
-    if (checkedOnOpen.current || !saved.data) return;
+    if (checkedOnOpen.current || !saved) return;
     checkedOnOpen.current = true;
-    if (checkOnOpen({ check, unreviewed: saved.data.unreviewed })) void checkNeeds();
-  }, [saved.data]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (checkOnOpen({ check, unreviewed: saved.unreviewed })) void checkNeeds();
+  }, [saved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The draft holds a change the Assistant made (until it's saved or discarded). */
   const [fromAssistant, setFromAssistant] = useState(false);
-  const p = draft ?? saved.data;
-  // AI descriptions that land in the saved pipeline while there are unsaved edits join the draft.
-  const prevSaved = useRef<Pipeline | undefined>(undefined);
-  useEffect(() => {
-    const before = prevSaved.current;
-    const now = saved.data ?? undefined;
-    prevSaved.current = now;
-    if (before && now && before !== now) setDraft((d) => (d ? mergeDescriptions(d, before, now) : d));
-  }, [saved.data]);
-  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved.data);
   // The Assistant sees what's here, unsaved changes included, and can put a change here unsaved.
   useEditorHandle({
     pipeline: id,
     current: () => p,
     dirty: () => dirty,
     apply: (config) => {
-      setDraft(structuredClone(config) as Pipeline);
+      update(() => structuredClone(config) as Pipeline);
       setMode("edit");
       setSel(null);
       setFromAssistant(true);
     },
   });
   // Check the draft as it changes (the engine's own checker), so problems show while editing.
+  const checks = useRef(latest<Problem[]>()).current;
   useEffect(() => {
     if (!draft) return setChecked(null);
-    const t = setTimeout(() => void call<Problem[]>("pipeline.check", { config: draft }).then(setChecked, () => {}), 300);
-    return () => clearTimeout(t);
-  }, [draft]);
+    const t = setTimeout(() => void checks.ask(call<Problem[]>("pipeline.check", { config: draft }), setChecked, (e) => setChecked([{ level: "warning", message: `Couldn't check these changes: ${e.message}` }])), 300);
+    return () => (clearTimeout(t), checks.drop());
+  }, [draft, checks]);
   const problems = (draft ? checked : live.data?.problems) ?? [];
   const flagged = useMemo(() => new Set(problems.filter((x) => x.level === "error" && x.at).map((x) => x.at!)), [problems]);
 
-  // Delete / Backspace removes the selected line (Edit mode, not while typing or in a dialog).
+  // Edit mode's keys, when not typing or in a dialog: Delete (or Backspace) takes out the selected line, or
+  // asks about the selected boxes; Ctrl/⌘+Z undoes, and Ctrl+Y or Ctrl/⌘+Shift+Z does it again.
   useEffect(() => {
-    if (mode !== "edit" || sel?.kind !== "edge" || modal || !p) return;
-    const edge = sel.edge;
+    if (mode !== "edit" || modal || removing || upgrading || d.asking || !p) return;
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== "Delete" && ev.key !== "Backspace") return;
-      if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       const t = ev.target as HTMLElement | null;
-      if (t?.closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu], dialog, .modal")) return;
-      ev.preventDefault();
-      setDraft({ ...structuredClone(p), edges: p.edges.filter((e) => !(e.from === edge.from && e.to === edge.to && (e.output ?? "") === (edge.output ?? ""))) });
-      setSel(null);
+      if (ev.defaultPrevented || ev.altKey || t?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu], dialog, .modal")) return;
+      const key = ev.key.toLowerCase();
+      if (ev.ctrlKey || ev.metaKey) {
+        const redo = (key === "z" && ev.shiftKey) || (key === "y" && !ev.shiftKey && !isMac);
+        if (!redo && key !== "z") return;
+        ev.preventDefault();
+        return redo ? d.redo() : d.undo();
+      }
+      if (key !== "delete" && key !== "backspace") return;
+      // The box the keyboard is on, unless it's part of the selection: then all of that.
+      const on = t?.closest?.<HTMLElement>("[data-node]");
+      const box = on?.matches(":focus-visible") ? on.dataset.node : undefined;
+      const ids = box && !selIds(sel).includes(box) ? [box] : selIds(sel);
+      if (ids.length) {
+        ev.preventDefault();
+        setRemoving(ids);
+      } else if (sel?.kind === "edge") {
+        ev.preventDefault();
+        const { edge } = sel;
+        update((g) => ({ ...g, edges: g.edges.filter((e) => !(e.from === edge.from && e.to === edge.to && (e.output ?? "") === (edge.output ?? ""))) }));
+        setSel(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mode, sel, modal, p]);
+  }, [mode, sel, modal, removing, upgrading, d.asking, p]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ctrl/⌘ + C, X and V copy, cut and paste the selected boxes (Edit mode, not while typing or in a dialog).
   useEffect(() => {
@@ -223,9 +242,9 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
       ev.clipboardData!.setData("text/plain", fragmentText(fragmentOf(p, ids)));
       const n = ids.length;
       if (cut) {
-        setDraft(withoutBoxes(structuredClone(p), ids));
+        update((g) => withoutBoxes(g, ids));
         setSel(null);
-        act.setDone(`Cut ${n} ${n === 1 ? "box" : "boxes"}. Paste puts them back; Discard undoes it.`);
+        act.setDone(`Cut ${n} ${n === 1 ? "box" : "boxes"}. Paste puts them back, and so does Undo.`);
       } else act.setDone(`Copied ${n} ${n === 1 ? "box" : "boxes"}.`);
     };
     const onCopy = (ev: ClipboardEvent) => take(ev, false);
@@ -237,7 +256,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
       ev.preventDefault();
       if (f === "bad") return act.setError("That isn't a pipeline piece Night Shift can paste.");
       const r = pasteFragment(p, f);
-      setDraft(r.pipeline);
+      update(() => r.pipeline);
       setSel(selOf(r.ids, kindOf(r.pipeline)));
       const n = r.ids.length;
       act.setDone(`Pasted ${n} ${n === 1 ? "box" : "boxes"}.`);
@@ -255,6 +274,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
 
   // Boxes that disappear from the pipeline (deleted, or an Assistant change) leave the selection.
   useEffect(() => {
+    if (p && sel?.kind === "edge" && !p.edges.some((e) => e.from === sel.edge.from && e.to === sel.edge.to && (e.output ?? "") === (sel.edge.output ?? ""))) return setSel(null);
     if (!p || (sel?.kind !== "boxes" && sel?.kind !== "step" && sel?.kind !== "trigger" && sel?.kind !== "sub")) return;
     const here = new Set([...p.triggers.map((t) => t.id), ...p.steps.map((s) => s.id), ...subsOf(p).map((x) => x.id)]);
     const ids = selIds(sel);
@@ -262,9 +282,20 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
     setSel(selOf(ids.filter((x) => here.has(x)), kindOf(p)));
   }, [p, sel]);
 
-  if (saved.error) return <Err error={saved.error} />;
-  if (!p) return <Loading />;
-  const update = (fn: (x: Pipeline) => Pipeline) => setDraft(fn(structuredClone(p)));
+  if (!p)
+    return d.error ? (
+      <div className="stack" data-testid="canvas-error">
+        <div className="row">
+          <button className="ghost" onClick={onBack}>
+            ← Pipelines
+          </button>
+          <button onClick={() => void d.reload()}>Try again</button>
+        </div>
+        <Err error={d.error} />
+      </div>
+    ) : (
+      <Loading />
+    );
   const setEdges = (edges: Edge[]) => update((x) => ({ ...x, edges }));
   /** The Copy / Cut buttons: the same text as the keys, written with the clipboard API. */
   const copyBoxes = async (sids: string[], cut: boolean) => {
@@ -274,17 +305,12 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
     if (cut) {
       update((g) => withoutBoxes(g, copyIds(g, sids)));
       setSel(null);
-      act.setDone(`Cut ${n} ${n === 1 ? "box" : "boxes"}. Paste puts them back; Discard undoes it.`);
+      act.setDone(`Cut ${n} ${n === 1 ? "box" : "boxes"}. Paste puts them back, and so does Undo.`);
     } else act.setDone(`Copied ${n} ${n === 1 ? "box" : "boxes"}.`);
   };
   const rename = (from: string, to: string) => {
-    if (!to) return;
-    update((x) => ({
-      ...x,
-      steps: x.steps.map((s) => (s.id === from ? { ...s, id: to } : s.session === from ? { ...s, session: to } : s)),
-      triggers: x.triggers.map((t) => (t.id === from ? { ...t, id: to } : t)),
-      edges: x.edges.map((e) => ({ ...e, from: e.from === from ? to : e.from, to: e.to === from ? to : e.to })),
-    }));
+    if (renameBox(p, from, to) === p) return;
+    update((x) => renameBox(x, from, to));
     setSel((s) => (s && s.kind !== "edge" && s.kind !== "boxes" && s.id === from ? { ...s, id: to } : s));
   };
   // A new box goes under the others, beside the selected one when there is one, so it's in view.
@@ -316,10 +342,23 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
     update((x) => ({ ...x, triggers: [...x.triggers, { id: tid, name: "New trigger", kind: "connector", intervalSec: 300, ...(at ? { x: snap(at.x), y: snap(at.y) } : { x: 0, y: x.triggers.length ? Math.max(...x.triggers.map((t) => t.y ?? 0)) + 140 : 40 }) }] }));
     setSel({ kind: "trigger", id: tid });
   };
-  const save = () =>
-    act
-      .run(() => call<{ problems: Problem[]; stopped: boolean }>("pipeline.put", { config: p }), (r) => (r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved."))
-      .then((r) => r && (setDraft(null), setFromAssistant(false), void saved.reload(), void live.reload()));
+  const save = async (mine = false) => {
+    const r = await act.run(async () => {
+      const x = await (mine ? d.saveMine() : d.save());
+      if (x?.kind === "failed") throw new Error(x.message);
+      return x;
+    });
+    if (r?.kind !== "saved") return;
+    act.setDone(r.stopped ? "Saved. It has problems to fix, so it was stopped." : "Saved.");
+    setFromAssistant(false);
+    void d.reload();
+    void live.reload();
+  };
+  /** From the keyboard or the outline: select a box and go to its settings. */
+  const openBox = (s: Sel) => {
+    setSel(s);
+    requestAnimationFrame(() => inspector.current?.focus());
+  };
   const ctx: InspectorCtx = { pipeline: p, connectors: connectors.data ?? [], functions: functions.data ?? [], models: models.data ?? null, querySchema, itemData, codeHost, wholeResults, trustGate, hideable, answerable, edit: mode === "edit", dirty, live: live.data, setEdges };
   const step = sel?.kind === "step" ? p.steps.find((s) => s.id === sel.id) : undefined;
   const trigger = sel?.kind === "trigger" ? p.triggers.find((t) => t.id === sel.id) : undefined;
@@ -329,20 +368,20 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
   return (
     <div className="pc" data-testid="pipeline-canvas">
       <div className="pc-bar">
-        <button className="ghost" onClick={onBack}>
+        <button className="ghost" onClick={() => leaving(onBack)}>
           ← Pipelines
         </button>
         <h2>{p.name}</h2>
         {pipelineProjectLabel(p.project, scope.projects, scope.icons)}
-        <span className={saved.data?.running ? "ok small" : "dim small"} data-testid="canvas-state">
-          {saved.data?.running ? "● Running" : "○ Stopped"}
+        <span className={saved?.running ? "ok small" : "dim small"} data-testid="canvas-state">
+          {saved?.running ? "● Running" : "○ Stopped"}
         </span>
-        {saved.data?.unreviewed && (
+        {saved?.unreviewed && (
           <>
             <span className="badge warn" title="Added from a sample or copied. Go through every step before you start it." data-testid="not-reviewed">
               Not reviewed
             </span>
-            <button className="small" disabled={act.busy || dirty} title={dirty ? "Save or discard your changes first" : live.data?.pausedForReview ? "You've been through every step: stop showing Not reviewed, and resume it (the upgrade paused it)" : "You've been through every step: stop showing Not reviewed, so it can be started"} onClick={() => void act.run(() => call("pipeline.mark-reviewed", { id })).then(() => saved.reload())} data-testid="mark-reviewed">
+            <button className="small" disabled={act.busy || dirty} title={dirty ? "Save or discard your changes first" : live.data?.pausedForReview ? "You've been through every step: stop showing Not reviewed, and resume it (the upgrade paused it)" : "You've been through every step: stop showing Not reviewed, so it can be started"} onClick={() => void act.run(() => call("pipeline.mark-reviewed", { id })).then(() => d.reload())} data-testid="mark-reviewed">
               Mark reviewed
             </button>
           </>
@@ -363,28 +402,34 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
         </div>
         {mode === "edit" && (
           <>
-            <button className="primary" disabled={!dirty || act.busy} onClick={() => void save()} data-testid="save">
+            <button disabled={!d.canUndo} onClick={d.undo} aria-label="Undo" title={`Undo (${isMac ? "⌘Z" : "Ctrl+Z"})`} data-testid="undo">
+              ↶
+            </button>
+            <button disabled={!d.canRedo} onClick={d.redo} aria-label="Redo" title={`Redo (${isMac ? "⇧⌘Z" : "Ctrl+Y"})`} data-testid="redo">
+              ↷
+            </button>
+            <button className="primary" disabled={!dirty || act.busy || d.saving} onClick={() => void save()} data-testid="save">
               Save
             </button>
-            <button disabled={!dirty} onClick={() => (setDraft(null), setSel(null), setFromAssistant(false))} data-testid="discard">
+            <button disabled={!dirty || d.saving} onClick={() => setModal("discard")} data-testid="discard">
               Discard
             </button>
           </>
         )}
         {mode === "live" &&
-          (saved.data?.running ? (
-            <button disabled={act.busy} onClick={() => void act.run(() => call("pipeline.stop", { id })).then(() => saved.reload())} data-testid="stop">
+          (saved?.running ? (
+            <button disabled={act.busy} onClick={() => void act.run(() => call("pipeline.stop", { id })).then(() => d.reload())} data-testid="stop">
               Stop
             </button>
           ) : (
-            <button className="primary" disabled={act.busy || errors.length > 0 || !!saved.data?.unreviewed} title={saved.data?.unreviewed ? "Go through every step, then press Mark reviewed: a pipeline that isn't reviewed can't start." : errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then((r) => (void saved.reload(), r && void checkNeeds()))} data-testid="start">
+            <button className="primary" disabled={act.busy || errors.length > 0 || !!saved?.unreviewed} title={saved?.unreviewed ? "Go through every step, then press Mark reviewed: a pipeline that isn't reviewed can't start." : errors.length ? "Fix its problems first" : "Watch its triggers and run its items"} onClick={() => void act.run(() => call("pipeline.start", { id })).then((r) => (void d.reload(), r && void checkNeeds()))} data-testid="start">
               Start
             </button>
           ))}
         {mode === "live" &&
           (live.data?.pausedBy === "pipeline" ? (
             <>
-              <button className="pause on" disabled={act.busy || !!saved.data?.unreviewed} title={saved.data?.unreviewed ? (live.data.pausedForReview ? "Paused until it is reviewed: go through every step, then press Mark reviewed, which resumes it." : "Go through every step and press Mark reviewed before you resume it.") : "Resume: check its triggers and take in new work again."} onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
+              <button className="pause on" disabled={act.busy || !!saved?.unreviewed} title={saved?.unreviewed ? (live.data.pausedForReview ? "Paused until it is reviewed: go through every step, then press Mark reviewed, which resumes it." : "Go through every step and press Mark reviewed before you resume it.") : "Resume: check its triggers and take in new work again."} onClick={() => void act.run(() => call("pipeline.resume", { id })).then(() => live.reload())} data-testid="resume-pipeline">
                 Resume
               </button>
               {live.data.pausedForReview && (
@@ -403,7 +448,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
                 })()}
             </>
           ) : (
-            <button disabled={act.busy || !saved.data?.running} title={saved.data?.running ? "Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop." : "Start it first: a stopped pipeline has nothing to pause."} onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
+            <button disabled={act.busy || !saved?.running} title={saved?.running ? "Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop." : "Start it first: a stopped pipeline has nothing to pause."} onClick={() => void act.run(() => call("pipeline.pause", { id })).then(() => live.reload())} data-testid="pause-pipeline">
               Pause
             </button>
           ))}
@@ -418,17 +463,15 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
         >
           AI Analysis
         </button>
-        <button onClick={() => setModal("setup")} title="What this pipeline needs set up on its code host (labels, issue types), and whether it's there" data-testid="open-setup">
-          Setup…
-        </button>
-        <button onClick={() => setModal("versions")} data-testid="open-versions">
-          Versions…
-        </button>
         {docs.data && <DocsButton {...docs.data} />}
-        <button onClick={() => setModal("file")}>File…</button>
-        <button className="ghost" onClick={() => setModal("delete")}>
-          Delete…
-        </button>
+        <MoreMenu
+          items={[
+            { label: "Setup…", title: "What this pipeline needs set up on its code host (labels, issue types), and whether it's there", testId: "open-setup", onPick: () => setModal("setup") },
+            { label: "Versions…", title: "Every saved version: look at one, compare them, go back to one", testId: "open-versions", onPick: () => setModal("versions") },
+            { label: "File…", title: "The pipeline as a file, to copy or save", testId: "open-file", onPick: () => setModal("file") },
+            { label: "Delete…", danger: true, testId: "open-delete", onPick: () => (del.setError(null), setModal("delete")) },
+          ]}
+        />
       </div>
       {mode === "live" && live.data?.summary && <LiveSummary id={id} s={live.data.summary} />}
       {notice && (
@@ -451,7 +494,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
           blocked={noticeBlocked({ dirty, busy: act.busy })}
           onReview={() => setUpgrading({ ids: [id], left: [] })}
           onSet={() => setUpgrading({ ids: [id, ...sampleUpdate.data!.setIds], left: sampleUpdate.data!.left })}
-          onNew={() => onNewLatest({ pipelineId: id, name: p.name, running: !!saved.data?.running, project: p.project, sampleId: sampleUpdate.data!.update!.sample, title: sampleUpdate.data!.update!.title, to: sampleUpdate.data!.update!.to, answers: saved.data?.origin?.answers ?? {} })}
+          onNew={() => onNewLatest({ pipelineId: id, name: p.name, running: !!saved?.running, project: p.project, sampleId: sampleUpdate.data!.update!.sample, title: sampleUpdate.data!.update!.title, to: sampleUpdate.data!.update!.to, answers: saved?.origin?.answers ?? {} })}
           onDismiss={() => void act.run(() => call("pipeline.dismiss-update", { id }), "Hidden until a newer version of the sample comes out.").then(() => sampleUpdate.reload())}
         />
       )}
@@ -463,30 +506,36 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
           onDone={(message) => {
             setUpgrading(null);
             act.setDone(message);
-            void saved.reload();
+            void d.reload();
             void live.reload();
             void sampleUpdate.reload();
           }}
           onNewInstead={() => {
             const u = sampleUpdate.data?.update;
             setUpgrading(null);
-            if (u) onNewLatest({ pipelineId: id, name: p.name, running: !!saved.data?.running, project: p.project, sampleId: u.sample, title: u.title, to: u.to, answers: saved.data?.origin?.answers ?? {} });
+            if (u) onNewLatest({ pipelineId: id, name: p.name, running: !!saved?.running, project: p.project, sampleId: u.sample, title: u.title, to: u.to, answers: saved?.origin?.answers ?? {} });
           }}
         />
       )}
-      <Err error={act.error} />
+      <Err error={act.error ?? d.error} />
+      {d.theirs && !d.asking && (
+        <p className="small warn-text" role="status" style={{ margin: 0 }} data-testid="changed-elsewhere">
+          This pipeline was saved somewhere else while you were editing it. Your changes are still here; Save asks which to keep.
+        </p>
+      )}
       {act.done &&<p className="ok small" style={{ margin: 0 }}>{act.done}</p>}
       {fromAssistant && dirty && (
         <p className="small warn-text" style={{ margin: 0 }} data-testid="assistant-change-note">
           The Assistant's change is in the editor but not saved. Check it, then Save to keep it or Discard to drop it.
         </p>
       )}
-      <div className="pc-body">
+      <div className="pc-body" ref={room.ref}>
         {mode === "edit" && (
           <ToolPanel
             onAdd={(kind) => (kind === "trigger" ? addTrigger() : kind === "subpipeline" ? addSub() : addStep(kind))}
+            narrow={room.page > 0 && room.page < NARROW}
             canArrange={p.steps.length > 0 || p.triggers.length >= 2}
-            arrangeTip="Lay every box out in columns, the way its lines run, with branches spread evenly, lines kept clear of the boxes and each sub-pipeline in a band of its own below. Discard undoes it."
+            arrangeTip="Lay every box out in columns, the way its lines run, with branches spread evenly, lines kept clear of the boxes and each sub-pipeline in a band of its own below. Undo puts them back."
             onArrange={() => {
               const pos = autoArrange(p);
               update((g) => ({ ...g, steps: g.steps.map((s) => ({ ...s, ...pos[s.id] })), triggers: g.triggers.map((t) => ({ ...t, ...pos[t.id] })), ...(g.subpipelines ? { subpipelines: g.subpipelines.map((x) => ({ ...x, ...pos[x.id] })) } : {}) }));
@@ -499,6 +548,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
             mode={mode}
             sel={sel}
             onSelect={setSel}
+            onOpen={openBox}
             onMoveMany={(moves) => update((g) => applyMoves(g, moves))}
             onDropKind={(kind, at) => (kind === "trigger" ? addTrigger(at) : kind === "subpipeline" ? addSub(at) : addStep(kind, at))}
             onNewSub={(from, at) => addSub(at, from)}
@@ -526,13 +576,14 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
             </ul>
           )}
         </div>
-        <aside className="pc-insp" aria-label="Inspector">
+        <InspectorEdge width={room.width} onWidth={room.ask} />
+        <aside className="pc-insp" aria-label="Inspector" ref={inspector} tabIndex={-1} style={{ width: room.width }}>
           {step ? (
             <StepInspector
               key={step.id}
               step={step}
               ctx={ctx}
-              onChange={(s) => update((g) => ({ ...g, steps: g.steps.map((x) => (x.id === step.id ? s : x)) }))}
+              onChange={(s, edges) => update((g) => ({ ...g, steps: g.steps.map((x) => (x.id === step.id ? s : x)), ...(edges ? { edges } : {}) }))}
               onRename={(to) => rename(step.id, to)}
               onDelete={() => (update((g) => ({ ...g, steps: g.steps.filter((x) => x.id !== step.id), edges: g.edges.filter((e) => e.from !== step.id && e.to !== step.id) })), setSel(null))}
               onRelease={() => void act.run(() => call("work.release", { pipeline: id, step: step.id }), "Released.").then(() => live.reload())}
@@ -593,7 +644,7 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
       </div>
       {modal === "test" && <TestItem p={p} dirty={dirty} onClose={() => setModal(null)} onStarted={(wid) => (setModal(null), nav.go("work", { id: String(wid) }))} />}
       {modal === "setup" && <Setup p={p} id={id} dirty={dirty} onClose={() => (setModal(null), void checkNeeds())} />}
-      {modal === "versions" &&<Versions id={id} name={p.name} dirty={dirty} onClose={() => (setModal(null), void live.reload(), void saved.reload())} />}
+      {modal === "versions" &&<Versions id={id} name={p.name} dirty={dirty} onClose={() => (setModal(null), void live.reload(), void d.reload())} />}
       {modal === "file" && (
         <Modal title={`${p.name} as a file`} onClose={() => setModal(null)} wide>
           <ExportView id={id} dirty={dirty} />
@@ -602,13 +653,61 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
       {modal === "delete" && (
         <Modal title={`Delete ${p.name}?`} onClose={() => setModal(null)}>
           <p>The pipeline is removed. Its items and their history stay in Work.</p>
+          <Err error={del.error} />
           <div className="row">
             <span className="grow" />
-            <button className="danger" disabled={act.busy} onClick={() => void act.run(() => call("pipeline.remove", { id })).then((r) => r && onBack())} data-testid="confirm-delete">
+            <button onClick={() => setModal(null)}>Cancel</button>
+            <button className="danger" disabled={del.busy} onClick={() => void del.attempt(() => call("pipeline.remove", { id })).then((r) => r.ok && (clearUnsaved(unsavedKey(id)), onBack()))} data-testid="confirm-delete">
               Delete
             </button>
           </div>
         </Modal>
+      )}
+      {modal === "discard" && (
+        <ConfirmDialog
+          title="Discard your changes?"
+          confirm="Discard"
+          keep="Keep editing"
+          testId="confirm-discard"
+          onClose={() => setModal(null)}
+          onConfirm={() => {
+            d.discard();
+            setModal(null);
+            setSel(null);
+            setFromAssistant(false);
+          }}
+        >
+          <p>Everything you changed in {p.name} since it was last saved goes, and Undo can't bring it back.</p>
+        </ConfirmDialog>
+      )}
+      {removing && (
+        <ConfirmDialog
+          title={removing.length === 1 ? `Delete ${boxes(p).find((b) => b.id === removing[0])?.title ?? "this box"}?` : `Delete ${removing.length} boxes?`}
+          confirm="Delete"
+          testId="confirm-delete-boxes"
+          onClose={() => setRemoving(null)}
+          onConfirm={() => {
+            update((g) => withoutBoxes(g, removing));
+            setRemoving(null);
+            setSel(null);
+          }}
+        >
+          <p>{removing.length === 1 ? "It goes" : "They go"} with the lines to and from {removing.length === 1 ? "it" : "them"}. Undo brings {removing.length === 1 ? "it" : "them"} back.</p>
+        </ConfirmDialog>
+      )}
+      {d.asking && d.theirs && saved && (
+        <ConflictDialog
+          base={saved}
+          theirs={d.theirs}
+          busy={d.saving}
+          onKeep={d.keepEditing}
+          onLoad={() => {
+            d.loadTheirs();
+            setSel(null);
+            setFromAssistant(false);
+          }}
+          onSave={() => void save(true)}
+        />
       )}
     </div>
   );
@@ -640,18 +739,7 @@ function PipelineInfo({ p, edit, onChange }: { p: Pipeline; edit: boolean; onCha
           />
         </Field>
         <Field label="Retries (seconds before each)" help="A failing step tries again after these delays, then takes its error output.">
-          <input
-            className="mono"
-            value={p.retries.join(", ")}
-            onChange={(e) =>
-              onChange({
-                retries: e.target.value
-                  .split(",")
-                  .map((x) => Number(x.trim()))
-                  .filter((x) => Number.isFinite(x) && x >= 0),
-              })
-            }
-          />
+          <RawInput className="mono" value={p.retries} read={readDelays} write={writeDelays} onChange={(retries) => onChange({ retries })} data-testid="pipeline-retries" />
         </Field>
       </fieldset>
       <p className="dim small mono">id: {p.id}</p>

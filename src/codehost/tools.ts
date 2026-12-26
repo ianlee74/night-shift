@@ -415,11 +415,11 @@ export function codeHostTools(w: HostWords): ToolDef[] {
       creates: { key: "{{repo}} {{head}}" },
       undo: { tool: "close_pr", summary: "Close pull request" },
     },
-    { name: "approve_pr", access: "write", description: "Approves a pull request with a review.", input: (z) => z.object({ ref: pr(z), body: z.string().optional().describe(bodyText("A note with the approval", "Looks good")) }) },
+    { name: "approve_pr", access: "write", description: "Approves a pull request with a review. With sha, only if the head is still that commit.", input: (z) => z.object({ ref: pr(z), sha: z.string().optional().describe("Approve only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to approve whatever is there.").meta({ title: "Head commit" }), body: z.string().optional().describe(bodyText("A note with the approval", "Looks good")) }) },
     {
       name: "merge_pr",
       access: "write",
-      description: `Merges a pull request when ${host} says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch. With sha, only if the head is still that commit.`,
+      description: `Merges a pull request when ${host} says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch (never a fork's, or one with newer commits). With sha, only if the head is still that commit.`,
       input: (z) => z.object({ ref: pr(z), sha: z.string().optional().describe("Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.").meta({ title: "Head commit" }), method: mergeMethod(z) }),
     },
     {
@@ -467,7 +467,7 @@ export function codeHostTools(w: HostWords): ToolDef[] {
           .refine((o) => o.title !== undefined || o.body !== undefined, { message: "Give a title, a body, or both." }),
     },
     { name: "delete_comment", access: "write", description: `Deletes a comment (by id) on an ${issue} or PR.`, input: (z) => z.object({ ref: ref(z), id: z.number().int().describe("The comment's id, e.g. 1234567890 (comment gives it back as id).").meta({ title: "Comment id" }) }) },
-    { name: "delete_branch", access: "write", description: "Deletes a branch in a configured repo. Never the default branch.", input: (z) => z.object({ repo: repo(z), branch: z.string().min(1).describe(branchText("The branch to delete")) }) },
+    { name: "delete_branch", access: "write", description: "Deletes a branch in a configured repo. Never the default branch. With sha, only while the branch is at that commit: otherwise deleted is null, and head is where it is.", input: (z) => z.object({ repo: repo(z), branch: z.string().min(1).describe(branchText("The branch to delete")), sha: z.string().min(7).optional().describe("Delete it only while it is at this commit, e.g. 4f9c2ab, so commits pushed since aren't lost. Leave empty to delete it wherever it is.").meta({ title: "Head commit" }) }) },
   ];
 }
 

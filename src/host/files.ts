@@ -1,7 +1,7 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isImagePath, IMAGE_EXT, opensInApp } from "../shared/links.js";
+import { isImagePath, IMAGE_EXT, isRemotePath, opensInApp } from "../shared/links.js";
 
 /**
  * Showing a path in the file manager and loading an image for the pop-up. The renderer sends only
@@ -25,6 +25,8 @@ export interface FilesDeps {
 export function resolvePath(dirs: string[], p: string): string {
   const clean = p.trim();
   if (!clean) throw new Error("Not found: (empty path)");
+  // Checked before anything looks at it: that alone would sign in to the other computer.
+  if (isRemotePath(clean)) throw new Error("That's on another computer. Night Shift only opens files on this one.");
   if (path.isAbsolute(clean) || /^[A-Za-z]:[\\/]/.test(clean)) {
     const abs = path.normalize(clean);
     if (fs.existsSync(abs)) return abs;
