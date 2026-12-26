@@ -4,7 +4,7 @@ import { Empty, Err, Loading } from "../../components";
 import { cls, csv, download, money, tokens, useCall, useNav, useProject } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
 import { ProviderChart } from "./ProviderReport";
-import { CellTrend, Chart, DAY, RangeBar, Stat, isoDay, rangeOf, type Range, type RangeState } from "./shared";
+import { CellTrend, Chart, RangeBar, Stat, isoDay, lastTwoWeeks, rangeOf, usePipelineNames, type Range, type RangeState } from "./shared";
 import "./spend.css";
 
 /**
@@ -15,7 +15,7 @@ import "./spend.css";
 
 export function Summary({ onCalls, onProviders }: { onCalls?(): void; onProviders?(r: RangeState): void }) {
   const [range, setRange] = useState<Range>("7d");
-  const [custom, setCustom] = useState(() => ({ from: isoDay(Date.now() - 13 * DAY), to: isoDay(Date.now()) }));
+  const [custom, setCustom] = useState(() => lastTwoWeeks(Date.now()));
   const [compare, setCompare] = useState(true);
   const [stack, setStack] = useState<"pipeline" | "model">("pipeline");
   const [by, setBy] = useState<UsageBy>("pipeline");
@@ -50,6 +50,7 @@ export function Summary({ onCalls, onProviders }: { onCalls?(): void; onProvider
 function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: UsageSummary; stack: "pipeline" | "model"; setStack(v: "pipeline" | "model"): void; by: UsageBy; setBy(v: UsageBy): void; onCalls?(): void; onProviders?(): void }) {
   // Spend by project is offered once there are projects to compare (not while showing just one).
   const scope = useProject();
+  const pipelineName = usePipelineNames();
   const projects = scope.projects.length > 0 && (!scope.id || by === "project");
   const t = d.totals;
   const c = d.compare?.totals;
@@ -116,7 +117,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: Usag
               {d.breakdown.map((b) => (
                 <tr key={b.key}>
                   <td className="key">
-                    {(b.label ?? b.key) || <span className="dim">(none)</span>}
+                    {(b.label ?? (by === "pipeline" ? pipelineName(b.key) : b.key)) || <span className="dim">(none)</span>}
                     {by === "pipeline" && <ProjectTag pipeline={b.key} />}
                   </td>
                   <td className="num">
@@ -176,12 +177,13 @@ interface BudgetRow {
 function Budgets() {
   const nav = useNav();
   const project = useProject();
+  const pipelineName = usePipelineNames();
   const b = useCall<{ budgets: BudgetRow[] }>("budgets.list", {}, ["config.changed", "app.ready", "work.changed"]);
   if (!b.data) return null;
   const own = (x: BudgetRow) => (x.scope === "project" ? x.target === project.id : x.scope === "pipeline" && project.has(x.target));
   const all = b.data.budgets.filter((x) => x.enabled);
   const on = project.id ? all.filter(own) : all;
-  const what = (x: BudgetRow) => (x.scope === "app" ? "Whole app" : x.scope === "project" ? `Project ${project.projects.find((p) => p.id === x.target)?.name ?? x.target}` : (x.target ?? ""));
+  const what = (x: BudgetRow) => (x.scope === "app" ? "Whole app" : x.scope === "project" ? `Project ${project.projects.find((p) => p.id === x.target)?.name ?? x.target}` : x.scope === "pipeline" ? pipelineName(x.target) : (x.target ?? ""));
   return (
     <section className="card" data-testid="spend-budgets">
       <div className="row">
@@ -201,7 +203,7 @@ function Budgets() {
               <div key={x.id} className="spend-budget" title={`${x.text}; resets ${new Date(x.resetsAt).toLocaleString()}`}>
                 <div className="row small">
                   <span>
-                    {x.scope === "app" || x.scope === "project" ? what(x) : <span className="mono">{x.target}</span>}, per {x.period}
+                    {x.scope === "provider" ? <span className="mono">{x.target}</span> : what(x)}, per {x.period}
                     {x.scope === "pipeline" && <ProjectTag pipeline={x.target} />}
                   </span>
                   <span className="grow" />

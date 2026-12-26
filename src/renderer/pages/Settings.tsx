@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { SETTINGS_TABS } from "../../shared/nav";
 import type { AppStatus } from "../../shared/protocol";
 import type { CheckResult, UpdateNowResult } from "../../shared/update";
-import { Err, Field, Tabs, Toggle } from "../components";
+import { ConfirmDialog, Err, Field, StatusText, Tabs, Toggle } from "../components";
 import { call, useAction, useCall, useNav } from "../lib";
 import { getTheme, setTheme, type Theme } from "../theme";
 import { AiTab } from "./settings/Ai";
@@ -11,6 +11,8 @@ import { ConnectorsTab } from "./settings/Connectors";
 import { ModulesTab } from "./settings/Modules";
 import { OwnerCard } from "./settings/Owner";
 import { PluginsTab } from "./settings/Plugins";
+import { daysOf, retentionLosses, type Days } from "./settings/retention";
+import { confirmLeave, leaving, useUnsaved } from "../unsaved";
 import "./settings/settings.css";
 
 /**
@@ -40,7 +42,7 @@ export function Settings({ status }: { status: AppStatus | null }) {
   const id = tab === first ? nav.params.id : undefined;
   return (
     <div className="stack">
-      <Tabs tabs={TABS} value={tab} onChange={(v) => setTab(v as Tab)} />
+      <Tabs tabs={TABS} value={tab} onChange={(v) => leaving(() => setTab(v as Tab))} label="Settings" />
       {tab === "connectors" && <ConnectorsTab initial={id} add={nav.params.add} />}
       {tab === "ai" && <AiTab view={tab === first ? view : undefined} initial={id} />}
       {tab === "budgets" && <BudgetsTab />}
@@ -54,6 +56,7 @@ export function Settings({ status }: { status: AppStatus | null }) {
 function AppTab({ status }: { status: AppStatus | null }) {
   const [theme, setT] = useState<Theme>(getTheme());
   const paused = status?.paused ?? false;
+  const pausing = useAction();
   return (
     <div className="stack">
       <OwnerCard />
@@ -86,9 +89,10 @@ function AppTab({ status }: { status: AppStatus | null }) {
       <section className="card">
         <h2>Global pause</h2>
         <p className="dim">While paused, no new work starts anywhere. Running turns finish.</p>
-        <button className={paused ? "pause on" : "pause"} disabled={!status} onClick={() => void window.nightShift.call(paused ? "app.resume" : "app.pause")}>
+        <button className={paused ? "pause on" : "pause"} disabled={!status || pausing.busy} onClick={() => void pausing.run(() => call(paused ? "app.resume" : "app.pause"))}>
           {paused ? "Resume all" : "Pause all work"}
         </button>
+        <Err error={pausing.error} />
       </section>
       <Limits />
       <WorktreeFolder />
@@ -121,6 +125,8 @@ function UpdateNow() {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; error?: boolean } | null>(null);
   const run = async () => {
+    // Updating restarts the app.
+    if (!window.nightShift.unsaved && !(await confirmLeave())) return;
     setBusy(true);
     setSaid(null);
     let r: UpdateNowResult | null | undefined;
@@ -183,7 +189,7 @@ function Running({ status }: { status: AppStatus | null }) {
           <Toggle
             on={login.data?.on ?? false}
             disabled={!login.data?.available || act.busy}
-            onChange={(on) => void act.run(() => call<{ on: boolean }>("desktop.set-login-item", { on })).then((r) => r && login.reload())}
+            onChange={(on) => void act.attempt(() => call<{ on: boolean }>("desktop.set-login-item", { on })).then((r) => void (r.ok && login.reload()))}
             label="Start Night Shift when I sign in to this PC"
           />
           <div className="dim small">{login.data && !login.data.available ? (login.data.why ?? "Not available here.") : "It starts minimized. Nothing runs until a pipeline is started."}</div>
@@ -192,7 +198,7 @@ function Running({ status }: { status: AppStatus | null }) {
           <Toggle
             on={update.data?.auto ?? true}
             disabled={!update.data || act.busy}
-            onChange={(auto) => void act.run(() => call<{ auto: boolean }>("update.set", { auto })).then((r) => r && update.setData(r))}
+            onChange={(auto) => void act.attempt(() => call<{ auto: boolean }>("update.set", { auto })).then((r) => r.ok && update.setData(r.value))}
             label="Update automatically"
           />
           <div className="dim small">Downloads in the background and installs when nothing is running. Off: Night Shift still checks, and Update Now in the title bar installs when you choose.</div>
@@ -221,6 +227,13 @@ function Limits() {
   const r = useCall<{ machineCap: number }>("limits.get", {}, ["config.changed"]);
   const act = useAction();
   const [cap, setCap] = useState<string | null>(null);
+  useUnsaved("limits", cap !== null, "how many steps run at once");
+  const save = async () => {
+    const x = await act.attempt(() => call("limits.set", { machineCap: Number(cap) }), "Saved.");
+    if (!x.ok) return;
+    setCap(null);
+    void r.reload();
+  };
   return (
     <section className="card" data-testid="limits">
       <h2>Steps at once</h2>
@@ -232,14 +245,14 @@ function Limits() {
         <button
           className="primary"
           disabled={cap === null || act.busy}
-          onClick={() => void act.run(() => call("limits.set", { machineCap: Number(cap) }), "Saved.").then((x) => x && (setCap(null), r.reload()))}
+          onClick={() => void save()}
           data-testid="machine-cap-save"
         >
           Save
         </button>
       </div>
       <Err error={act.error ?? r.error} />
-      {act.done && <p className="ok-text small">{act.done}</p>}
+      <StatusText text={act.done} />
     </section>
   );
 }
@@ -249,6 +262,13 @@ function WorktreeFolder() {
   const r = useCall<{ folder: string | null; dataFolder: string }>("worktrees.get", {}, ["config.changed"]);
   const act = useAction();
   const [folder, setFolder] = useState<string | null>(null);
+  useUnsaved("worktree-folder", folder !== null, "the default worktree folder");
+  const save = async () => {
+    const x = await act.attempt(() => call("worktrees.set", { folder }), "Saved.");
+    if (!x.ok) return;
+    setFolder(null);
+    void r.reload();
+  };
   return (
     <section className="card" data-testid="worktree-folder">
       <h2>Worktrees</h2>
@@ -269,14 +289,14 @@ function WorktreeFolder() {
         <button
           className="primary"
           disabled={folder === null || act.busy}
-          onClick={() => void act.run(() => call("worktrees.set", { folder }), "Saved.").then((x) => x && (setFolder(null), r.reload()))}
+          onClick={() => void save()}
           data-testid="worktree-folder-save"
         >
           Save
         </button>
       </div>
       <Err error={act.error ?? r.error} />
-      {act.done && <p className="ok-text small">{act.done}</p>}
+      <StatusText text={act.done} />
     </section>
   );
 }
@@ -288,6 +308,22 @@ function Retention() {
   const [days, setDays] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
   const [plog, setPlog] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const typed = { transcriptDays: days, logDays: logs, projectLogDays: plog };
+  const edits = (Object.entries(typed) as [keyof Days, string | null][]).filter(([, v]) => v !== null) as [keyof Days, string][];
+  const bad = edits.some(([, v]) => daysOf(v) === null);
+  const next: Partial<Days> = Object.fromEntries(edits.map(([k, v]) => [k, daysOf(v) ?? undefined]));
+  const losses = r.data ? retentionLosses(r.data, next) : [];
+  useUnsaved("retention", edits.length > 0, "the data retention days");
+  const save = async () => {
+    const x = await act.attempt(() => call("retention.set", next), "Saved.");
+    if (!x.ok) return;
+    setAsking(false);
+    setDays(null);
+    setLogs(null);
+    setPlog(null);
+    void r.reload();
+  };
   return (
     <section className="card" data-testid="retention">
       <h2>Data retention</h2>
@@ -307,22 +343,11 @@ function Retention() {
         </Field>
         <button
           className="primary"
-          disabled={(days === null && logs === null && plog === null) || act.busy}
-          onClick={() =>
-            void act
-              .run(
-                () =>
-                  call("retention.set", {
-                    ...(days !== null ? { transcriptDays: Number(days) } : {}),
-                    ...(logs !== null ? { logDays: Number(logs) } : {}),
-                    ...(plog !== null ? { projectLogDays: Number(plog) } : {}),
-                  }),
-                "Saved.",
-              )
-              .then((x) => x && (setDays(null), setLogs(null), setPlog(null), r.reload()))
-          }
+          disabled={!edits.length || bad || !r.data || act.busy}
+          onClick={() => (losses.length ? setAsking(true) : void save())}
+          data-testid="retention-save"
         >
-          Save
+          {losses.length ? "Save…" : "Save"}
         </button>
         {r.data && (
           <span className="dim small">
@@ -330,8 +355,19 @@ function Retention() {
           </span>
         )}
       </div>
+      {bad && <p className="bad small">Give a whole number of days; 0 keeps them forever.</p>}
+      {asking && (
+        <ConfirmDialog title="Delete older logs now?" confirm="Save and delete" busy={act.busy} error={act.error} onConfirm={() => void save()} onClose={() => setAsking(false)} testId="retention-confirm">
+          <p>Saving this deletes, at once and for good:</p>
+          <ul>
+            {losses.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </ConfirmDialog>
+      )}
       <Err error={act.error ?? r.error} />
-      {act.done && <p className="ok-text small">{act.done}</p>}
+      <StatusText text={act.done} />
     </section>
   );
 }

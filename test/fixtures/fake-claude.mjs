@@ -28,6 +28,13 @@ process.stdin.on("end", () => void main().catch((e) => { process.stderr.write(St
 
 const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 
+/** The JSON after ASK:. An item's text reaches the prompt as a JSON string, so there its quotes are escaped. */
+function asked(text) {
+  const inString = text.match(/ASK:(\{\\"(?:[^"\\]|\\.)*)"/);
+  const plain = inString ? JSON.parse(`"${inString[1]}"`) : text.match(/ASK:(\{.*\})/)?.[1];
+  return plain && JSON.parse(plain.slice(0, plain.lastIndexOf("}") + 1));
+}
+
 async function main() {
   if (args[0] === "auth") {
     out({ loggedIn: process.env.FAKE_CLAUDE_SIGNED_OUT !== "1", authMethod: "claude.ai" });
@@ -43,8 +50,7 @@ async function main() {
       out({ type: "result", is_error: true, api_error_status: 429, result: "You've hit your usage limit", session_id: "x" });
       return;
     }
-    const asked = prompt.match(/ASK:(\{.*\})/);
-    const answer = asked ? JSON.parse(asked[1]) : { kind: "code" };
+    const answer = asked(prompt) ?? { kind: "code" };
     out({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(answer), structured_output: answer, session_id: "ask-1", total_cost_usd: 0.002, usage, modelUsage: { "fake-model": {} } });
     return;
   }

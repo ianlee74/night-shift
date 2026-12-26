@@ -1,8 +1,12 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineProvider, type Capability, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { childEnv, mergeEnv, notPassed, projectEnv, type ChildEnvOptions } from "./child-env.js";
+import { execChild, fitsLine, runAgent } from "./child.js";
+import { passEnvField } from "./claude-code.js";
+import { billed, perr } from "./http.js";
 import { findCodex, installText } from "./programs.js";
 
 /**
@@ -10,15 +14,17 @@ import { findCodex, installText } from "./programs.js";
  * is `codex exec --output-schema`, and `run` is a Codex session in the work's folder, streamed as
  * JSONL into a transcript.
  *
- * - Subscription mode uses the sign-in kept in the account folder (CODEX_HOME). `CODEX_API_KEY`
- *   (which outranks any sign-in) and `OPENAI_API_KEY` are removed from the child's environment, so
- *   a key in Night Shift's own environment can't switch billing.
+ * - Subscription mode uses the sign-in kept in the account folder (CODEX_HOME). The child gets an
+ *   allow-list of Night Shift's own environment (child-env.ts), so a key there (`CODEX_API_KEY`
+ *   outranks any sign-in) can't switch billing.
  * - API-key mode sets `CODEX_API_KEY` from this instance's secret, for that child only.
  * - The user's own config.toml is ignored (`--ignore-user-config`), so only the run's MCP servers
  *   load; nothing prompts (`approval_policy="never"`).
  * - Codex picks its own session (thread) ids, so Night Shift's session id is mapped to the thread
  *   in this instance's data folder (and found again in the transcript, for another instance).
- * - Programs are spawned with argument arrays, never a shell.
+ * - Programs are spawned with argument arrays, never a shell. No secret is an argument, as other
+ *   programs can read those: the bridge's token goes in Codex's environment, which hands it to the
+ *   MCP server by name (`env_vars`) and keeps it from the agent's shell.
  */
 
 interface Cfg {
@@ -28,6 +34,7 @@ interface Cfg {
   model?: string;
   askModel?: string;
   timeoutMin: number;
+  passEnv?: string[];
 }
 
 /** Codex's run tools by what they need: these only read. Anything else (Edit, Write, Bash) writes in the folder. */
@@ -41,9 +48,10 @@ const SIGNED_OUT_TEXT = /not logged in|codex login|refresh token|unauthorized|in
  */
 const FILE_STORE = ["-c", 'cli_auth_credentials_store="file"'];
 
-function perr(code: ProviderError["code"], message: string, resetsAt?: string): ProviderError {
-  return Object.assign(new Error(message), { code, resetsAt }) as ProviderError;
-}
+/** Which account Codex uses and where its calls go: the account's to set, never a project's. */
+const ACCOUNT_ENV = /^(CODEX_(API_KEY|ACCESS_TOKEN|HOME|SQLITE_HOME)|OPENAI_(API_KEY|BASE_URL|ORGANIZATION|PROJECT))$/i;
+/** An MCP server's variables that hold a secret, so aren't put on the command line. */
+const SECRET_ENV = /TOKEN|SECRET|PASSW|KEY/i;
 
 export default defineProvider({
   kind: "provider",
@@ -88,18 +96,33 @@ export default defineProvider({
         .default(60)
         .describe("How long a question or agent run may take before it is stopped, in minutes.")
         .meta({ title: "Time limit (minutes)" }),
+      passEnv: passEnvField(z),
     }),
   create: (ctx) => {
     const cfg = ctx.config as Cfg;
     /** The program and its leading arguments, looked up on each call (the Codex app's copy moves when it updates). */
     const command = () => cfg.command ?? defaultCommand();
 
-    async function env(): Promise<NodeJS.ProcessEnv> {
+    // This computer's own Codex folder counts only for the account with no folder of its own.
+    const envOptions: ChildEnvOptions = { also: cfg.codexHome ? [] : ["CODEX_HOME"], pass: cfg.passEnv, never: /^(CODEX_API_KEY|OPENAI_API_KEY|CODEX_ACCESS_TOKEN)$/i };
+    let told = false;
+
+    /** The environment of everything Night Shift runs itself: an allow-list, plus this account's sign-in. */
+    const env = () => {
+      const left = told ? [] : notPassed(/^(CODEX_|OPENAI_)/i, envOptions);
+      told = true;
+      if (left.length) ctx.log(`set on this computer but not passed to Codex: ${left.join(", ")}. If this account needs them, add them to its "Also pass these variables".`);
+      return signedIn(childEnv(envOptions));
+    };
+
+    /** For a console window you use yourself (sign in, continue a session): your own environment, less any key that would switch the account. */
+    const ownEnv = () => {
       const e: NodeJS.ProcessEnv = { ...process.env };
-      delete e.CODEX_API_KEY;
-      delete e.OPENAI_API_KEY;
-      delete e.CODEX_ACCESS_TOKEN;
-      delete e.ELECTRON_RUN_AS_NODE;
+      for (const k of Object.keys(e)) if (envOptions.never!.test(k) || k === "ELECTRON_RUN_AS_NODE") delete e[k];
+      return signedIn(e);
+    };
+
+    async function signedIn(e: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
       if (cfg.codexHome) {
         fs.mkdirSync(cfg.codexHome, { recursive: true });
         e.CODEX_HOME = cfg.codexHome;
@@ -161,15 +184,9 @@ export default defineProvider({
       return found;
     };
 
-    async function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
+    async function exec(args: string[], input: string, timeoutMs: number, signal?: AbortSignal) {
       const [file, ...pre] = await command();
-      return new Promise((resolve) => {
-        const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8", ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
-          const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
-          resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-        });
-        child.stdin?.end(input);
-      });
+      return execChild({ file: file!, args: [...pre, ...args], cwd: neutralDir(), env: await env(), input, timeoutMs, signal });
     }
 
     const neutralDir = () => {
@@ -196,14 +213,22 @@ export default defineProvider({
       return a;
     };
 
+    /**
+     * The step's instructions as an option, or at the head of the prompt when they're long: the
+     * prompt goes in on stdin, and Windows limits a command line.
+     */
+    const instructions = (system: string | undefined, prompt: string): { system?: string; input: string } =>
+      system && !fitsLine(toml(system)) ? { input: `<instructions>\n${system}\n</instructions>\n\n${prompt}` } : { ...(system ? { system } : {}), input: prompt };
+
     return {
       sessionScope: () => `codex:${cfg.codexHome ? path.resolve(cfg.codexHome).toLowerCase() : "default"}`,
       eventsOf,
+      ...(costSource ? { costSource } : {}),
       /** Continues a session by hand: `codex resume <thread>` in a console window of its own, in the work's folder. */
       async openSession(req) {
         const t = threadOf(req.sessionId);
         if (!t || !/^[A-Za-z0-9_-]{1,128}$/.test(t.thread)) throw new Error("Codex has no session for this work");
-        const e = await env();
+        const e = await ownEnv();
         const [file, ...pre] = await command();
         await new Promise<void>((resolve, reject) => {
           const child = spawn(file!, [...pre, ...FILE_STORE, "resume", t.thread], { cwd: req.cwd, env: e, stdio: "ignore", detached: true, windowsHide: false });
@@ -215,7 +240,7 @@ export default defineProvider({
       ...(cfg.auth === "subscription"
         ? {
             async signIn() {
-              const e = await env();
+              const e = await ownEnv();
               const [file, ...pre] = await command();
               await new Promise<void>((resolve, reject) => {
                 const child = spawn(file!, [...pre, ...FILE_STORE, "login"], { cwd: neutralDir(), env: e, stdio: "ignore", detached: true, windowsHide: false });
@@ -235,19 +260,24 @@ export default defineProvider({
         const schemaFile = path.join(dir, "schema.json");
         fs.writeFileSync(schemaFile, JSON.stringify(strictSchema(schema)));
         try {
-          const args = [...common(neutralDir(), "read-only", req.system, req.model ?? cfg.askModel ?? cfg.model), "--ephemeral", "--output-schema", schemaFile, "-"];
-          const r = await exec(args, req.prompt, cfg.timeoutMin * 60_000, await env(), neutralDir(), req.signal);
+          const said = instructions(req.system, req.prompt);
+          const args = [...common(neutralDir(), "read-only", said.system, req.model ?? cfg.askModel ?? cfg.model), "--ephemeral", "--output-schema", schemaFile, "-"];
+          const r = await exec(args, said.input, cfg.timeoutMin * 60_000, req.signal);
           if (r.code === 127) throw notFound();
+          if (r.aborted) throw perr("aborted", "The question was stopped.");
           const p = parseLines(r.stdout);
+          // A question that was answered was billed: a failure says what it used.
+          const failed = (er: Error) => (p.totals ? billed(er, usageOf(p.totals), req.model ?? cfg.askModel ?? cfg.model) : er);
+          if (r.timedOut) throw failed(new Error(`The question took longer than ${cfg.timeoutMin} minutes and was stopped`));
           if (!p.answer) {
             const why = [p.error, r.stderr].filter(Boolean).join("\n").trim();
-            throw classify(why) ?? new Error(`Codex gave no answer (exit ${r.code}): ${why.slice(0, 300)}`);
+            throw failed(classify(why) ?? new Error(`Codex gave no answer (exit ${r.code}): ${why.slice(0, 300)}`));
           }
           let value: unknown;
           try {
             value = JSON.parse(p.answer);
           } catch {
-            throw new Error("Codex's answer wasn't JSON");
+            throw failed(new Error("Codex's answer wasn't JSON"));
           }
           return { value: dropOptionalNulls(value, schema), ...(p.totals ? { usage: usageOf(p.totals) } : {}), ...(p.thread ? { sessionId: p.thread } : {}) };
         } finally {
@@ -256,7 +286,7 @@ export default defineProvider({
       },
 
       async run(req) {
-        const e = { ...(await env()), ...(req.env ?? {}) };
+        const e = mergeEnv(await env(), projectEnv(req.env, ACCOUNT_ENV, ctx.log));
         const prior = req.resume ? threadOf(req.sessionId, req.transcriptPath) : null;
         if (req.resume && !prior) ctx.log(`session ${req.sessionId} has no Codex thread yet; starting it fresh`);
         const fresh = { ...req, prompt: req.freshPrompt ?? req.prompt };
@@ -272,7 +302,7 @@ export default defineProvider({
       modelsComplete: false,
       /** The models Codex lists for this sign-in (`codex debug models`). */
       async listModels(): Promise<ModelInfo[]> {
-        const r = await exec([...FILE_STORE, "debug", "models"], "", 60_000, await env(), neutralDir());
+        const r = await exec([...FILE_STORE, "debug", "models"], "", 60_000);
         if (r.code === 127) throw notFound();
         let models: any[];
         try {
@@ -296,7 +326,7 @@ export default defineProvider({
           const key = await ctx.secret("apiKey");
           return key ? { ok: true, detail: "API key saved" } : { ok: false, detail: "No API key saved" };
         }
-        const r = await exec([...FILE_STORE, "login", "status"], "", 30_000, await env(), neutralDir());
+        const r = await exec([...FILE_STORE, "login", "status"], "", 30_000);
         if (r.code === 127) return { ok: false, detail: notFound().message };
         const text = `${r.stderr}\n${r.stdout}`.trim();
         if (r.code === 0 && /logged in|configured/i.test(text) && !/not logged in/i.test(text)) return { ok: true, detail: text.split("\n")[0]!.trim() };
@@ -305,13 +335,15 @@ export default defineProvider({
     };
 
     function finish(r: RunOutcome, prior: Thread | null, model?: string) {
-      if (r.aborted) throw perr("aborted", "The run was stopped.");
-      if (r.timedOut) throw new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`);
+      const usage = r.totals ? usageOf(r.totals, prior?.thread === r.thread ? prior?.totals : undefined) : undefined;
+      const failed = (er: Error) => billed(er, usage, model);
+      if (r.aborted) throw failed(perr("aborted", "The run was stopped."));
+      if (r.timedOut) throw failed(new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`));
       if (!r.completed) {
         const why = [r.error, r.stderr].filter(Boolean).join("\n").trim();
         throw classify(why) ?? new Error(`Codex exited (${r.code}) without finishing: ${why.slice(0, 300)}`);
       }
-      return { text: r.text, usage: r.totals ? usageOf(r.totals, prior?.thread === r.thread ? prior?.totals : undefined) : undefined, ...(model ? { model } : {}) };
+      return { text: r.text, usage, ...(model ? { model } : {}) };
     }
 
     async function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, prior: Thread | null): Promise<RunOutcome> {
@@ -320,65 +352,31 @@ export default defineProvider({
       if (tools.some((t) => t === "WebSearch" || t === "WebFetch")) ctx.log("Codex runs don't get Claude Code's WebSearch/WebFetch; use a web-search connection with the Brave or Tavily backend");
       const model = req.model ?? cfg.model;
       // A read-only folder (an owner's checkout): the sandbox may write only in the scratch folder, so it works there.
-      const args = common(writes && req.scratchDir ? req.scratchDir : req.cwd, writes ? "workspace-write" : "read-only", req.system, model);
+      const said = instructions(req.system, req.prompt);
+      const args = common(writes && req.scratchDir ? req.scratchDir : req.cwd, writes ? "workspace-write" : "read-only", said.system, model);
       // The project's read-and-write folders; Codex's sandbox reads everywhere already.
       if (writes) for (const d of req.writeDirs ?? []) args.push("--add-dir", d);
+      const secrets: Record<string, string> = {};
       for (const [name, s] of Object.entries(req.mcpServers)) {
         if (!/^[A-Za-z0-9_-]+$/.test(name)) continue;
-        const envTable = Object.entries(s.env ?? {}).map(([k, v]) => `${toml(k)}=${toml(v)}`).join(",");
+        const all = Object.entries(s.env ?? {});
+        const byName = all.filter(([k]) => SECRET_ENV.test(k));
+        for (const [k, v] of byName) {
+          if (secrets[k] !== undefined && secrets[k] !== v) throw new Error(`Two of this run's MCP servers need different values of ${k}`);
+          secrets[k] = v;
+        }
+        const envTable = all.filter(([k]) => !SECRET_ENV.test(k)).map(([k, v]) => `${toml(k)}=${toml(v)}`).join(",");
         // Night Shift's bridge checks every call against the step's grants, so Codex needn't ask.
         // Ten minutes a tool call: ask_advisor waits for another model's answer (Codex's default is 60s).
-        args.push("-c", `mcp_servers.${name}={command=${toml(s.command)},args=[${s.args.map(toml).join(",")}],env={${envTable}},required=true,default_tools_approval_mode="approve",tool_timeout_sec=600}`);
+        args.push("-c", `mcp_servers.${name}={command=${toml(s.command)},args=[${s.args.map(toml).join(",")}],env={${envTable}},env_vars=[${byName.map(([k]) => toml(k)).join(",")}],required=true,default_tools_approval_mode="approve",tool_timeout_sec=600}`);
       }
+      if (Object.keys(secrets).length) args.push("-c", `shell_environment_policy.exclude=[${Object.keys(secrets).map(toml).join(",")}]`);
       if (prior) args.push("resume", prior.thread);
       args.push("-");
 
-      fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
-      const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
       const [file, ...pre] = await command();
-      const child = spawn(file!, [...pre, ...args], { cwd: req.cwd, env: e, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       const st: RunOutcome = { code: -1, stderr: "", text: "", completed: false, aborted: false, timedOut: false, missingSession: false };
-      const kill = () => killTree(child.pid, () => child.kill());
-      const onAbort = () => {
-        st.aborted = true;
-        kill();
-      };
-      if (req.signal.aborted) onAbort();
-      req.signal.addEventListener("abort", onAbort, { once: true });
-      const timer = setTimeout(() => {
-        st.timedOut = true;
-        kill();
-      }, cfg.timeoutMin * 60_000);
-
-      let buf = "";
-      child.stdout!.setEncoding("utf8");
-      // Whole lines, so a secret value is never split between two writes.
-      const hide = req.hide?.filter((v) => v.length >= 4) ?? [];
-      const hidden = (s: string) => hide.reduce((a, v) => a.split(v).join("[secret]"), s);
-      child.stdout!.on("data", (chunk: string) => {
-        buf += chunk;
-        let i: number;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const raw = hidden(buf.slice(0, i + 1));
-          buf = buf.slice(i + 1);
-          out.write(raw);
-          const line = raw.trim();
-          if (line) onLine(line);
-        }
-      });
-      child.stderr!.setEncoding("utf8");
-      child.stderr!.on("data", (c: string) => {
-        if (st.stderr.length < 8000) st.stderr += c;
-      });
-      child.stdin!.end(req.prompt);
-
-      function onLine(line: string) {
-        let ev: any;
-        try {
-          ev = JSON.parse(line);
-        } catch {
-          return;
-        }
+      const onLine = (ev: any) => {
         for (const x of eventsOf(ev)) req.onEvent(x);
         if (ev.type === "thread.started" && ev.thread_id) {
           st.thread = ev.thread_id;
@@ -393,27 +391,15 @@ export default defineProvider({
         }
         if (ev.type === "turn.failed") st.error = String(ev.error?.message ?? "the turn failed");
         if (ev.type === "error" && ev.message) st.error = String(ev.message);
-      }
+      };
 
-      return new Promise((resolve) => {
-        const done = (code: number) => {
-          clearTimeout(timer);
-          req.signal.removeEventListener("abort", onAbort);
-          if (buf) out.write(hidden(buf) + "\n");
-          if (buf.trim()) onLine(hidden(buf).trim());
-          st.stderr = hidden(st.stderr);
-          out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
-          st.code = code;
-          if (code === 127 && !st.completed) st.stderr = notFound().message;
-          // Codex fails before starting a thread it can't resume (its error text isn't fixed), so a
-          // resume that ends without one, and not for a limit or a sign-in, starts fresh.
-          if (prior && !st.thread && code !== 0 && !st.aborted && !st.timedOut && !classify(`${st.stderr}\n${st.error ?? ""}`)) st.missingSession = true;
-          // The run is over once its transcript is on disk, so whoever reads it next sees all of it.
-          out.end(() => resolve(st));
-        };
-        child.on("error", (er: NodeJS.ErrnoException) => done(er.code === "ENOENT" ? 127 : 1));
-        child.on("close", (code) => done(code ?? 1));
-      });
+      const o = await runAgent({ file: file!, args: [...pre, ...args], req, env: { ...e, ...secrets }, input: said.input, timeoutMs: cfg.timeoutMin * 60_000, onLine, log: ctx.log });
+      Object.assign(st, o);
+      if (o.code === 127 && !st.completed) st.stderr = notFound().message;
+      // Codex fails before starting a thread it can't resume (its error text isn't fixed), so a
+      // resume that ends without one, and not for a limit or a sign-in, starts fresh.
+      if (prior && !st.thread && o.code !== 0 && !st.aborted && !st.timedOut && !classify(`${st.stderr}\n${st.error ?? ""}`)) st.missingSession = true;
+      return st;
     }
   },
 });
@@ -549,13 +535,3 @@ function oneLine(v: unknown) {
 
 /** The codex program and its leading arguments; the resolver lives in programs.ts. */
 export const defaultCommand = findCodex;
-
-/** Stops a process and its children (on Windows, the MCP servers Codex started). */
-function killTree(pid: number | undefined, fallback: () => void) {
-  if (!pid) return fallback();
-  if (process.platform === "win32") {
-    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 }, (err) => {
-      if (err) fallback();
-    });
-  } else fallback();
-}

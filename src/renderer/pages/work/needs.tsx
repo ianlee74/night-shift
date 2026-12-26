@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Err } from "../../components";
+import { Err, StatusText } from "../../components";
 import { LinkedText } from "../../LinkedText";
 import { age, call, cls, useAction } from "../../lib";
+import { keepTicks, setTicks, ticksFor } from "./ticks";
 import { waitColor, type Action, type Need } from "./types";
 import "./work.css";
 
@@ -66,7 +67,7 @@ function Reject({ id, onDone }: { id: number; onDone(): void }) {
   return (
     <>
       <input placeholder="Note back to the step (optional)" aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} className="grow" />
-      <button className="danger" disabled={act.busy} onClick={() => void act.run(() => call("needs.reject", { id, note: note || undefined })).then((r) => r && onDone())}>
+      <button className="danger" disabled={act.busy} onClick={() => void act.attempt(() => call("needs.reject", { id, note: note || undefined })).then((r) => r.ok && onDone())}>
         Reject
       </button>
       <Err error={act.error} />
@@ -86,7 +87,7 @@ function Approval({ n, now, onDone }: { n: Need; now: number; onDone(): void }) 
         <ActionView key={a.id} a={a} i={i} of={n.actions.length} workId={n.work_id} />
       ))}
       <div className="row">
-        <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("needs.approve", { ids: [n.id] })).then((r) => r && onDone())}>
+        <button className="primary" disabled={act.busy} onClick={() => void act.attempt(() => call("needs.approve", { ids: [n.id] })).then((r) => r.ok && onDone())}>
           Approve
         </button>
         <Reject id={n.id} onDone={onDone} />
@@ -103,7 +104,7 @@ function Question({ n, now, onDone }: { n: Need; now: number; onDone(): void }) 
   // Only a module function's question takes a written answer or a reject; the rest are a choice
   // (a note may go with it, and later steps read it as {feedback}).
   const free = kindOf(n) === "fn" || !choices.length;
-  const answer = (a: { text?: string; choice?: string }) => void act.run(() => call("needs.answer", { id: n.id, ...a, ...(!free && text.trim() ? { text: text.trim() } : {}) })).then((r) => r && onDone());
+  const answer = (a: { text?: string; choice?: string }) => void act.attempt(() => call("needs.answer", { id: n.id, ...a, ...(!free && text.trim() ? { text: text.trim() } : {}) })).then((r) => r.ok && onDone());
   return (
     <section className="wk-block wk-need" data-testid={`need-${n.id}`} aria-label="Question">
       <Waiting n={n} now={now} />
@@ -144,12 +145,15 @@ function Question({ n, now, onDone }: { n: Need; now: number; onDone(): void }) 
   );
 }
 
+/** What makes approvals one group: the step that asks and the tools they'd use. */
+export const groupKey = (n: Need) => `${n.worker}|${[...new Set(n.actions.map((a) => `${a.connector}.${a.tool}`))].sort().join(",")}`;
+
 /** Approvals grouped by step and the tool(s) they'd use; only groups of two or more. */
 export function approvalGroups(needs: Need[]): Need[][] {
   const groups = new Map<string, Need[]>();
   for (const n of needs) {
     if (!n.actions.length) continue;
-    const k = `${n.worker}|${[...new Set(n.actions.map((a) => `${a.connector}.${a.tool}`))].sort().join(",")}`;
+    const k = groupKey(n);
     groups.set(k, [...(groups.get(k) ?? []), n]);
   }
   return [...groups.values()].filter((g) => g.length > 1).sort((a, b) => Math.min(...a.map((x) => x.created_at)) - Math.min(...b.map((x) => x.created_at)));
@@ -157,18 +161,19 @@ export function approvalGroups(needs: Need[]): Need[][] {
 
 /** Several alike approvals as one checklist with a single "Approve selected"; every proposed action stays in view, and each can be rejected or opened on its own. */
 export function ApprovalGroup({ needs, now, onDone, onOpen }: { needs: Need[]; now: number; onDone(): void; onOpen(workId: number): void }) {
-  const [picked, setPicked] = useState<Set<number>>(() => new Set(needs.map((n) => n.id)));
   const act = useAction();
   const first = needs[0]!;
+  const group = groupKey(first);
+  const [, redraw] = useState(0);
+  const ticks = ticksFor(group, needs.map((n) => n.id));
+  const tick = (ids: number[], on: boolean) => {
+    keepTicks(group, setTicks(ticks, ids, on));
+    redraw((x) => x + 1);
+  };
+  const picked = ticks.on;
+  const fresh = needs.filter((n) => ticks.fresh.has(n.id)).length;
   const tools = [...new Set(first.actions.map((a) => `${a.connector} · ${a.tool}`))].join(", ");
   const live = needs.filter((n) => picked.has(n.id)).map((n) => n.id);
-  const toggle = (id: number) =>
-    setPicked((p) => {
-      const next = new Set(p);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   return (
     <section className="wk-group" data-testid="need-group" aria-label={`${needs.length} approvals from ${stepOf(first)}`}>
       <div className="wk-group-head">
@@ -176,7 +181,15 @@ export function ApprovalGroup({ needs, now, onDone, onOpen }: { needs: Need[]; n
           {needs.length} approvals from <span className="mono">{stepOf(first)}</span>
         </span>
         <span className="dim small mono">{tools}</span>
+        {fresh > 0 && (
+          <span className="badge amber" role="status">
+            {fresh} new, not selected
+          </span>
+        )}
         <span className="grow" />
+        <button className="ghost" disabled={act.busy} onClick={() => tick(needs.map((n) => n.id), live.length < needs.length)}>
+          {live.length < needs.length ? "Select all" : "Select none"}
+        </button>
         <button
           className="primary"
           disabled={act.busy || !live.length}
@@ -196,17 +209,18 @@ export function ApprovalGroup({ needs, now, onDone, onOpen }: { needs: Need[]; n
         </button>
       </div>
       <Err error={act.error} />
-      {act.done && <p className="small">{act.done}</p>}
+      <StatusText text={act.done} stay className="small" />
       <ul className="wk-group-list">
         {needs.map((n) => (
           <li key={n.id}>
-            <input type="checkbox" checked={picked.has(n.id)} onChange={() => toggle(n.id)} aria-label={`Select approval ${n.id}`} />
+            <input type="checkbox" checked={picked.has(n.id)} onChange={(e) => tick([n.id], e.target.checked)} aria-label={`Select approval ${n.id}`} />
             <div className="wk-group-item">
               <div className="row">
                 <button className="link" onClick={() => onOpen(n.work_id)}>
                   #{n.work_id} {n.workTitle}
                 </button>
                 {n.workRef && <span className="dim mono small" title={n.workRef.full}> · {n.workRef.label}</span>}
+                {ticks.fresh.has(n.id) && <span className="badge amber">new</span>}
                 <span className="grow" />
                 <span className={cls("badge", waitColor(n.created_at, now))}>waiting {age(now - n.created_at)}</span>
               </div>

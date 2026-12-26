@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Err, Field, Loading, Toggle, type JsonSchema } from "../../components";
+import { useMemo } from "react";
+import { ConflictNote, Err, Field, FormProblems, Loading, StatusText, Toggle, useFormProblems, type JsonSchema } from "../../components";
+import { useDraft } from "../../draft";
 import { call, useAction, useCall } from "../../lib";
 import { ToolInput, useTools } from "../../ToolInput";
 import type { FieldOffer } from "../../template";
@@ -36,21 +37,23 @@ interface NotifySettings {
 export function OwnerCard() {
   const owner = useCall<Owner>("owner.get", {}, ["config.changed", "app.ready"]);
   const connectors = useCall<{ id: string; name: string; type: string; enabled: boolean }[]>("connector.list", {}, ["config.changed"]);
-  const [draft, setDraft] = useState<Owner | null>(null);
+  const edit = useDraft<Owner | null>(owner.data, { key: "owner", label: "your name and messages (You)" });
+  const { value: draft, set: setDraft } = edit;
+  const problems = useFormProblems();
   const act = useAction();
-  useEffect(() => {
-    if (owner.data && draft === null) setDraft(owner.data);
-  }, [owner.data, draft]);
   const tools = useTools(draft?.notify?.connector || undefined);
   const n = draft?.notify;
   const tool = tools.data?.find((t) => t.name === n?.tool);
   const schema = (tool?.input ?? null) as JsonSchema | null;
   const missing = useMemo(() => missingRequired(schema, n?.input), [schema, n?.input]);
   const fields = ASK_FIELDS;
-  if (owner.error) return <Err error={owner.error} />;
+  if (owner.error && !owner.data) return <Err error={owner.error} />;
   if (!draft) return <Loading />;
   const fill = missing.length ? `Fill in ${labelOf(missing[0]!, schema?.properties?.[missing[0]!] ?? {})}` : undefined;
-  const save = () => act.run(() => call<Owner>("owner.set", { name: draft.name, ...(n ? { notify: { ...n, input: n.input ?? {} } } : {}) }), "Saved.").then((r) => r && (owner.setData(r), setDraft(r)));
+  const save = async () => {
+    const r = await act.attempt(() => call<Owner>("owner.set", { name: draft.name, ...(n ? { notify: { ...n, input: n.input ?? {} } } : {}) }), "Saved.");
+    if (r.ok) edit.accept(draft, r.value);
+  };
   return (
     <section className="card" data-testid="owner">
       <h2>You</h2>
@@ -101,6 +104,7 @@ export function OwnerCard() {
                 </select>
               </Field>
             </div>
+            <FormProblems.Provider value={problems.report}>
             <ToolInput
               connector={n.connector || undefined}
               type={connectors.data?.find((c) => c.id === n.connector)?.type}
@@ -110,17 +114,19 @@ export function OwnerCard() {
               fields={fields}
               help={ASK_HELP}
             />
+            </FormProblems.Provider>
           </>
         )}
       </div>
       <div className="row">
         <span className="grow" />
-        <button className="primary" disabled={act.busy || (!!n && (!n.connector || !n.tool || missing.length > 0))} title={n && !n.tool ? "Choose the tool that sends the message" : fill} onClick={() => void save()} data-testid="owner-save">
+        <button className="primary" disabled={act.busy || !edit.dirty || edit.conflict || problems.list.length > 0 || (!!n && (!n.connector || !n.tool || missing.length > 0))} title={n && !n.tool ? "Choose the tool that sends the message" : (problems.list[0] ?? fill)} onClick={() => void save()} data-testid="owner-save">
           Save
         </button>
       </div>
+      <ConflictNote what="This" draft={edit} />
       <Err error={act.error ?? connectors.error ?? tools.error} />
-      {act.done && <p className="ok-text small">{act.done}</p>}
+      <StatusText text={edit.dirty ? null : act.done} />
     </section>
   );
 }
@@ -129,7 +135,7 @@ export function OwnerCard() {
 function DesktopNotices() {
   const s = useCall<NotifySettings>("notify.settings", {}, ["app.ready"]);
   const act = useAction();
-  const set = (patch: Partial<NotifySettings>) => void act.run(() => call<NotifySettings>("notify.set", patch)).then((r) => r && s.setData(r));
+  const set = (patch: Partial<NotifySettings>) => void act.attempt(() => call<NotifySettings>("notify.set", patch)).then((r) => r.ok && s.setData(r.value));
   const d = s.data;
   const time = /^\d{1,2}:\d{2}$/;
   return (

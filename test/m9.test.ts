@@ -37,7 +37,7 @@ describe("notifier", () => {
     f.work.set(1, { title: "Ticket A" });
     f.needs.push({ id: 10, work_id: 1, question: "Post this reply?" });
     n.onTopic("needs.changed", {});
-    expect(sent).toEqual([{ title: "Night Shift needs you", body: "Ticket A: Post this reply?", page: "needs" }]);
+    expect(sent).toEqual([{ title: "Night Shift needs you", body: "Ticket A: Post this reply?", page: "needs", work: 1 }]);
 
     f.needs.push({ id: 11, work_id: 1, question: "Q2" }, { id: 12, work_id: 1, question: "Q3" });
     n.onTopic("needs.changed", {});
@@ -75,7 +75,7 @@ describe("notifier", () => {
       now += 60_000;
       vi.advanceTimersByTime(60_000);
     }
-    expect(sent).toEqual([{ title: "Night Shift: work failed", body: "Failed: Work 4", page: "work" }]);
+    expect(sent).toEqual([{ title: "Night Shift: work failed", body: "Failed: Work 4", page: "work", work: 4 }]);
     expect(() => n.setSettings({ quiet: { from: "late", to: "7" } })).toThrow(/HH:MM/);
   });
 

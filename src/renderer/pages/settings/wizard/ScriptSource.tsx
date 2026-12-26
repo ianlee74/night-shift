@@ -336,7 +336,9 @@ function ScriptWriter({ ctx, disk, reloadDisk }: { ctx: ScriptCtx; disk: OnDisk 
               </div>
             </div>
           )}
-          {opened && <p className="ok-text small">{opened}</p>}
+          <p role="status" className="ok-text small">
+            {opened}
+          </p>
           <Err error={act.error} />
           {tried && <TryOutcome r={tried} />}
         </>

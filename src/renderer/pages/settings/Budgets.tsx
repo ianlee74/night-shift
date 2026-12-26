@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { Err, Field, Loading, Toggle } from "../../components";
+import { useMemo } from "react";
+import { ConflictNote, Err, Loading, StatusText, Toggle } from "../../components";
+import { useDraft } from "../../draft";
 import { call, useAction, useCall, useProject } from "../../lib";
 import { freeId } from "./shared";
 import "./settings.css";
@@ -38,21 +39,25 @@ export function BudgetsTab() {
   const list = useCall<List>("budgets.list", {}, ["config.changed", "app.ready", "work.changed"]);
   const pipelines = useCall<Named[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
   const providers = useCall<Named[]>("provider.list", {}, ["config.changed", "app.ready"]);
-  const [draft, setDraft] = useState<Budget[] | null>(null);
+  // Only the budgets themselves: their spend changes with every AI call.
+  const saved = useMemo(() => list.data?.budgets.map(strip) ?? null, [list.data]);
+  const edit = useDraft<Budget[] | null>(saved, { key: "budgets", label: "the budgets" });
+  const { value: draft, set: setDraft, dirty } = edit;
   const save = useAction();
   const project = useProject();
-  useEffect(() => {
-    if (list.data && draft === null) {
-      setDraft(list.data.budgets.map(strip));
-    }
-  }, [list.data, draft]);
+  const put = async () => {
+    const sent = draft!.map(strip);
+    const r = await save.attempt(() => call("budgets.set", { budgets: sent }), "Saved.");
+    if (!r.ok) return;
+    edit.accept(sent);
+    void list.reload();
+  };
 
-  if (list.error) return <Err error={list.error} />;
+  if (list.error && !list.data) return <Err error={list.error} />;
   if (!list.data || !draft) return <Loading />;
   const ps = pipelines.data ?? [];
   const pv = providers.data ?? [];
   const live = new Map(list.data.budgets.map((b) => [b.id, b]));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(list.data.budgets.map(strip));
   const upd = (i: number, patch: Partial<Budget>) => setDraft(draft.map((b, j) => (j === i ? { ...b, ...patch } : b)));
   const pj = project.projects;
   const targets = (scope: Budget["scope"]): Named[] => (scope === "project" ? pj : scope === "pipeline" ? ps : scope === "provider" ? pv : []);
@@ -157,20 +162,17 @@ export function BudgetsTab() {
           {project.name && <span className="dim small">It starts as a budget for {project.name}; change its scope for another.</span>}
         </div>
       </section>
+      <ConflictNote what="The budgets list" draft={edit} />
       <div className="row">
         <button
           className="primary"
-          disabled={!dirty || save.busy || draft.some((b) => !(b.limitUsd > 0) || (b.scope !== "app" && !b.target))}
-          onClick={() =>
-            void save
-              .run(() => call("budgets.set", { budgets: draft.map(strip) }), "Saved.")
-              .then((r) => r && list.reload().then(() => setDraft(null)))
-          }
+          disabled={!dirty || edit.conflict || save.busy || draft.some((b) => !(b.limitUsd > 0) || (b.scope !== "app" && !b.target))}
+          onClick={() => void put()}
         >
           Save
         </button>
         <Err error={save.error} />
-        {save.done && !dirty && <p className="ok-text small">{save.done}</p>}
+        <StatusText text={dirty ? null : save.done} />
       </div>
     </div>
   );

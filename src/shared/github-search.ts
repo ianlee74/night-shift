@@ -222,6 +222,38 @@ export function sayDate(v: string): string {
   return v;
 }
 
+export type DateMode = "last" | "ago" | "since" | "before" | "between";
+/** A date condition as its editor shows it. What isn't filled in yet is empty. */
+export interface DateParts {
+  mode: DateMode;
+  n: string;
+  unit: string;
+  a: string;
+  b: string;
+}
+
+export function readDate(value: string): DateParts {
+  const p: DateParts = { mode: "last", n: "7", unit: "d", a: "", b: "" };
+  const day = "(\\d{4}-\\d{2}-\\d{2})?";
+  let m = value.match(/^([<>])=?@today-(\d*)([dw])$/);
+  if (m) return { ...p, mode: m[1] === ">" ? "last" : "ago", n: m[2]!, unit: m[3]! };
+  m = value.match(new RegExp(`^([<>])=?${day}$`));
+  if (m) return { ...p, mode: m[1] === ">" ? "since" : "before", a: m[2] ?? "" };
+  m = value.match(new RegExp(`^${day}\\.\\.${day}$`));
+  return m ? { ...p, mode: "between", a: m[1] ?? "", b: m[2] ?? "" } : p;
+}
+
+export const writeDate = (p: DateParts): string =>
+  p.mode === "last" ? `>=@today-${p.n}${p.unit}` : p.mode === "ago" ? `<@today-${p.n}${p.unit}` : p.mode === "since" ? `>=${p.a}` : p.mode === "before" ? `<${p.a}` : `${p.a}..${p.b}`;
+
+/** Whether a condition still lacks its value (a label to pick, a date to choose). GitHub would refuse it, so it's left out of the query until then. */
+export function unfinished(c: Cond): boolean {
+  const def = condDef(c.id);
+  if (!def || def.fixed) return false;
+  if (def.input === "date" || def.input === "number") return /^(>=|<=|>|<)?$|^\.\.|\.\.$|@today-[dw]$/.test(c.value.trim());
+  return def.input === "labels" ? !splitList(c.value).length : !c.value.trim();
+}
+
 /** A count in words: >5 is "more than 5". */
 export function sayNumber(v: string): string {
   let m = v.match(/^(>=|<=|>|<)(\d+)$/);
@@ -297,7 +329,7 @@ export function writeSearch(s: Search): string {
   for (const w of s.where) if (w.value.trim()) out.push(`${w.type}:${quote(w.value.trim())}`);
   for (const c of s.conds) {
     const def = condDef(c.id);
-    if (!def) continue;
+    if (!def || unfinished(c)) continue;
     const v = def.fixed ?? (def.input === "labels" ? joinList(splitList(c.value)) : def.input === "date" || def.input === "number" ? c.value.trim() : quote(c.value.trim()));
     if (!v) continue;
     out.push(`${c.neg && def.negatable ? "-" : ""}${def.q}:${v}`);
@@ -313,12 +345,16 @@ const STATES: Record<State, string> = { open: "open", closed: "closed", merged: 
 /** The search in words, in parts the designer makes clickable. */
 export function sentence(s: Search, host: Host = "github"): { state: string; kind: string; where: string; conds: string[]; words: string } {
   const kinds = host === "azure-devops" ? { issue: "work items", pr: "pull requests", any: "work items and pull requests" } : KINDS;
-  const where = s.where.length ? `in ${s.where.map((w) => (w.type === "repo" ? w.value : `${w.type === "org" ? "the org" : "the user"} ${w.value}`)).join(", ")}` : "in the project's repos";
+  const where = s.where.length ? `in ${s.where.map((w) => (!w.value.trim() ? "…" : w.type === "repo" ? w.value : `${w.type === "org" ? "the org" : "the user"} ${w.value}`)).join(", ")}` : "in the project's repos";
   return {
     state: STATES[s.state],
     kind: kinds[s.kind],
     where,
-    conds: s.conds.map((c) => condDef(c.id)?.say(c.value, !!c.neg) ?? c.id),
+    conds: s.conds.map((c) => {
+      const def = condDef(c.id);
+      if (!def) return c.id;
+      return unfinished(c) ? `${def.label[0]!.toLowerCase()}${def.label.slice(1).replace(/…$/, "")}…` : def.say(c.value, !!c.neg);
+    }),
     words: s.words.trim() ? `containing ${s.words.trim()}` : "",
   };
 }

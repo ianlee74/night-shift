@@ -81,7 +81,7 @@ async function setup(opts: { providerCfg?: object; secrets?: MemorySecrets } = {
   );
   cleanup.push(() => server.close(), () => db.isOpen && db.close());
   const s = engine.store;
-  s.putConfig("provider", { id: "cx", name: "Codex", type: "codex", config: { command: [process.execPath, FAKE], ...opts.providerCfg }, isDefault: true });
+  s.putConfig("provider", { id: "cx", name: "Codex", type: "codex", config: { command: [process.execPath, FAKE], passEnv: ["FAKE_CODEX_*"], ...opts.providerCfg }, isDefault: true });
   s.putConfig("connector", { id: "vault", name: "Vault", type: "vault", config: {}, enabled: true });
   let n = 0;
   const item = (prompt: string) => {
@@ -191,6 +191,10 @@ describe("Codex provider", () => {
     expect(mcp).toMatch(/required=true/);
     expect(mcp).toMatch(/default_tools_approval_mode="approve"/);
     expect(mcp).toMatch(/tool_timeout_sec=600/);
+    // The bridge's token goes to the server by name: other programs can read a command line.
+    expect(mcp).toContain('env_vars=["NIGHT_SHIFT_BRIDGE_TOKEN"]');
+    expect(inv.args.join(" ")).not.toMatch(/BRIDGE_TOKEN"?=/);
+    expect(inv.args).toContain('shell_environment_policy.exclude=["NIGHT_SHIFT_BRIDGE_TOKEN"]');
     const tdir = path.join(t.home, "transcripts", String(id));
     const files = fs.readdirSync(tdir).filter((f) => f.endsWith(".jsonl"));
     expect(files).toHaveLength(1);
@@ -205,6 +209,23 @@ describe("Codex provider", () => {
     const rec = t.db.prepare("SELECT * FROM ai_calls WHERE kind = 'run'").get() as any;
     expect(rec).toMatchObject({ provider: "cx", ok: 1, session_id: files[0]!.slice(0, -6), input_tokens: 6, output_tokens: 5, cost_source: "api-equivalent" });
   }, 60_000);
+
+  it("long instructions go in with the prompt, not on the command line", async () => {
+    const t = await setup();
+    const system = `Rules. ${"r".repeat(40_000)}`;
+    const run = (over: object) =>
+      t.engine.ai.run(
+        undefined,
+        { prompt: "look", system, cwd: t.home, sessionId: "00000000-0000-4000-8000-000000000002", resume: false, tools: ["Read"], allowedTools: ["Read"], mcpServers: {}, transcriptPath: path.join(t.home, "t.jsonl"), dryRun: false, signal: new AbortController().signal, onEvent: () => {}, ...over },
+        { task: "build" },
+      );
+    const long = JSON.parse((await run({})).text);
+    expect(long.developer).toBeNull();
+    expect(long.prompt).toBe(`<instructions>\n${system}\n</instructions>\n\nlook`);
+    expect(JSON.parse((await run({ system: "Rules.", env: { CODEX_HOME: "x", OPENAI_API_KEY: "sk-project" } })).text)).toMatchObject({ developer: "Rules.", prompt: "look" });
+    // A project's variable can't move the run to another account.
+    expect(t.invocations().at(-1)).toMatchObject({ openaiKey: null, codexHome: null });
+  }, 30_000);
 
   it("a usage limit pauses the provider until Codex's reset time and holds the step without spending a retry", async () => {
     process.env.FAKE_CODEX_RESET = "Dec 9th, 2030 3:05 PM";

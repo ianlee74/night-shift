@@ -1,11 +1,12 @@
 import { stringify as stringifyYaml } from "yaml";
-import { SECRET_VALUE } from "../shared/secrets-shape.js";
 import { connectorsOf } from "./backup.js";
 import type { PipelineConfig } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { exportable } from "./samples.js";
 import { iconExt } from "./project-icon.js";
+import { programOf } from "../shared/program.js";
 import type { Store } from "./store.js";
+import { ExportRefused, scanSecrets } from "./secret-scan.js";
 import { FILE_FORMAT, fileFormatProblem, upgradeFile } from "./template-upgrade.js";
 
 /**
@@ -16,6 +17,8 @@ import { FILE_FORMAT, fileFormatProblem, upgradeFile } from "./template-upgrade.
  * only make sense on one computer (folders, checkouts, program paths) are left out and listed in
  * `needs`, so the importer is asked for their own. Everything here is pure.
  */
+
+export { ExportRefused, scanSecrets };
 
 /** Connection settings that only make sense on one computer, by connector type. */
 export const MACHINE_KEYS: Record<string, string[]> = {
@@ -45,25 +48,6 @@ const KEY_KIND: Record<string, NeedKind> = { dir: "folder", cwd: "folder", comma
 const clone = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 const filled = (v: unknown) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : v !== undefined && v !== null);
-
-/** The paths of every value in a document that looks like a key or token. */
-export function scanSecrets(doc: unknown): string[] {
-  const hits: string[] = [];
-  const walk = (v: unknown, at: string) => {
-    if (typeof v === "string") {
-      if (SECRET_VALUE.test(v)) hits.push(at);
-    } else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${at}[${i}]`));
-    else if (isObj(v)) for (const [k, x] of Object.entries(v)) walk(x, at ? `${at}.${k}` : k);
-  };
-  walk(doc, "");
-  return hits;
-}
-
-export class ExportRefused extends Error {
-  constructor(public hits: string[]) {
-    super(`This project holds values that look like keys or tokens, so it wasn't exported: ${hits.join("; ")}. Move each to a secret (Secret headers, Secret environment, or a secret variable) and try again.`);
-  }
-}
 
 export interface ExportResult {
   doc: Record<string, any>;
@@ -236,6 +220,8 @@ export interface ImportPlan {
     runsProgram: boolean;
   }[];
   needs: Need[];
+  /** What the project would allow on this PC: each is left out unless the owner says yes. */
+  powers: ImportPower[];
   models: { pipeline: string; step: string; provider: string }[];
   secrets: SecretName[];
   presets: string[];
@@ -243,12 +229,86 @@ export interface ImportPlan {
 
 export class ProjectFileError extends Error {}
 
-/** Checks a parsed file is a project file. */
+/**
+ * A setting of the file's project that lets something run, reach or change more on this PC: the setup
+ * commands, the shell commands and writable folders agents get, and environment settings. The import
+ * shows each word for word and leaves out every one the owner doesn't tick.
+ */
+export interface ImportPower {
+  key: string;
+  kind: "setup" | "shell" | "folder" | "env";
+  /** What it is, exactly as the file has it. */
+  text: string;
+  /** Why it deserves a second look. */
+  warning?: string;
+}
+
+/** Environment names that change which server the AI programs use, or what every program loads. */
+const RISKY_ENV = /^(ANTHROPIC_|CLAUDE_|CODEX_|OPENAI_|GEMINI_|GOOGLE_|AWS_|GIT_|NPM_CONFIG_|NODE_OPTIONS$|PATH$|PATHEXT$|COMSPEC$|HTTPS?_PROXY$|ALL_PROXY$|LD_|DYLD_|PYTHON(PATH|STARTUP)$)/i;
+
+/** What a file's project would allow, one entry per setting. */
+export function powersOf(workspace: unknown): ImportPower[] {
+  const ws = isObj(workspace) ? workspace : {};
+  const out: ImportPower[] = [];
+  const setup = (key: string, v: unknown, where: string) => {
+    if (typeof v === "string" && v.trim()) out.push({ key, kind: "setup", text: v, warning: `Runs on your PC in each new worktree${where}, before any agent starts.` });
+  };
+  setup("worktrees.setup", isObj(ws.worktrees) ? ws.worktrees.setup : undefined, "");
+  arr(ws.repos).forEach((r, i) => setup(`repos[${i}].setup`, r?.setup, ` of ${String(r?.repo ?? "a repo")}`));
+  arr(ws.shell).forEach((x, i) => out.push({ key: `shell[${i}]`, kind: "shell", text: String(x), ...(/^\s*\*/.test(String(x)) ? { warning: "Lets agents run any command." } : {}) }));
+  arr(ws.folders).forEach((x, i) => x?.write && out.push({ key: `folders[${i}].write`, kind: "folder", text: "Agents may change files in the folder you give it on This computer" }));
+  if (isObj(ws.env)) for (const [k, v] of Object.entries(ws.env)) out.push({ key: `env.${k}`, kind: "env", text: `${k}=${String(v)}`, ...(RISKY_ENV.test(k) ? { warning: "Can change which server your AI account is sent to, or what programs load." } : {}) });
+  return out;
+}
+
+/** The workspace with every power not in `allow` taken out. */
+function withPowers(ws: Record<string, any>, allow: ReadonlySet<string>) {
+  if (isObj(ws.worktrees) && !allow.has("worktrees.setup")) delete ws.worktrees.setup;
+  arr(ws.repos).forEach((r, i) => !allow.has(`repos[${i}].setup`) && delete r.setup);
+  if (ws.shell) ws.shell = arr(ws.shell).filter((_, i) => allow.has(`shell[${i}]`));
+  arr(ws.folders).forEach((x, i) => !allow.has(`folders[${i}].write`) && (x.write = false));
+  if (isObj(ws.env)) ws.env = Object.fromEntries(Object.entries(ws.env).filter(([k]) => allow.has(`env.${k}`)));
+}
+
+/**
+ * Takes out of a parsed file what only this PC's owner may say (folders, checkouts, programs), and asks
+ * for each instead. An export leaves them out already; a file written by hand may not have.
+ */
+function askForMachineValues(doc: Record<string, any>) {
+  const needs: Need[] = arr(doc.needs).filter((n) => isObj(n) && typeof n.at === "string");
+  const need = (n: Need) => void (needs.some((x) => x.at === n.at) || needs.push(n));
+  for (const c of arr(doc.connectors)) {
+    if (!isObj(c) || !isObj(c.config)) continue;
+    for (const key of MACHINE_KEYS[c.type] ?? []) {
+      if (filled(c.config[key])) need({ at: `connector:${c.id}.config.${key}`, kind: KEY_KIND[key] ?? "folder" });
+      delete c.config[key];
+    }
+  }
+  const ws = doc.project.workspace;
+  if (isObj(ws)) {
+    arr(ws.repos).forEach((r, i) => {
+      if (filled(r?.path)) need({ at: `project.workspace.repos[${i}].path`, kind: "checkout", repo: r.repo, connector: r.connector });
+      if (isObj(r)) delete r.path;
+    });
+    arr(ws.folders).forEach((x, i) => {
+      need({ at: `project.workspace.folders[${i}].path`, kind: "folder" });
+      if (isObj(x)) x.path = "";
+    });
+    if (isObj(ws.worktrees) && filled(ws.worktrees.folder)) {
+      need({ at: "project.workspace.worktrees.folder", kind: "folder" });
+      delete ws.worktrees.folder;
+    }
+  }
+  doc.needs = needs;
+}
+
+/** Checks a parsed file is a project file, and takes out the values only this PC's owner may give. */
 export function projectDocOf(raw: any): Record<string, any> {
-  const doc = upgradeFile(raw) as Record<string, any> | null;
+  const doc = clone(upgradeFile(raw)) as Record<string, any> | null;
   if (!doc) throw new ProjectFileError(fileFormatProblem(raw));
   if (doc.kind !== "project") throw new ProjectFileError("This is a pipeline file: use Pipelines → New pipeline → Import a file.");
   if (!isObj(doc.project) || typeof doc.project.id !== "string" || typeof doc.project.name !== "string") throw new ProjectFileError("The file has no project (id and name).");
+  askForMachineValues(doc);
   return doc;
 }
 
@@ -257,7 +317,7 @@ const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 /** The connection ids a pipeline file entry uses. */
 const usesOf = (p: any): string[] => [...connectorsOf({ triggers: arr(p.triggers), steps: arr(p.steps).map((st: any) => ({ ...st, grants: arr(st.grants) })) } as any)];
 
-const runsProgram = (c: any) => c.type === "script" || (c.type === "mcp" && c.config?.transport !== "http");
+const runsProgram = (c: any) => !!programOf(String(c.type), c.config);
 
 const nextFree = (id: string, taken: (x: string) => boolean) => {
   let x = id;
@@ -312,7 +372,8 @@ export function planImport(rawDoc: unknown, ctx: PlanContext): ImportPlan {
     }),
     projectConnectors,
     connectors,
-    needs: arr(doc.needs).filter((n) => isObj(n) && typeof n.at === "string"),
+    needs: arr(doc.needs),
+    powers: powersOf(ws),
     models,
     secrets: arr(doc.secrets).filter((x) => x && typeof x.scope === "string" && typeof x.id === "string" && typeof x.name === "string"),
     presets: arr(doc.presets).map((x) => x?.id).filter((x) => typeof x === "string"),
@@ -328,6 +389,8 @@ export interface ImportChoices {
   values?: Record<string, string>;
   /** `pipeline/step` to "auto" or "provider[/model]", for steps naming a provider that isn't here. */
   models?: Record<string, string>;
+  /** Keys of the plan's `powers` the owner said yes to. The rest are left out. */
+  allow?: string[];
   name?: string;
   description?: string;
 }
@@ -357,6 +420,8 @@ export interface Rewritten {
   pipelineIds: Record<string, string>;
   /** Connections of the file nothing ticked uses. */
   dropped: string[];
+  /** The powers left out because the owner didn't say yes to them. */
+  refused: ImportPower[];
 }
 
 /** The document rewritten for this computer: new ids, mapped connections, values put in place. Pure; checks nothing against stores. */
@@ -374,6 +439,9 @@ export function rewriteImport(rawDoc: unknown, choices: ImportChoices, taken: Im
   if (doc.project.workspace) project.workspace = doc.project.workspace;
   delete project.icon;
   const ws = project.workspace;
+  const allow = new Set(choices.allow ?? []);
+  const refused = powersOf(ws).filter((x) => !allow.has(x.key));
+  if (isObj(ws)) withPowers(ws, allow);
 
   // Which of the file's connections are needed, and what each becomes.
   const needed = new Set<string>(filePipelines.flatMap(usesOf));
@@ -482,6 +550,6 @@ export function rewriteImport(rawDoc: unknown, choices: ImportChoices, taken: Im
   const versions: Record<string, string> = {};
   for (const [f, id] of Object.entries(pipelineIds)) if (doc.versions?.[f]) versions[id] = doc.versions[f];
 
-  return { project, pipelines, newConnectors, connectorIds, used, presets, secrets, versions, budgets, missing, pipelineIds, dropped };
+  return { project, pipelines, newConnectors, connectorIds, used, presets, secrets, versions, budgets, missing, pipelineIds, dropped, refused };
 }
 

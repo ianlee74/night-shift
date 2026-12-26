@@ -16,6 +16,8 @@
  * are plain text; `\{{` writes a literal `{{`.
  */
 
+import vm from "node:vm";
+
 export type Value = unknown;
 
 export interface RuleEnv {
@@ -39,6 +41,16 @@ interface Tok {
   k: "num" | "str" | "id" | "op" | "end";
   v: string;
   at: number;
+}
+
+/** The longest a pattern may run on one text. Texts come from strangers, and some patterns take years on the wrong one. */
+const PATTERN_MS = 100;
+const sandbox = vm.createContext(Object.create(null));
+const tryPattern = new vm.Script("new RegExp(pattern, 'i').test(text)");
+/** Whether `text` matches the pattern (a RegExp runs on the app's own thread, so it is stopped when it takes too long). */
+function matchesWithin(pattern: string, text: string): boolean {
+  Object.assign(sandbox, { pattern, text });
+  return tryPattern.runInContext(sandbox, { timeout: PATTERN_MS }) as boolean;
 }
 
 export class RuleError extends Error {
@@ -388,8 +400,9 @@ function evalNode(n: Node, env: RuleEnv): Value {
           return typeof a === "string" && a.endsWith(String(b ?? ""));
         case "matches":
           try {
-            return typeof a === "string" && new RegExp(String(b), "i").test(a);
-          } catch {
+            return typeof a === "string" && matchesWithin(String(b), a);
+          } catch (e) {
+            if ((e as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new RuleError(`"${String(b)}" took too long on this text, so it was stopped. Make the pattern simpler: a repeat inside a repeat, like (a+)+, is the usual cause`);
             throw new RuleError(`"${String(b)}" isn't a valid pattern`);
           }
       }

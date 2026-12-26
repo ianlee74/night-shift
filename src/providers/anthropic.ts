@@ -3,8 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { retryAfter } from "../connectors/http.js";
 import { defineProvider, type Capability, type ModelInfo, type ProviderRunRequest, type RunResult, type Usage } from "../sdk/index.js";
-import { eventsOf, limitOf, runArgs, spawnRun, writeMcpFile } from "./claude-code.js";
-import { perr } from "./http.js";
+import { childEnv } from "./child-env.js";
+import { runAgent } from "./child.js";
+import { agentCall, agentEnv, CLAUDE_ENV, eventsOf, homeOf, limitOf, mainModel, passEnvField, resultProblem } from "./claude-code.js";
+import { billed, pause, perr } from "./http.js";
 import { ANTHROPIC_PRICES_COPY, readAnthropicPrices, withClaudePrices } from "./price-pages.js";
 import { checkPrograms, findClaude, installText, programInfo, resolveEnv } from "./programs.js";
 
@@ -17,8 +19,9 @@ export { withClaudePrices };
  *
  * Agent runs (`run`) start the user's own Claude Code program (`claude -p`, stream-json) with the
  * same key and nothing else: no settings files (`--setting-sources ""`), no stored sign-in (it gets
- * a config folder of this instance's own), only the OS variables it needs, and only the run's
- * tools, permission rules and MCP servers. Calls that would ask for permission are refused.
+ * a config folder of this instance's own), an allow-list of Night Shift's own environment
+ * (child-env.ts) with the project's variables, and only the run's tools, permission rules and MCP
+ * servers. Claude Code accounts start runs the same way (`agentCall`). Calls that would ask for permission are refused.
  * Night Shift ships no Claude Code; without one, a run fails with install steps.
  */
 
@@ -31,6 +34,7 @@ interface Cfg {
   runTimeoutMin: number;
   maxTurns?: number;
   claudePath?: string;
+  passEnv?: string[];
 }
 
 /** The parts of a Messages API answer used here. */
@@ -49,8 +53,8 @@ interface ModelsPage {
   last_id?: string | null;
 }
 
-/** OS variables the agent's process needs; nothing else from Night Shift's environment goes in. */
-const ENV_KEEP = /^(path|pathext|systemroot|windir|comspec|systemdrive|temp|tmp|tmpdir|userprofile|homedrive|homepath|home|appdata|localappdata|programdata|programfiles|programfiles\(x86\)|commonprogramfiles|number_of_processors|processor_architecture|os|lang|lc_all|term|shell|user|username|logname)$/i;
+/** Never passed on from Night Shift's environment: this account's key, address and folder decide where calls go. */
+const NEVER_PASS = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_(?!POWERSHELL)\w+)$/i;
 
 /** Claude Code's typed assistant errors that routing reacts to; the rest are plain errors. */
 const TYPED: Record<string, "signed_out" | "usage_limit"> = { authentication_failed: "signed_out", billing_error: "usage_limit", rate_limit: "usage_limit", overloaded: "usage_limit" };
@@ -133,7 +137,6 @@ export function mapError(name: string, e: unknown): Error {
 }
 
 const RETRY_STATUS = new Set([408, 409, 429, 529]);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default defineProvider({
   kind: "provider",
@@ -201,13 +204,15 @@ export default defineProvider({
         .optional()
         .describe("The full path to the Claude Code program for agent runs. Leave empty to use the newest Claude Code on this computer, including the Claude desktop app's own copy.")
         .meta({ title: "Claude Code program" }),
+      passEnv: passEnvField(z),
     }),
   create(ctx) {
     const cfg = ctx.config as Cfg;
     /**
      * One call to the API over plain HTTP. The key comes only from this instance's secret (never
      * the environment). Network errors and 408/409/429/5xx/529 are retried up to `maxRetries`
-     * times, after `retry-after` (at most a minute) or an exponential wait. Throws `ApiFailure`
+     * times, after `retry-after` (at most a minute) or an exponential wait. A question that timed out
+     * isn't asked again: Anthropic may have answered it, and billed it. Throws `ApiFailure`
      * (`mapError` turns it into routing codes); the key is never logged or put in a message.
      */
     const call = async <T>(urlPath: string, o: { method: "GET" | "POST"; body?: unknown; timeoutMs: number; signal?: AbortSignal }): Promise<T> => {
@@ -229,13 +234,14 @@ export default defineProvider({
           text = await res.text();
         } catch (e) {
           if (o.signal?.aborted) throw e;
-          if (attempt < cfg.maxRetries) {
+          const timedOut = (e as Error).name === "TimeoutError";
+          if (attempt < cfg.maxRetries && !(timedOut && o.method === "POST")) {
             const wait = backoff();
             ctx.log(`couldn't reach the service; trying again in ${wait.toFixed(1)}s`);
-            await sleep(wait * 1000);
+            await pause(wait * 1000, o.signal);
             continue;
           }
-          const why = (e as Error).name === "TimeoutError" ? "timed out" : String((e as Error).cause && ((e as any).cause.code ?? (e as any).cause.message) || (e as Error).message);
+          const why = timedOut ? `no answer within ${Math.round(o.timeoutMs / 60_000)} minutes` : String((e as Error).cause && ((e as any).cause.code ?? (e as any).cause.message) || (e as Error).message);
           throw new ApiFailure(0, why);
         }
         let body: any;
@@ -250,7 +256,7 @@ export default defineProvider({
         if ((RETRY_STATUS.has(status) || status >= 500) && attempt < cfg.maxRetries) {
           const wait = ra !== null ? Math.min(retryAfter(ra, backoff()), 60) : backoff();
           ctx.log(`${status === 429 ? "rate limited" : `answered ${status}`}; trying again in ${wait.toFixed(1)}s`);
-          await sleep(wait * 1000);
+          await pause(wait * 1000, o.signal);
           continue;
         }
         const err = body?.error;
@@ -269,14 +275,13 @@ export default defineProvider({
           }
         : { costSource: "price" };
 
-    /** The run's own environment: OS variables, this key, and a config folder of this instance's own. */
+    /** An agent run's environment: what programs here need, this key, and a config folder of this instance's own. */
     const runEnv = async (): Promise<Record<string, string>> => {
       const key = await ctx.secret("apiKey");
       if (!key) throw perr("signed_out", `${ctx.name} needs its apiKey secret`);
       const configDir = path.join(ctx.dataDir ?? path.join(os.tmpdir(), `night-shift-anthropic-${ctx.id}`), "claude");
       fs.mkdirSync(configDir, { recursive: true });
-      const e: Record<string, string> = {};
-      for (const [k, v] of Object.entries(process.env)) if (v !== undefined && ENV_KEEP.test(k)) e[k] = v;
+      const e = childEnv({ also: CLAUDE_ENV, pass: cfg.passEnv, never: NEVER_PASS });
       e.ANTHROPIC_API_KEY = key;
       e.ANTHROPIC_BASE_URL = cfg.baseUrl.replace(/\/+$/, "");
       e.CLAUDE_CONFIG_DIR = configDir;
@@ -296,14 +301,7 @@ export default defineProvider({
       const model = req.model ?? cfg.model;
       // The user's own Claude Code: the configured path, else the one found on this computer.
       const [file, ...pre] = cfg.claudePath ? [cfg.claudePath] : await findClaude(resolveEnv());
-      const args = runArgs(req, resume);
-      // Only the run's MCP servers (runArgs already leaves out every settings file).
-      args.push("--strict-mcp-config");
-      const mcpFile = writeMcpFile(req);
-      if (mcpFile) args.push("--mcp-config", mcpFile);
-      if (model) args.push("--model", model);
-      if (cfg.maxTurns) args.push("--max-turns", String(cfg.maxTurns));
-      if (req.system) args.push("--append-system-prompt", req.system);
+      const { args, files } = agentCall(req, resume, { model, maxTurns: cfg.maxTurns, home: homeOf(ctx.dataDir), account: env.CLAUDE_CONFIG_DIR });
 
       const turns = new Map<string, any>();
       let result: any = null;
@@ -312,14 +310,15 @@ export default defineProvider({
       let limited = null as { resetsAt?: string } | null;
       let apiError: string | undefined;
       let mcpError: string | undefined;
-      const o = await spawnRun(
-        file!,
-        pre,
-        args,
+      const o = await runAgent({
+        file: file!,
+        args: [...pre, ...args],
         req,
         env,
-        cfg.runTimeoutMin * 60_000,
-        (m, kill) => {
+        timeoutMs: cfg.runTimeoutMin * 60_000,
+        files,
+        log: ctx.log,
+        onLine: (m, kill) => {
           for (const x of eventsOf(m)) req.onEvent(x);
           if (m.type === "system" && m.subtype === "init") {
             sessionId = m.session_id;
@@ -350,32 +349,34 @@ export default defineProvider({
           }
           if (m.type === "result") result = m;
         },
-        mcpFile,
-      );
-      if (o.aborted || req.signal.aborted) throw perr("aborted", "The run was stopped.");
-      if (o.timedOut) throw new Error(`The run took longer than ${cfg.runTimeoutMin} minutes and was stopped`);
+      });
+      const mu = Object.values(result?.modelUsage ?? {}) as any[];
+      const total = (k: string, alt: string) => (mu.length ? mu.reduce((n, u) => n + (Number(u?.[k]) || 0), 0) : Number(result?.usage?.[alt]) || 0);
+      const used = mainModel(result?.modelUsage, model) ?? seenModel ?? model;
+      const spent: Usage = {
+        inputTokens: total("inputTokens", "input_tokens"),
+        outputTokens: total("outputTokens", "output_tokens"),
+        cacheReadTokens: total("cacheReadInputTokens", "cache_read_input_tokens"),
+        cacheWriteTokens: total("cacheCreationInputTokens", "cache_creation_input_tokens"),
+        ...(typeof result?.total_cost_usd === "number" ? { costUsd: result.total_cost_usd, costSource: "vendor" as const } : { costSource: "price" as const }),
+      };
+      const failed = (e: Error) => (result?.usage || mu.length ? billed(e, spent, used) : e);
+      if (o.aborted || req.signal.aborted) throw failed(perr("aborted", "The run was stopped."));
+      if (o.timedOut) throw failed(new Error(`The run took longer than ${cfg.runTimeoutMin} minutes and was stopped`));
       // Not a sign-in problem, so no code: only this run fails, and asks over the API still work.
       if (o.code === 127 && !result) throw new Error(`Agent runs on ${ctx.name} need Claude Code on this computer. Install it: ${installText("claude-code")}. Or set **Claude Code program**.`);
       const exitText = result ? "" : o.stderr.trim();
-      const why = [mcpError, apiError, exitText, ...(result?.errors ?? []), result?.is_error ? String(result?.result ?? "") : ""].filter(Boolean).join("; ");
+      const why = [mcpError, apiError, exitText, result ? resultProblem(result) : ""].filter(Boolean).join("; ");
       const succeeded = !!result && !result.is_error && result.subtype === "success" && !apiError && !mcpError;
       if (resume && !succeeded && /no conversation found|session .* not found/i.test(why)) return { text: "", missingSession: true };
       // A rejected request Claude Code retried past doesn't undo a finished run.
-      if (limited && !succeeded) throw perr("usage_limit", `${ctx.name} is rate limited${limited.resetsAt ? ` until ${limited.resetsAt}` : ""}.`, limited.resetsAt);
-      if (!succeeded) throw classify(why, apiError) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`);
-      const mu = Object.values(result.modelUsage ?? {}) as any[];
-      const total = (k: string, alt: string) => (mu.length ? mu.reduce((n, u) => n + (Number(u?.[k]) || 0), 0) : Number(result.usage?.[alt]) || 0);
+      if (limited && !succeeded) throw failed(perr("usage_limit", `${ctx.name} is rate limited${limited.resetsAt ? ` until ${limited.resetsAt}` : ""}.`, limited.resetsAt));
+      if (!succeeded) throw failed(classify(why, apiError) ?? new Error(`${ctx.name}: ${why.slice(0, 300) || "the run ended without a result"}`));
       return {
         text: String(result.result ?? ""),
         sessionId: result.session_id ?? sessionId,
-        model: Object.keys(result.modelUsage ?? {})[0] ?? seenModel ?? model,
-        usage: {
-          inputTokens: total("inputTokens", "input_tokens"),
-          outputTokens: total("outputTokens", "output_tokens"),
-          cacheReadTokens: total("cacheReadInputTokens", "cache_read_input_tokens"),
-          cacheWriteTokens: total("cacheCreationInputTokens", "cache_creation_input_tokens"),
-          ...(typeof result.total_cost_usd === "number" ? { costUsd: result.total_cost_usd, costSource: "vendor" as const } : { costSource: "price" as const }),
-        },
+        model: used,
+        usage: spent,
       };
     }
 
@@ -384,7 +385,7 @@ export default defineProvider({
       sessionScope: () => `anthropic-agent:${ctx.id}`,
 
       async run(req) {
-        const env = await runEnv();
+        const env = agentEnv(await runEnv(), req, ctx.log);
         const first = await runOnce(req, env, req.resume);
         if (first.missingSession) {
           ctx.log(`session ${req.sessionId} wasn't found; starting it fresh`);
@@ -419,18 +420,20 @@ export default defineProvider({
         } catch (e) {
           throw mapError(ctx.name, e);
         }
+        // Whatever comes of it from here, the call was made: a failure says what it used.
+        const failed = (why: string) => billed(new Error(why), usage(r.usage), r.model ?? model);
         if (r.stop_reason === "refusal") {
           const why = (r as any).stop_details?.explanation;
-          throw new Error(`${ctx.name} refused${why ? `: ${why}` : ""}`);
+          throw failed(`${ctx.name} refused${why ? `: ${why}` : ""}`);
         }
-        if (r.stop_reason === "max_tokens") throw new Error(`${ctx.name}'s answer was cut off at ${cfg.maxTokens} tokens; raise maxTokens`);
+        if (r.stop_reason === "max_tokens") throw failed(`${ctx.name}'s answer was cut off at ${cfg.maxTokens} tokens; raise **Longest answer (tokens)**`);
         const text = r.content.map((b: any) => (b.type === "text" ? b.text : "")).join("");
-        if (!text) throw new Error(`${ctx.name} gave no answer`);
+        if (!text) throw failed(`${ctx.name} gave no answer`);
         let value: unknown;
         try {
           value = JSON.parse(text);
         } catch {
-          throw new Error(`${ctx.name}'s answer wasn't JSON`);
+          throw failed(`${ctx.name}'s answer wasn't JSON`);
         }
         return { value, model: r.model ?? model, usage: usage(r.usage) };
       },

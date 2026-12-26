@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProjectLogEntry } from "../../../shared/ui";
 import { Err } from "../../components";
 import { call, cls, useCall, useNav, when } from "../../lib";
+import { addOlder, takeNewest, type Paged } from "../newest-list";
 
 /** A project's Log: what its pipelines wrote with "Write to the project log", newest first. Text is shown as plain text, never Markdown. */
 
@@ -15,8 +16,7 @@ export function Log({ id }: { id: string }) {
   const [pipeline, setPipeline] = useState("");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [entries, setEntries] = useState<ProjectLogEntry[]>([]);
-  const [more, setMore] = useState(false);
+  const [{ rows: entries, more }, setList] = useState<Paged<ProjectLogEntry>>({ rows: [], more: false });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
@@ -30,15 +30,15 @@ export function Log({ id }: { id: string }) {
   }, [q]);
 
   const filter = useCallback(() => ({ id, limit: PAGE, ...(level ? { level } : {}), ...(pipeline ? { pipeline } : {}), ...(search ? { q: search } : {}) }), [id, level, pipeline, search]);
-  /** Loads the newest page again (filters changed, or a new entry arrived). */
-  const reload = useCallback(async () => {
+  /** Loads the newest page: all there is to show when the filters changed (`fresh`), else added to what's there. */
+  const reload = useCallback(async (fresh: boolean) => {
     const n = ++seq.current;
     setLoading(true);
     try {
       const r = await call<{ entries: ProjectLogEntry[]; more: boolean }>("project.log", filter());
       if (n !== seq.current) return;
-      setEntries(r.entries);
-      setMore(r.more);
+      const page = { rows: r.entries, more: r.more };
+      setList((cur) => (fresh ? page : takeNewest(cur, page)));
       setError(null);
     } catch (e) {
       if (n === seq.current) setError((e as Error).message);
@@ -47,9 +47,9 @@ export function Log({ id }: { id: string }) {
     }
   }, [filter]);
   useEffect(() => {
-    void reload();
+    void reload(true);
     const off = window.nightShift.on("project.log.changed", (d) => {
-      if ((d as { project?: string } | null)?.project === id) void reload();
+      if ((d as { project?: string } | null)?.project === id) void reload(false);
     });
     return () => off();
   }, [reload, id]);
@@ -57,15 +57,17 @@ export function Log({ id }: { id: string }) {
   const loadMore = async () => {
     const last = entries.at(-1);
     if (!last) return;
+    // A change of filter meanwhile loads its own page, and this one isn't for it.
+    const n = ++seq.current;
     setLoading(true);
     try {
       const r = await call<{ entries: ProjectLogEntry[]; more: boolean }>("project.log", { ...filter(), before: last.id });
-      setEntries((cur) => [...cur, ...r.entries]);
-      setMore(r.more);
+      if (n !== seq.current) return;
+      setList((cur) => addOlder(cur, last.id, { rows: r.entries, more: r.more }));
     } catch (e) {
-      setError((e as Error).message);
+      if (n === seq.current) setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (n === seq.current) setLoading(false);
     }
   };
 

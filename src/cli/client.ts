@@ -41,6 +41,11 @@ export function callPipe(pipe: string, token: string, cmd: string, args?: unknow
         reject(e);
       }
     });
+    // It quit, or stopped listening to us: don't wait out the time limit. (After an answer this does nothing.)
+    sock.on("close", () => {
+      clearTimeout(timer);
+      reject(new Error("Night Shift closed the connection before it answered."));
+    });
     sock.on("error", (e: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       if (e.code === "ENOENT" || e.code === "ECONNREFUSED") reject(new NotRunning("Night Shift isn't running."));

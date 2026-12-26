@@ -32,6 +32,10 @@ export function setOther(state: Picks, qi: number, text: string, multiple?: bool
   };
 }
 
+export const COUNTDOWN_SEC = 5;
+/** A second of the countdown gone. While its card can't be seen it goes back to the start, so nothing is answered behind your back. */
+export const countDown = (left: number, inFront: boolean): number => (inFront ? Math.max(0, left - 1) : COUNTDOWN_SEC);
+
 /** One entry per question: the options picked, or the Other text. */
 export function toAnswers(state: Picks): string[][] {
   return state.sel.map((s, i) => {

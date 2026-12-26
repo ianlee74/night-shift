@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Err, Loading } from "../../components";
+import { ConfirmDialog, Err, Loading } from "../../components";
 import { call, useAction, useCall } from "../../lib";
 import "./settings.css";
 
@@ -58,8 +58,8 @@ export function PluginsTab() {
           A plugin's skills are instructions and scripts the AI may follow and run, so only add marketplaces you trust.
         </p>
         <div className="row">
-          <input className="mono grow" value={source} placeholder="anthropics/claude-plugins-official" onChange={(e) => setSource(e.target.value)} />
-          <button className="primary" disabled={add.busy || !source.trim()} onClick={() => void add.run(() => call("plugin.marketplace-add", { source: source.trim() })).then((r) => r && (setSource(""), void list.reload()))}>
+          <input className="mono grow" aria-label="Marketplace to add" value={source} placeholder="anthropics/claude-plugins-official" onChange={(e) => setSource(e.target.value)} />
+          <button className="primary" disabled={add.busy || !source.trim()} onClick={() => void add.attempt(() => call("plugin.marketplace-add", { source: source.trim() })).then((r) => r.ok && (setSource(""), void list.reload()))}>
             {add.busy ? "Adding…" : "Add"}
           </button>
         </div>
@@ -80,6 +80,14 @@ export function PluginsTab() {
 function Marketplace({ m, skills, onChange }: { m: MarketplaceRow; skills: SkillRow[]; onChange(): void }) {
   const act = useAction();
   const [all, setAll] = useState(false);
+  /** What's about to be taken away: a plugin, or the whole marketplace. */
+  const [removing, setRemoving] = useState<CatalogPlugin | "marketplace" | null>(null);
+  const remove = async () => {
+    const r = await act.attempt(() => (removing === "marketplace" ? call("plugin.marketplace-remove", { name: m.name }) : call("plugin.uninstall", { id: (removing as CatalogPlugin).id })));
+    if (!r.ok) return;
+    setRemoving(null);
+    onChange();
+  };
   const installed = m.plugins.filter((p) => p.installed);
   const shown = all ? m.plugins : installed;
   return (
@@ -89,17 +97,14 @@ function Marketplace({ m, skills, onChange }: { m: MarketplaceRow; skills: Skill
         <span className="dim small mono">{sourceText(m.source)}</span>
         {m.commit && <span className="dim small mono">at {m.commit.slice(0, 12)}</span>}
         <span className="grow" />
-        <button disabled={act.busy} onClick={() => void act.run(() => call("plugin.marketplace-update", { name: m.name })).then((r) => r && onChange())}>
+        <button disabled={act.busy} onClick={() => void act.attempt(() => call("plugin.marketplace-update", { name: m.name })).then((r) => r.ok && onChange())}>
           Update
         </button>
         <button
           disabled={act.busy}
-          onClick={() => {
-            if (window.confirm(`Remove ${m.name} and uninstall its ${installed.length} installed plugin${installed.length === 1 ? "" : "s"}? Steps that use their skills will fail their check.`))
-              void act.run(() => call("plugin.marketplace-remove", { name: m.name })).then((r) => r && onChange());
-          }}
+          onClick={() => setRemoving("marketplace")}
         >
-          Remove
+          Remove…
         </button>
       </div>
       <Err error={m.error ?? act.error} />
@@ -131,11 +136,11 @@ function Marketplace({ m, skills, onChange }: { m: MarketplaceRow; skills: Skill
                   <td className="small mono">{p.installed ? own.map((s) => <div key={s.id} title={s.description}>{s.name}</div>) : null}</td>
                   <td>
                     {p.installed ? (
-                      <button disabled={act.busy} onClick={() => void act.run(() => call("plugin.uninstall", { id: p.id })).then((r) => r && onChange())}>
-                        Uninstall
+                      <button disabled={act.busy} onClick={() => setRemoving(p)} data-testid={`plugin-uninstall-${p.id}`}>
+                        Uninstall…
                       </button>
                     ) : p.supported ? (
-                      <button className="primary" disabled={act.busy} onClick={() => void act.run(() => call("plugin.install", { id: p.id })).then((r) => r && onChange())}>
+                      <button className="primary" disabled={act.busy} onClick={() => void act.attempt(() => call("plugin.install", { id: p.id })).then((r) => r.ok && onChange())}>
                         Install
                       </button>
                     ) : (
@@ -147,6 +152,22 @@ function Marketplace({ m, skills, onChange }: { m: MarketplaceRow; skills: Skill
             })}
           </tbody>
         </table>
+      )}
+      {removing && (
+        <ConfirmDialog
+          title={removing === "marketplace" ? `Remove ${m.name}?` : `Uninstall ${removing.name}?`}
+          confirm={removing === "marketplace" ? "Remove" : "Uninstall"}
+          busy={act.busy}
+          error={act.error}
+          onConfirm={() => void remove()}
+          onClose={() => setRemoving(null)}
+          testId="plugin-remove"
+        >
+          <p>
+            {removing === "marketplace" && installed.length > 0 && `Its ${installed.length} installed plugin${installed.length === 1 ? " is" : "s are"} uninstalled too. `}
+            Night Shift's copy is deleted. Steps that use its skills fail their check until you install it again.
+          </p>
+        </ConfirmDialog>
       )}
     </section>
   );

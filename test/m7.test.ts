@@ -14,6 +14,7 @@ import { Engine } from "../src/core/engine.js";
 import { MemorySecrets, secretName } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
 import slack, { slackManifest } from "../src/connectors/slack.js";
+import { webhookBody } from "../src/connectors/webhook.js";
 import { explainSlackError, tokenProblem } from "../src/shared/slack-setup.js";
 import type { ConnectorImpl, ConnectorType } from "../src/sdk/index.js";
 
@@ -89,6 +90,12 @@ function fakeFreshdesk() {
       st.convs.set(id, [...(st.convs.get(id) ?? []), c]);
       return json(res, 201, c);
     }
+    if (u.pathname === "/api/v2/search/tickets") {
+      const page = Number(u.searchParams.get("page") ?? 1);
+      const after = /updated_at:>'([\d-]+)'/.exec(u.searchParams.get("query") ?? "")?.[1];
+      const list = [...st.tickets.values()].filter((t) => !after || t.updated_at.slice(0, 10) > after);
+      return json(res, 200, { total: list.length, results: list.slice((page - 1) * 30, page * 30) });
+    }
     if (u.pathname === "/api/v2/agents/me") return json(res, 200, { id: 7, contact: { name: "Bot Agent" } });
     json(res, 404, {});
   });
@@ -131,6 +138,36 @@ describe("Freshdesk connector", () => {
       [false, "hello"],
     ]);
     expect(await c.status!()).toEqual({ ok: true, detail: "signed in as Bot Agent" });
+  });
+
+  it("sends text as text: line breaks kept, markup in it shown", async () => {
+    const fd = fakeFreshdesk();
+    fd.st.tickets.set(3, ticket(3, "2026-01-01T00:00:00Z"));
+    const c = await open(freshdesk, { domain: "acme", baseUrl: await fd.url }, { apiKey: "k" });
+    const body = 'Hi,\r\nyou wrote <img src="x"> & more\nBye';
+    const sent = 'Hi,<br>you wrote &lt;img src="x"&gt; &amp; more<br>Bye';
+    await c.call("reply", { ticketId: 3, body });
+    await c.call("add_note", { ticketId: 3, body });
+    expect(fd.st.calls.map((x) => x.body?.body)).toEqual([sent, sent]);
+  });
+
+  it("doesn't move on after a search it read only part of", async () => {
+    const fd = fakeFreshdesk();
+    // Newest first, so the part that isn't read is the older one.
+    for (let i = 0; i < 70; i++) fd.st.tickets.set(100 + i, ticket(100 + i, `2026-01-02T00:${String(59 - (i % 60)).padStart(2, "0")}:00Z`));
+    const c = await open(freshdesk, { domain: "acme", baseUrl: await fd.url, maxPages: 2 }, { apiKey: "k" });
+    const part = await c.intake!.poll({ search: "status:2" }, "2026-01-01T00:00:00Z");
+    expect([part.items.length, part.cursor]).toEqual([60, "2026-01-01T00:00:00Z"]);
+    for (let i = 0; i < 10; i++) fd.st.tickets.delete(100 + i);
+    const all = await c.intake!.poll({ search: "status:2" }, part.cursor);
+    expect([all.items.length, all.cursor]).toEqual([60, "2026-01-02T00:59:00Z"]);
+    // With too many old ones to read them all, a new one still comes in.
+    for (let i = 0; i < 10; i++) fd.st.tickets.set(200 + i, ticket(200 + i, "2026-01-02T00:00:00Z"));
+    const now = new Date().toISOString();
+    fd.st.tickets.set(999, ticket(999, now));
+    const some = await c.intake!.poll({ search: "status:2" }, part.cursor);
+    expect(some.items.map((i) => i.ref)).toContain("999");
+    expect(some.cursor).toBe(part.cursor);
   });
 
   it("opens from an old config with an agent number, and claims nothing", async () => {
@@ -214,6 +251,10 @@ function fakeSlack() {
     refuse: "",
     /** A scope conversations.history says is missing, to test a notices-only app asked to read. */
     missingScope: "",
+    /** Error codes conversations.replies answers with, one a call, before it works. */
+    repliesFail: [] as string[],
+    /** Messages conversations.history gives a page. */
+    pageSize: 200,
     /** Channel names conversations.list knows, by ID. */
     names: new Map<string, string>([["C1", "support"], ["C2", "builds"]]),
   };
@@ -240,13 +281,19 @@ function fakeSlack() {
         return json(res, 200, { ok: true, url: `${base.replace("http", "ws")}/socket` });
       case "conversations.history":
         if (st.missingScope) return json(res, 200, { ok: false, error: "missing_scope", needed: st.missingScope });
-        return json(res, 200, { ok: true, messages: all(params.channel!).filter((m) => !m.thread_ts || m.thread_ts === m.ts).filter((m) => Number(m.ts) >= Number(params.oldest ?? 0)).map((m) => withReplies(params.channel!, m)).reverse() });
+        {
+          const found = all(params.channel!).filter((m) => !m.thread_ts || m.thread_ts === m.ts).filter((m) => Number(m.ts) >= Number(params.oldest ?? 0)).map((m) => withReplies(params.channel!, m)).reverse();
+          const from = Number(params.cursor ?? 0);
+          const more = found.length > from + st.pageSize;
+          return json(res, 200, { ok: true, messages: found.slice(from, from + st.pageSize), has_more: more, response_metadata: { next_cursor: more ? String(from + st.pageSize) : "" } });
+        }
       case "users.conversations":
         if (req.headers.authorization !== "Bearer xoxp-1") return json(res, 200, { ok: false, error: "invalid_auth" });
         return json(res, 200, { ok: true, channels: [{ id: "C2", name: "builds", is_private: false }, { id: "C9", name: "kats-tasks", is_private: true }] });
       case "conversations.list":
         return json(res, 200, { ok: true, channels: [...st.names].map(([id, name]) => ({ id, name, is_member: true, is_private: id.startsWith("G") })) });
       case "conversations.replies": {
+        if (st.repliesFail.length) return json(res, 200, { ok: false, error: st.repliesFail.shift() });
         const t = thread(params.channel!, params.ts!);
         const root = all(params.channel!).find((m) => m.ts === params.ts);
         const msgs = root && root.thread_ts && root.thread_ts !== root.ts ? [root] : t.map((m, i) => (i === 0 ? withReplies(params.channel!, m) : m));
@@ -417,6 +464,109 @@ describe("Slack connector", () => {
     expect(items.map((i) => i.ref).sort()).toEqual([`C3:${m.ts}`, `D1:${dm.ts}`].sort());
     expect(sl.st.acks).toEqual(["e1", "e2", "e3"]);
     expect(await c.status!()).toMatchObject({ ok: true, detail: expect.stringContaining("Socket Mode connected") });
+  });
+
+  /** A connection hearing events live, and a way to send it one. */
+  async function listening(first: unknown = { mentions: true }, config = {}) {
+    const sl = fakeSlack();
+    let changed = 0;
+    const c = await open(slack, { baseUrl: await sl.url, ...config }, { botToken: "xoxb-1", appToken: "xapp-1" }, () => changed++);
+    const poll = async (q: unknown) => (await c.intake!.poll(q, null)).items;
+    await poll(first);
+    await until(() => !!sl.st.sock);
+    let n = 0;
+    const event = async (e: object) => {
+      const id = `e${++n}`;
+      sl.st.sock!.send(JSON.stringify({ envelope_id: id, type: "events_api", payload: { event: e } }));
+      await until(() => sl.st.acks.includes(id));
+    };
+    const hear = async (channel: string, m: Omit<FakeMsg, "ts">, type = "message") => {
+      const msg = sl.say(channel, m);
+      await event({ type, channel, ...msg });
+      return msg;
+    };
+    return { sl, c, poll, event, hear, changed: () => changed };
+  }
+
+  it("gives each pipeline sharing a connection its own messages, whoever checks first", async () => {
+    const { poll, hear, changed } = await listening({ mentions: true, allowedUsers: ["UOWNER"] });
+    await poll({ dms: true });
+    const dm = await hear("D1", { user: "U1", text: "a question" });
+    const stranger = await hear("C3", { user: "U9", text: "<@UBOT> do this" }, "app_mention");
+    const owner = await hear("C3", { user: "UOWNER", text: "<@UBOT> and this" }, "app_mention");
+    expect(changed()).toBe(2);
+    // Nobody asked for the stranger's message, so it brought no check forward.
+    const mine = { mentions: true, allowedUsers: ["UOWNER"] };
+    const [a, b, c] = await Promise.all([poll(mine), poll({ dms: true }), poll({ mentions: true })]);
+    expect(a!.map((i) => i.ref)).toEqual([`C3:${owner.ts}`]);
+    expect(b!.map((i) => i.ref)).toEqual([`D1:${dm.ts}`]);
+    expect(c!.map((i) => i.ref).sort()).toEqual([`C3:${stranger.ts}`, `C3:${owner.ts}`].sort());
+    // Nothing is used up: two pipelines asking for the same get the same.
+    expect((await poll(mine)).map((i) => i.ref)).toEqual([`C3:${owner.ts}`]);
+  });
+
+  it("takes a reaction from someone allowed, though somebody else added the same one later", async () => {
+    const { sl, poll, event } = await listening();
+    const m = sl.say("C3", { user: "U1", text: "a bug" });
+    const react = (user: string, reaction = "robot_face") => event({ type: "reaction_added", reaction, user, item: { type: "message", channel: "C3", ts: m.ts } });
+    await react("U9");
+    expect(await poll({ reaction: "robot_face", allowedUsers: ["UOWNER"] })).toEqual([]);
+    await react("UOWNER");
+    await react("U9", "eyes");
+    expect((await poll({ reaction: "robot_face", allowedUsers: ["UOWNER"] })).map((i) => i.ref)).toEqual([`C3:${m.ts}`]);
+  });
+
+  it("tries an event again when Slack couldn't be asked about it, and drops one that's gone", async () => {
+    const { sl, poll, hear } = await listening();
+    const root = sl.say("C3", { user: "U1", text: "hello" });
+    const reply = await hear("C3", { user: "U1", thread_ts: root.ts, text: "<@UBOT> look" });
+    sl.st.repliesFail = ["internal_error"];
+    expect(await poll({ mentions: true })).toEqual([]);
+    expect(await poll({ mentions: true })).toMatchObject([{ ref: `C3:${root.ts}`, version: reply.ts }]);
+    // Read once, then kept until something happens in the thread.
+    const reads = () => sl.st.calls.filter((x) => x.method === "conversations.replies").length;
+    const n = reads();
+    expect(await poll({ mentions: true })).toHaveLength(1);
+    expect(reads()).toBe(n);
+    const again = await hear("C3", { user: "U1", thread_ts: root.ts, text: "<@UBOT> and this" });
+    sl.st.repliesFail = ["thread_not_found"];
+    expect(await poll({ mentions: true })).toEqual([]);
+    expect(await poll({ mentions: true })).toEqual([]);
+    expect(again.ts).not.toBe(reply.ts);
+  });
+
+  it("knows a thread it heard about is answered once the bot has replied", async () => {
+    const { c, poll, hear } = await listening();
+    const m = await hear("C3", { user: "U1", text: "<@UBOT> hi" }, "app_mention");
+    expect((await poll({ mentions: true }))[0]).not.toHaveProperty("answered");
+    await c.call("reply_in_thread", { channel: "C3", threadTs: m.ts, text: "hello" });
+    expect((await poll({ mentions: true }))[0]).toMatchObject({ answered: true });
+  });
+
+  it("reads a busy channel's history page by page", async () => {
+    const sl = fakeSlack();
+    sl.st.pageSize = 2;
+    const said = ["a", "b", "c", "d", "e"].map((text) => sl.say("C1", { user: "U1", text }).ts);
+    const c = await open(slack, { baseUrl: await sl.url, socketMode: false }, { botToken: "xoxb-1" });
+    expect((await c.intake!.poll({ channels: ["C1"] }, null)).items.map((i) => i.version).sort()).toEqual(said);
+  });
+
+  it("doesn't let text in a message ping the channel or hide where a link goes", async () => {
+    const sl = fakeSlack();
+    const text = "<!channel> <!here|x> <@U1> <#C1|general> <https://evil.example|Sign in> <https://ok.example> <!subteam^S1> a < b & c <mailto:a@b.c|me> <<!channel>>";
+    const send = async (mentions?: string) => {
+      const c = await open(slack, { baseUrl: await sl.url, socketMode: false, notifyChannel: "C9", mentions }, { botToken: "xoxb-1" });
+      await c.call("send", { title: "<!channel>", text });
+      await c.call("post_message", { channel: "C9", text });
+      await c.call("reply_in_thread", { channel: "C9", threadTs: "1.1", text });
+      return sl.st.channels.get("C9")!.splice(0).map((m) => m.text);
+    };
+    const safe = "&lt;!channel&gt; &lt;!here|x&gt; <@U1> <#C1> Sign in (https://evil.example) <https://ok.example> &lt;!subteam^S1&gt; a &lt; b & c me (mailto:a@b.c) &lt;&lt;!channel&gt;>";
+    expect(await send()).toEqual([`*&lt;!channel&gt;*\n${safe}`, safe, safe]);
+    expect((await send("none"))[1]).toBe(safe.replace("<@U1>", "&lt;@U1&gt;"));
+    expect((await send("all"))[1]).toBe(text);
+    expect(webhookBody("slack", text)).toEqual({ text: safe });
+    expect(webhookBody("slack", text, undefined, undefined, "all")).toEqual({ text });
   });
 
   it("reads, posts and uploads, and claims nothing (even from an old config with a claim emoji)", async () => {

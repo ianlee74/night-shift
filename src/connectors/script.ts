@@ -2,12 +2,15 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { defineConnector, type IntakeItem } from "../sdk/index.js";
+import { killTree } from "../github/exec.js";
+import { startOf } from "./program.js";
 
 /**
  * Script connector: runs a program the owner chose on each intake check and takes the work items
  * it prints. Lets a pipeline watch any source Night Shift has no connector for, with no AI involved.
  *
- * - The program is started directly with an argument list (never through a shell).
+ * - The program is started directly with an argument list (never through a shell; see program.ts
+ *   for Windows' `.cmd` files).
  * - Output is a JSON array, or JSON lines (one object per line), of {ref, title, body?, url?, data?, version?}.
  *   The script may print everything every time: each ref is taken in once.
  * - A non-zero exit, a timeout or output that isn't valid takes nothing in; the check fails with a
@@ -99,7 +102,7 @@ export default defineConnector({
         .string()
         .min(1, "Choose the program to run")
         .describe(
-          "The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. A script file can't be started on its own (and on Windows neither can a .cmd or .bat file): choose the program that runs it, e.g. node or python, and put the script's path in Arguments. On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. " +
+          "The program to run, e.g. node, python, powershell or the full path to a program. It is started directly, not through a command prompt, so put each extra word in Arguments. A script file can't be started on its own: choose the program that runs it, e.g. node or python, and put the script's path in Arguments. (On Windows a .cmd or .bat file works, if its arguments have none of \" % ! ^ & | < >.) On each check the program must print its work items: a JSON array, or one item per line (JSON lines); printing nothing means there's no new work. " +
             ITEM_FORMAT +
             " It may print every item every time: each ref becomes work only once. What it writes to its error output is only used to explain a failure. If it exits with an error, takes too long, or prints anything that isn't valid, nothing is taken in that time.",
         )
@@ -164,7 +167,8 @@ export default defineConnector({
       const res = await new Promise<{ code: number | null; signal: string | null; out: string; err: string }>((resolve, reject) => {
         let child: ReturnType<typeof spawn>;
         try {
-          child = spawn(cfg.command, [...cfg.args, ...extra], { cwd, env, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+          const to = startOf(cfg.command, [...cfg.args, ...extra], env, cwd);
+          child = spawn(to.file, to.args, { cwd, env, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], windowsVerbatimArguments: to.windowsVerbatimArguments });
         } catch (e) {
           return reject(new Error(`can't start ${cfg.command}: ${scrub((e as Error).message)}`));
         }
@@ -180,13 +184,14 @@ export default defineConnector({
           f();
         };
         const timer = setTimeout(() => {
-          child.kill();
+          killTree(child);
           finish(() => reject(new Error(`the program took longer than ${cfg.timeoutSec} seconds and was stopped`)));
         }, cfg.timeoutSec * 1000);
         child.stdout!.on("data", (b: Buffer) => {
           outLen += b.length;
+          if (done) return;
           if (outLen > MAX_OUT) {
-            child.kill();
+            killTree(child);
             finish(() => reject(new Error(`the program printed more than ${MAX_OUT / 1024 / 1024} MB`)));
           } else out.push(b);
         });

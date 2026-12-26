@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AppStatus } from "../shared/protocol";
-import { Suggestions, type ModelsByProvider } from "./components";
+import { Menu, Suggestions, type ModelsByProvider } from "./components";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { cls, NavContext, onAskInAssistant, onDesignInAssistant, onRunInAssistant, PAGES, ProjectContext, sectionOf, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
+import { cls, NavContext, onAskInAssistant, onDesignInAssistant, onRunInAssistant, PAGES, ProjectContext, sectionOf, call, useAction, useCall, ViewingContext, type Nav, type PageId, type Params, type ProjectScope, type Viewing } from "./lib";
 import { SideNav } from "./SideNav";
 import { Help } from "./pages/Help";
 import { TitleBar } from "./TitleBar";
+import { LeaveDialog } from "./LeaveDialog";
+import { leaving, unsavedLabels, watchUnsaved } from "./unsaved";
+import { WindowControls } from "./WindowControls";
+import { rove } from "./roving";
 import { Overview } from "./pages/Overview";
 import { Assistant } from "./assistant/Assistant";
 import { Pipelines } from "./pages/Pipelines";
@@ -43,7 +47,7 @@ export function App() {
   /** What the page has open (a pipeline, a work item), for the Assistant. */
   const [viewing, setViewing] = useState<Viewing | null>(null);
   const { status, error } = useStatus();
-  const needs = useCall<unknown[]>("needs.list", {}, ["needs.changed", "work.changed", "app.ready"]);
+  const needs = useCall<{ pipeline?: string }[]>("needs.list", {}, ["needs.changed", "work.changed", "app.ready"]);
   const suggestions = useSuggestions();
   const project = useProjectScope();
   const paused = status?.paused ?? false;
@@ -55,28 +59,40 @@ export function App() {
   const openPipeline = (pipelineNames.data ?? []).find((x) => x.id === viewing?.pipeline);
   const openCanPause = !!openPipeline && !!openPipeline.running && !(status?.pausedPipelines ?? []).includes(openPipeline.id);
   const [askPause, setAskPause] = useState(false);
+  const pausing = useAction();
   const pause = (id?: string) => {
     setAskPause(false);
-    void window.nightShift.call("app.pause", id ? { project: id } : {});
+    void pausing.run(() => call("app.pause", id ? { project: id } : {}));
   };
-  const resume = (id?: string) => void window.nightShift.call("app.resume", id ? { project: id } : {});
+  const resume = (id?: string) => void pausing.run(() => call("app.resume", id ? { project: id } : {}));
   const pausePipeline = (id: string) => {
     setAskPause(false);
-    void window.nightShift.call("pipeline.pause", { id });
+    void pausing.run(() => call("pipeline.pause", { id }));
   };
+  // Nothing to pause until a pipeline has been started. While the list isn't in (or failed), the button stays.
+  const nothingRuns = !!pipelineNames.data && !pipelineNames.data.some((x) => x.running);
+  const showPause = paused || herePaused || !nothingRuns;
   // With a project chosen or a pipeline open, Pause all asks first: the pipeline, this project, or everything.
   const canAsk = !!project.id || openCanPause;
   const togglePause = () => (paused ? resume() : herePaused ? resume(project.id!) : canAsk ? setAskPause((v) => !v) : pause());
 
-  const nav: Nav = useMemo(() => ({ page: where.page, params: where.params, go: (page, params = {}) => setWhere((w) => ({ page, params, n: w.n + 1 })) }), [where]);
+  const nav: Nav = useMemo(() => ({ page: where.page, params: where.params, go: (page, params = {}) => leaving(() => setWhere((w) => ({ page, params, n: w.n + 1 }))) }), [where]);
 
-  // A clicked desktop notification opens its page ("needs" or "work").
+  // The app itself closes on Alt+F4, from the taskbar and to update: it's told what would be lost.
+  useEffect(() => {
+    const tell = () => void window.nightShift.unsaved?.(unsavedLabels());
+    tell();
+    return watchUnsaved(tell);
+  }, []);
+
+  // A clicked desktop notification opens its page ("needs" or "work"), on its item when it names one.
   useEffect(
     () =>
       window.nightShift.on("app.navigate", (d) => {
         const page = (d as { page?: string })?.page;
+        const work = (d as { work?: number })?.work;
         const id = page === "needs" ? "needs" : page === "work" ? "work" : page === "overview" ? "overview" : null;
-        if (id && PAGES.some((x) => x.id === id)) setWhere((w) => ({ page: id as PageId, params: {}, n: w.n + 1 }));
+        if (id && PAGES.some((x) => x.id === id)) leaving(() => setWhere((w) => ({ page: id as PageId, params: work ? { id: String(work) } : {}, n: w.n + 1 })));
       }),
     [],
   );
@@ -98,7 +114,7 @@ export function App() {
     return () => window.removeEventListener("keydown", k);
   }, []);
 
-  const needCount = needs.data?.length ?? 0;
+  const needCount = (needs.data ?? []).filter((n) => project.has(n.pipeline)).length;
   const p = where.page;
   const section = sectionOf(p);
   // The key remounts a page when it's opened again with new parameters.
@@ -109,9 +125,13 @@ export function App() {
        <ProjectContext.Provider value={project}>
         <ViewingContext.Provider value={setViewing}>
         <div className="app">
-        <TitleBar assistantOpen={palette} onAssistant={() => setPalette((v) => !v)} />
+        <ErrorBoundary fallback={(_, reset) => <BrokenTitleBar onRetry={reset} />}>
+          <TitleBar assistantOpen={palette} onAssistant={() => setPalette((v) => !v)} />
+        </ErrorBoundary>
         <div className="shell">
-          <SideNav section={section} needCount={needCount} project={project} nav={nav} />
+          <ErrorBoundary fallback={(e, reset) => <BrokenPart what="The menu" error={e} onRetry={reset} className="side rail" />}>
+            <SideNav section={section} needCount={needCount} project={project} nav={nav} />
+          </ErrorBoundary>
           <main className="main">
             <header className="top">
               <h1>{section.label}</h1>
@@ -122,6 +142,7 @@ export function App() {
               )}
               <span className="grow" />
               {error && <span className="bad small">Engine: {error}</span>}
+              {pausing.error && <span className="bad small" role="alert">Couldn't change the pause: {pausing.error}</span>}
               {!paused &&
                 pausedProjects
                   .filter((x) => x.id !== project.id)
@@ -130,11 +151,12 @@ export function App() {
                       {x.name} paused · Resume
                     </button>
                   ))}
-              <span className="pause-wrap">
+              {showPause && <span className="pause-wrap">
                 <button
                   className={paused || herePaused ? "pause on" : "pause"}
                   onClick={togglePause}
                   disabled={!status}
+                  aria-haspopup={canAsk && !paused && !herePaused ? "menu" : undefined}
                   aria-expanded={canAsk && !paused && !herePaused ? askPause : undefined}
                   title={herePaused && !paused ? `${project.name} is paused: nothing new starts in its pipelines.` : "Pause: no new work starts. Running turns finish."}
                   data-testid="pause"
@@ -142,7 +164,7 @@ export function App() {
                   {paused ? "Paused · Resume" : herePaused ? `${project.name} paused · Resume` : "Pause all"}
                 </button>
                 {askPause && canAsk && !paused && !herePaused && (
-                  <div className="pause-ask" role="menu" aria-label="What to pause" data-testid="pause-ask">
+                  <Menu className="pause-ask" label="What to pause" testId="pause-ask" onClose={() => setAskPause(false)}>
                     {openCanPause && (
                       <button role="menuitem" title="Pause: take in nothing new. Items already in it run through to the end. To hold them too, use Stop." onClick={() => pausePipeline(openPipeline!.id)} data-testid="pause-pipeline-only">
                         Pause {openPipeline!.name} only
@@ -159,22 +181,22 @@ export function App() {
                     <button role="menuitem" className="ghost" onClick={() => setAskPause(false)}>
                       Cancel
                     </button>
-                  </div>
+                  </Menu>
                 )}
-              </span>
+              </span>}
             </header>
             {status?.focus && status.focus.length > 0 && (
               <div className="banner small" role="status" data-testid="focus-banner" style={{ padding: "6px 12px" }}>
                 Running only: {status.focus.join(", ")} (ns run --only){" "}
-                <button onClick={() => void window.nightShift.call("pipeline.focus", { ids: null })} data-testid="focus-clear">
+                <button onClick={() => void pausing.run(() => call("pipeline.focus", { ids: null }))} data-testid="focus-clear">
                   Run all
                 </button>
               </div>
             )}
             {section.views.length > 1 && (
-              <div className="views" role="tablist" aria-label={`${section.label} views`}>
+              <div className="views" role="tablist" aria-label={`${section.label} views`} onKeyDown={(e) => rove(e, "tab")}>
                 {section.views.map((v) => (
-                  <button key={v.id} role="tab" aria-selected={v.id === p} className={cls("view", v.id === p && "on")} onClick={() => nav.go(v.id)} data-testid={`view-${v.id}`}>
+                  <button key={v.id} role="tab" aria-selected={v.id === p} tabIndex={v.id === p ? 0 : -1} className={cls("view", v.id === p && "on")} onClick={() => nav.go(v.id)} data-testid={`view-${v.id}`}>
                     {v.label}
                     {v.id === "needs" && needCount > 0 && <span className="badge amber">{needCount}</span>}
                   </button>
@@ -199,13 +221,42 @@ export function App() {
             )}
             </ErrorBoundary>
           </main>
-          <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} viewing={viewing} />
+          <ErrorBoundary fallback={(e, reset) => (palette ? <BrokenPart what="The Assistant" error={e} onRetry={reset} onClose={() => (reset(), setPalette(false))} className="assistant" /> : null)}>
+            <Assistant open={palette} onClose={() => setPalette(false)} paused={paused} viewing={viewing} />
+          </ErrorBoundary>
         </div>
         </div>
+        <LeaveDialog />
         </ViewingContext.Provider>
        </ProjectContext.Provider>
       </Suggestions.Provider>
     </NavContext.Provider>
+  );
+}
+
+/** Stands in for a part of the shell that failed, so the page and the rest of the window keep working. */
+function BrokenPart({ what, error, onRetry, onClose, className }: { what: string; error: Error; onRetry(): void; onClose?(): void; className?: string }) {
+  return (
+    <aside className={className} role="alert" data-testid="part-error">
+      <p className="bad small">{what} hit a problem.</p>
+      <p className="dim small">{error.message}</p>
+      <button onClick={onRetry}>Try again</button>
+      {onClose && <button onClick={onClose}>Close</button>}
+    </aside>
+  );
+}
+
+/** The window can still be moved, minimized and closed without its title bar. */
+function BrokenTitleBar({ onRetry }: { onRetry(): void }) {
+  return (
+    <header className="titlebar">
+      <span className="tb-name">Night Shift</span>
+      <button className="tb-update" onClick={onRetry}>
+        Title bar failed · Try again
+      </button>
+      <span className="grow" />
+      <WindowControls />
+    </header>
   );
 }
 
@@ -249,13 +300,14 @@ function useProjectScope(): ProjectScope {
       has: (pl) => !cur || (!!pl && of.get(pl) === cur.id),
       hasWorker: (w) => !cur || !w?.project || w.project === cur.id,
       of: (pl) => list.find((x) => x.id === (pl ? of.get(pl) : undefined)) ?? null,
-      set: (id) => {
-        try {
-          if (id) localStorage.setItem("ns.project", id);
-          else localStorage.removeItem("ns.project");
-        } catch {}
-        setChosen(id);
-      },
+      set: (id) =>
+        leaving(() => {
+          try {
+            if (id) localStorage.setItem("ns.project", id);
+            else localStorage.removeItem("ns.project");
+          } catch {}
+          setChosen(id);
+        }),
     };
   }, [projects.data, pipelines.data, iconList.data, chosen]);
 }

@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { BridgeTool } from "../bridge/mcp.js";
 import type { Access } from "../sdk/index.js";
@@ -42,6 +42,13 @@ export const BRIDGE_SERVER = "nightshift";
 
 const safe = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
 
+/** A tool's name in a run: 64 characters at most. One that is cut, or that another tool already has, ends in a short code of its own. */
+function bridgeName(connector: string, tool: string, taken: (name: string) => boolean): string {
+  const name = `${safe(connector)}__${safe(tool)}`;
+  if (name.length <= 64 && !taken(name)) return name;
+  return `${name.slice(0, 55)}_${createHash("sha256").update(JSON.stringify([connector, tool])).digest("hex").slice(0, 8)}`;
+}
+
 export class Bridges {
   private open_ = new Map<string, (BridgeSession & { tools?: Map<string, { connector: string; tool: string; access: Access }> }) | OwnTools>();
 
@@ -59,6 +66,15 @@ export class Bridges {
 
   get size() {
     return this.open_.size;
+  }
+
+  /** Whether a run that is going has this token. */
+  known(token: string): boolean {
+    try {
+      return !!this.session(token);
+    } catch {
+      return false;
+    }
   }
 
   private session(token: unknown) {
@@ -85,7 +101,7 @@ export class Bridges {
       const h = this.gateway.handle({ worker: s.worker, dryRun: s.dryRun, pipeline: s.pipeline }, id);
       for (const t of await h.tools()) {
         if (s.dryRun && t.access === "write") continue;
-        const name = `${safe(id)}__${safe(t.name)}`.slice(0, 64);
+        const name = bridgeName(id, t.name, (n) => map.has(n));
         map.set(name, { connector: id, tool: t.name, access: t.access });
         const schema = t.inputSchema ? { ...t.inputSchema } : t.input ? (z.toJSONSchema(t.input(z)) as Record<string, unknown>) : { type: "object", properties: {} };
         delete schema.$schema;

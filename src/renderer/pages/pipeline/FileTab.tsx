@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Err, Loading } from "../../components";
+import { Err, Loading, ProgramsToApprove, type ProgramToApprove } from "../../components";
 import { call, copy, download, useAction, useCall, useProject } from "../../lib";
 import { ProjectImport } from "../settings/wizard/ProjectImport";
 import { projectFor, type ProjectChoice } from "./parts";
@@ -13,6 +13,8 @@ interface Exported {
 }
 interface Imported {
   connectors: string[];
+  /** Programs its new connections would start, which wait for your approval. */
+  programs: ProgramToApprove[];
   presets: string[];
   pipelines: { id: string; name: string; problems: { level: "error" | "warning"; message: string; at?: string }[] }[];
   secrets: { scope: string; id: string; name: string }[];
@@ -118,6 +120,7 @@ export function ImportFields({ s, onMade, intro = true }: { s: ImportState; onMa
           It would make in {where}: {names(checked)}.
         </p>
       )}
+      {(made ?? checked) && <ProgramsToApprove list={(made ?? checked)!.programs} />}
       {made && (
         <div data-testid="import-made">
           <p className="ok-text small">

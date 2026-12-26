@@ -12,12 +12,16 @@ New to this? Start with the tutorial [Write your first connector](tutorials/firs
 - **Folder modules:** `<home>\modules\<name>\index.mjs` (or `.js`, or `package.json`'s `main`).
   The default export is one module or a list of them.
   - Night Shift loads a folder module only after you trust it: `ns module trust <name>`.
-  - Trust is tied to a hash of every file in the folder, so any change needs trusting again (and a
-    restart, if it was already loaded).
+  - Trust is tied to a hash of every file in the folder, so any change needs trusting again.
+    What runs is a copy of the trusted contents (`<home>\module-store`), so while you edit, the old
+    version keeps running until you trust the new one. One that runs inside the app also needs a
+    restart to change. The folder can't hold links (`npm install` copies files; `pnpm` and `npm link`
+    don't).
   - Check what it found with `ns module list`.
   - **A module of functions only runs sandboxed**, in a process of its own, never inside the app
     (see "What a sandboxed function may reach" below). A module that provides a connector or a
-    provider runs inside the app with full access to the PC; the Modules screen marks it "full
+    provider runs inside the app with full access to the PC, so it needs a second OK
+    (`ns module trust <name> --full`); the Modules screen marks it "full
     access".
 - **Built-ins:** `src/connectors` and `src/providers`, listed in `src/builtin/index.ts`. There are
   no built-in function modules: the built-in actions `reply-to-source`, `react-to-source` and `git-push` are part of
@@ -246,6 +250,10 @@ export const fileBug = {
 };
 ```
 
+`ctx.once(key, fn)` runs `fn` once for the item and gives its saved result after that, so a retry or a
+restart doesn't write again. In a loop, that also holds for the item's second time at the step. To write
+again each time the item comes round, pass `{ per: "visit" }`: `ctx.once("comment", fn, { per: "visit" })`.
+
 A step uses it by name: `function: file-bug` on an action or monitor step, or `code: { module:
 file-bug }` on a code Decide step. (The SDK also accepts `step: "build"`, but build steps don't run
 module functions yet.) The step's `config` is checked against `configSchema`, and the
@@ -324,8 +332,13 @@ A folder module's functions run in their own process, started for each step run:
   write). Nothing else unless its `package.json` asks for it. Night Shift's data folder can never
   be granted.
 - **No child processes, worker threads or native addons.**
+- **Built-in modules:** only harmless ones work (`fs`, `path`, `crypto`, `stream`, `util`, `zlib`,
+  `url`, `timers` and the like). Others, `node:sqlite` and every network module included, load but
+  throw when used.
+- **Size:** 512 MB of memory; a web answer over 25 MB is refused.
 - **Network:** none, except `fetch` to the hosts it asks for. The app makes the request and hands
-  back the response; redirects are followed only to allowed hosts.
+  back the response; redirects are followed only to allowed hosts, and lose
+  their `authorization` and `cookie` headers on the way to another site.
 - **Environment:** none of the app's environment variables.
 - `ctx.ai`, `ctx.connectors`, `ctx.state`, `ctx.once`, `ctx.log` and `ctx.created` work as usual:
   the app does them, under the step's grants.
@@ -346,11 +359,13 @@ It asks for more in `package.json`, and you see the list before you trust it:
 }
 ```
 
-Paths are absolute (`~` is your user folder). `"*"` in `network` allows any host.
+Paths are absolute (`~` is your user folder). A path can't have a `*` in it.
+`"*"` in `network` allows any host on the internet; one on this PC or its network must be named in full,
+such as `127.0.0.1:8080`.
 
-Files, processes and addons are refused by Node's permission model. The network is blocked by
-taking away its APIs before the module loads, because the Node inside Electron can't refuse it
-itself: a strong guard for ordinary code, not a proof against code written to break out. Trust
+Files, processes and addons are refused by Node's permission model. The network, databases and
+signals are blocked by disabling those built-ins before the module loads, because the Node inside
+Electron can't refuse them itself: a strong guard for ordinary code, not a proof against code written to break out. Trust
 only code you've read.
 
 ### Presets
@@ -385,6 +400,8 @@ export const myProvider = {
   - `usage_limit`, with `resetsAt` when known: the provider pauses until then.
   - `signed_out`: the provider needs a sign-in or a key.
   - In both cases the next choice in the routing list is used, and the step is held, not failed.
+  - A call that failed but was billed (an answer cut off or not usable) can put `usage`, and the
+    `model` that answered, on the error, so budgets and Reports count it.
 - **Optional methods:**
   - `run`: agent runs. The provider gets an MCP config and must keep to the allowed and denied tool
     rules. A request with `resume` continues `sessionId`; when that session doesn't exist (it
@@ -400,6 +417,8 @@ export const myProvider = {
     Open in Claude Code / Open in Codex on an Ask me.
   - `signIn()`: opens the vendor's own sign-in.
   - `sessionScope()`: where sessions live, so another instance with the same scope can resume them.
+  - `costSource: "api-equivalent"`, for a subscription whose usage isn't billed, so budgets don't
+    count its questions while they're being answered.
   - `modelsComplete: false`, when `listModels` returns only aliases and other ids are still
     accepted.
 - **Models and prices from `listModels`:** each model can carry:

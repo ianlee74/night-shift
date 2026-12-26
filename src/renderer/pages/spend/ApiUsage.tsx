@@ -3,7 +3,7 @@ import type { ApiBy, ApiUsage as ApiUsageData } from "../../../shared/ui";
 import { Empty, Err, Loading } from "../../components";
 import { csv, download, ms, useCall, useProject } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
-import { Chart, DAY, RangeBar, CellTrend, Stat, isoDay, rangeOf, type Range } from "./shared";
+import { Chart, RangeBar, CellTrend, Stat, isoDay, lastTwoWeeks, rangeOf, type Range } from "./shared";
 import "./spend.css";
 
 /**
@@ -17,7 +17,7 @@ const time = (v: number) => (v > 0 ? ms(Math.round(v)) : "—");
 
 export function ApiUsage() {
   const [range, setRange] = useState<Range>("7d");
-  const [custom, setCustom] = useState(() => ({ from: isoDay(Date.now() - 13 * DAY), to: isoDay(Date.now()) }));
+  const [custom, setCustom] = useState(() => lastTwoWeeks(Date.now()));
   const [compare, setCompare] = useState(true);
   const [stack, setStack] = useState<"connection" | "pipeline">("connection");
   const [by, setBy] = useState<ApiBy>("connection");
@@ -80,7 +80,7 @@ function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "conn
             </select>
           </label>
         </div>
-        <Chart s={d.series} pipelines={stack === "pipeline"} format={count} aria="API calls over time" empty="No API calls in this range." tipExtra={(p) => (p.failed ? ` · ${p.failed} failed` : null)} />
+        <Chart s={d.series} pipelines={stack === "pipeline"} whole format={count} aria="API calls over time" empty="No API calls in this range." tipExtra={(p) => (p.failed ? ` · ${p.failed} failed` : null)} />
       </section>
 
       <section className="card">

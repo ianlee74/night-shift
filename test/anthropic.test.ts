@@ -6,7 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import { afterEach, describe, expect, it } from "vitest";
 import anthropic, { apiSchema, capabilitiesOf } from "../src/providers/anthropic.js";
-import { setSpawn } from "../src/providers/claude-code.js";
+import { CLAUDE_MD_NOTE, setSpawn } from "../src/providers/claude-code.js";
 import type { ProviderImpl } from "../src/sdk/index.js";
 
 /** The Anthropic API provider against a fake Messages/Models server, and a fake Claude Code for agent runs. */
@@ -252,7 +252,7 @@ describe("agent runs through Claude Code", () => {
     expect(after(argv, "--permission-prompts")).toBe("none");
     expect(after(argv, "--tools")).toBe("Read,Edit,Bash");
     expect(after(argv, "--allowedTools")).toBe("Read,Edit,mcp__c__read");
-    expect(after(argv, "--disallowedTools")).toBe("Bash");
+    expect(after(argv, "--disallowedTools")!.split(",")).toEqual(expect.arrayContaining(["Bash", "Read(~/.ssh/**)"]));
     expect(argv).toContain("--strict-mcp-config");
     expect(after(argv, "--model")).toBe("m-cfg");
     expect(after(argv, "--session-id")).toBe("s-1");
@@ -268,6 +268,21 @@ describe("agent runs through Claude Code", () => {
     expect(events.filter((e) => e.type === "usage").at(-1).usage).toMatchObject({ inputTokens: 30, outputTokens: 4 });
     expect(events.some((e) => e.type === "text" && e.text === "more")).toBe(true);
     expect(fs.readFileSync(path.join(dir, "t", "s-1.jsonl"), "utf8").trim().split("\n")).toHaveLength(6);
+  });
+
+  it("gives the run the project's variables and its folder's CLAUDE.md, as a Claude Code account does", async () => {
+    const { calls, dir } = await run(() => [init, ok], { system: "Rules.", env: { NODE_ENV: "test", ANTHROPIC_API_KEY: "sk-project", ANTHROPIC_BASE_URL: "http://elsewhere" }, addDirs: ["/lib"] });
+    const { argv, env } = calls[0]!;
+    expect(env).toMatchObject({ NODE_ENV: "test", ANTHROPIC_API_KEY: "sk-ant-test", ANTHROPIC_BASE_URL: "https://api.anthropic.com", CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
+    const i = argv.indexOf("--add-dir");
+    expect(argv.slice(i + 1, i + 3)).toEqual([dir, "/lib"]);
+    expect(after(argv, "--append-system-prompt")).toBe(`Rules.\n\n${CLAUDE_MD_NOTE}`);
+  });
+
+  it("a run that hits its step limit fails, says which setting, and still counts what it used", async () => {
+    const { err } = await run(() => [init, asst("m1", "hi"), { ...ok, subtype: "error_max_turns", num_turns: 40, result: undefined }]);
+    expect(err.message).toMatch(/limit of 40 steps[\s\S]*Most steps per run/);
+    expect(err).toMatchObject({ usage: { costUsd: 0.25, costSource: "vendor", outputTokens: 4 }, model: "m-cfg" });
   });
 
   it("resumes the same session, and starts fresh when it was never written", async () => {

@@ -195,20 +195,25 @@ export async function watchPrs(o: { repos: WorkRepo[]; state?: WatchState; seed?
 
 // ── closing ──
 
-/** Closes the work's open pull requests without merging, the home one last, and deletes their branches. */
-export async function closePrs(o: { repos: WorkRepo[]; comment?: string; deleteBranches: boolean; call: CallTool }): Promise<{ closed: string[]; deleted: string[] }> {
+/**
+ * Closes the work's open pull requests without merging, the home one last, and deletes their branches.
+ * `kept`: branches someone pushed to after the pull request was read, which stay.
+ */
+export async function closePrs(o: { repos: WorkRepo[]; comment?: string; deleteBranches: boolean; call: CallTool }): Promise<{ closed: string[]; deleted: string[]; kept?: string[] }> {
   const closed: string[] = [];
   const deleted: string[] = [];
+  const kept: string[] = [];
   for (const r of o.repos) {
     const pr = (await o.call(r.connector, "find_pr", { repo: r.repo, branch: r.branch })) as PRSummary | null;
-    if (pr && !pr.fromFork) {
-      await o.call(r.connector, "close_pr", { ref: pr.ref, ...(o.comment ? { comment: o.comment } : {}) });
-      closed.push(pr.ref);
+    const own = pr && !pr.fromFork ? pr : null;
+    if (own) {
+      await o.call(r.connector, "close_pr", { ref: own.ref, ...(o.comment ? { comment: o.comment } : {}) });
+      closed.push(own.ref);
     }
     if (o.deleteBranches) {
-      await o.call(r.connector, "delete_branch", { repo: r.repo, branch: r.branch });
-      deleted.push(`${r.repo}@${r.branch}`);
+      const d = (await o.call(r.connector, "delete_branch", { repo: r.repo, branch: r.branch, ...(own?.head ? { sha: own.head } : {}) })) as { deleted?: string | null } | null;
+      (d?.deleted === null ? kept : deleted).push(`${r.repo}@${r.branch}`);
     }
   }
-  return { closed, deleted };
+  return { closed, deleted, ...(kept.length ? { kept } : {}) };
 }

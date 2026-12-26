@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Err, TrendArrow } from "../../components";
+import { ConfirmDialog, Err, TrendArrow } from "../../components";
 import { age, call, cls, money, useAction, useCall, useNav, useNow, useProject } from "../../lib";
 import type { TrendInfo } from "../../../shared/trend";
 import { byPipelineName, groupByProject } from "../../../shared/pipeline-order";
@@ -81,8 +81,10 @@ export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: {
   const toggle = useAction();
   const [toggling, setToggling] = useState<string | null>(null);
   const pulse = usePulse(rows.data);
+  /** The pipelines Stop all listed asks about: the ones it named, whatever the list shows by then. */
+  const [stopping, setStopping] = useState<OverviewRow[] | null>(null);
 
-  if (rows.error) return <Err error={rows.error} />;
+  if (rows.error && !rows.data) return <Err error={rows.error} />;
   const scoped = (rows.data ?? []).filter((r) => project.has(r.id));
   const list = onlyActive ? activeOnly(scoped) : scoped;
   const hide = onlyActive ? hiddenCounts(scoped) : { hidden: 0, withProblems: 0 };
@@ -124,10 +126,11 @@ export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: {
   };
   const toStop = stoppable(list);
   const toPause = pausable(list);
-  const stopAll = () => {
-    if (!window.confirm(`Stop ${countLabel(toStop.length)}? Nothing new comes in, and their items wait where they are until you start them again.`)) return;
+  const stopAll = async (these: OverviewRow[]) => {
     setToggling("*bulk");
-    void toggle.run(() => runBulk(toStop, "stop", (id) => call("pipeline.stop", { id }))).then(() => rows.reload());
+    const r = await toggle.attempt(() => runBulk(these, "stop", (id) => call("pipeline.stop", { id })));
+    if (r.ok) setStopping(null);
+    void rows.reload();
   };
   const pauseAll = () => {
     setToggling("*bulk");
@@ -151,14 +154,25 @@ export function PipelineRows({ bulk = false, activeOnly: onlyActive = false }: {
             disabled={toggle.busy || !toStop.length}
             title={toStop.length ? `Stop the ${toStop.length} running ${countLabel(toStop.length).replace(/^\d+ /, "")} listed: nothing new comes in, and their items wait where they are.` : "Nothing listed to stop: every pipeline listed is already stopped."}
             data-testid="pipelines-stop-all"
-            onClick={stopAll}
+            onClick={() => setStopping(toStop)}
           >
             Stop all listed
           </button>
         </div>
-        {toggling === "*bulk" && <Err error={toggle.error} />}
+        {toggling === "*bulk" && !stopping && <Err error={toggle.error} />}
+        {stopping && (
+          <ConfirmDialog title={`Stop ${countLabel(stopping.length)}?`} confirm={`Stop ${countLabel(stopping.length)}`} busy={toggle.busy} error={toggling === "*bulk" ? toggle.error : null} onConfirm={() => void stopAll(stopping)} onClose={() => setStopping(null)} testId="pipelines-stop-confirm">
+            <p>Nothing new comes in, and their items wait where they are until you start them again:</p>
+            <ul>
+              {stopping.map((r) => (
+                <li key={r.id}>{r.name}</li>
+              ))}
+            </ul>
+          </ConfirmDialog>
+        )}
       </>
     )}
+    <Err error={rows.error} />
     <table className="ov-rows" data-testid="overview-rows">
       <thead>
         <tr>

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Field } from "../../../components";
+import { Field, FieldGroup } from "../../../components";
 import { cls } from "../../../lib";
 import { appsSettingsUrl, looksLikePem, newAppUrl } from "../../../../shared/github-app-setup";
 
@@ -53,7 +53,9 @@ export function GitHubAppSetup({
         </button>
         <input ref={picker} type="file" accept=".pem" hidden onChange={(e) => (void readKey(e.target.files?.[0]), (e.target.value = ""))} />
       </span>
-      {fileNote && <p className={cls("small", fileNote.ok ? "ok-text" : "bad")}>{fileNote.text}</p>}
+      <p role="status" className={cls("small", fileNote?.ok ? "ok-text" : "bad")}>
+        {fileNote?.text}
+      </p>
     </>
   );
 
@@ -85,7 +87,7 @@ export function GitHubAppSetup({
         <ol className="gh-app-steps">
           <li>
             <b>Make the app on GitHub</b>
-            <Field label="Who owns the app?">
+            <FieldGroup label="Who owns the app?">
               <span className="row">
                 <label className="row">
                   <input type="radio" name="gh-app-owner" checked={owner === "me"} onChange={() => setOwner("me")} /> My account
@@ -94,7 +96,7 @@ export function GitHubAppSetup({
                   <input type="radio" name="gh-app-owner" checked={owner === "org"} onChange={() => setOwner("org")} /> An organization
                 </label>
               </span>
-            </Field>
+            </FieldGroup>
             {owner === "org" && (
               <Field label="Organization" help="Its name as in its GitHub address, e.g. acme for github.com/acme. You must be an owner of it.">
                 <input value={org} onChange={(e) => setOrg(e.target.value.trim())} placeholder="acme" data-testid="github-app-org" />

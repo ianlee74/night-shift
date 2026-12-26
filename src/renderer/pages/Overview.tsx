@@ -1,17 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import { STAGE_LABELS, type AttentionGroup, type GridStage, type RunsList, type UsageSummary, type WorkGrid } from "../../shared/ui";
+import { useState } from "react";
+import { type AttentionGroup, type RunsList, type UsageSummary, type WorkGrid } from "../../shared/ui";
 import { Err, Loading } from "../components";
-import { age, call, cls, LIVE, money, tokens, useAction, useCall, useNav, useNow, useProject, type ProjectScope } from "../lib";
+import { age, call, cls, LIVE, money, tokens, useCall, useNav, useNow, useProject, type ProjectScope } from "../lib";
 import { FirstRun } from "./home/FirstRun";
 import { PipelineRows } from "./home/PipelineRows";
 import { ProjectNote, ProjectTag, useProjectTotals } from "./home/ProjectNote";
+import { dayStart } from "./spend/range";
 import "./home/home.css";
 
 /**
  * Home: what needs the owner first (approvals, checks, failures: one row and one action each),
  * then the pipelines with work in flight (with their Start/Stop) and its stages (cells flash when their count changes:
  * green when work leaves, blue when it arrives, red on a failure), what is running now, and
- * today's spend in one line. With no pipeline and no provider yet, the first-run steps instead.
+ * today's spend in one line. Until a pipeline has run for the first time, the first-run steps come
+ * first (alone while there is no pipeline and no provider).
  * With a project chosen in the side menu, all of it covers that project's pipelines only; problems
  * that belong to no pipeline (a provider signed out, a shared budget) still show.
  */
@@ -24,20 +26,14 @@ interface Problem {
   signIn?: boolean;
 }
 
-type Flash = "in" | "out" | "bad";
-
-const DAY = 86_400_000;
-const startOfDay = (t: number) => {
-  const d = new Date(t);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
 
 export function Overview() {
   const grid = useCall<WorkGrid>("work.grid", {}, LIVE, 60_000);
   const problems = useCall<Problem[]>("engine.attention", {}, LIVE, 60_000);
   const providers = useCall<unknown[]>("provider.list", {}, ["config.changed", "app.ready"]);
   const runs = useCall<RunsList>("runs.list", { limit: 1 }, ["work.changed", "app.ready"], 30_000);
+  // Whether anything has ever run: until then Home shows how to get there.
+  const ever = useCall<unknown[]>("work.list", { limit: 1 }, ["work.changed", "app.ready"]);
   const project = useProject();
   // Which budget a "budget" problem is about, to leave out other projects' (only asked for when a project is chosen).
   const budgets = useCall<{ budgets: BudgetRow[] }>(project.id ? "budgets.list" : null, {}, ["config.changed", "app.ready"]);
@@ -45,10 +41,11 @@ export function Overview() {
   const nav = useNav();
   const now = useNow();
 
-  if (grid.error) return <section className="card bad">Engine error: {grid.error}</section>;
+  if (grid.error && !grid.data) return <section className="card bad">Engine error: {grid.error}</section>;
   if (!grid.data || (!grid.data.rows.length && !providers.data && !providers.error)) return <Loading />;
   // First run is about the whole app: an empty project doesn't bring it back.
-  if (!grid.data.rows.length && providers.data && !providers.data.length) return <FirstRun />;
+  if (!grid.data.rows.length && providers.data && !providers.data.length) return <FirstRun provider={false} pipeline={false} />;
+  const starting = ever.data?.length === 0 && providers.data ? <FirstRun provider={providers.data.length > 0} pipeline={grid.data.rows.length > 0} /> : null;
   const scoped = !!project.id;
   const g = scoped ? { ...grid.data, rows: grid.data.rows.filter((r) => project.has(r.pipeline)), attention: scopeAttention(grid.data.attention, project) } : grid.data;
   const t = mine ?? g.totals;
@@ -79,6 +76,8 @@ export function Overview() {
   return (
     <div className="home" data-testid="home">
       <ProjectNote />
+      <Err error={grid.error} />
+      {starting}
       <p className="home-totals mono small" data-testid="overview-totals">
         <button className="link" onClick={() => nav.go("work", { active: "1" })}>
           <b data-testid="ov-active">{t.active}</b> active
@@ -88,13 +87,13 @@ export function Overview() {
           <b>{t.needsYou}</b> need you
         </button>
         <span aria-hidden="true">·</span>
-        <button className={cls("link", t.failed24h > 0 && "bad")} onClick={() => nav.go("work", { stage: "failed" })}>
-          <b>{t.failed24h}</b> failed today
+        <button className={cls("link", t.failed24h > 0 && "bad")} onClick={() => nav.go("work", { stage: "failed", recent: "1" })}>
+          <b>{t.failed24h}</b> failed in 24 hours
         </button>
         <span aria-hidden="true">·</span>
-        <span>
-          <b>{t.done24h ?? "…"}</b> done today
-        </span>
+        <button className="link" onClick={() => nav.go("work", { stage: "done", recent: "1" })}>
+          <b>{t.done24h ?? "…"}</b> done in 24 hours
+        </button>
       </p>
 
       <section className="home-section">
@@ -197,10 +196,10 @@ function SpendLine() {
   const nav = useNav();
   const project = useProject();
   // The window is the whole of today, so the arguments only change at midnight.
-  const from = startOfDay(useNow(60_000));
+  const from = dayStart(useNow(60_000));
   const u = useCall<UsageSummary>(
     "usage.summary",
-    { from, to: from + DAY, by: "pipeline", stack: "pipeline", compare: null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined },
+    { from, to: dayStart(from, 1), by: "pipeline", stack: "pipeline", compare: null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined },
     ["work.changed", "app.ready"],
     60_000,
   );
@@ -283,15 +282,20 @@ const ROW: Record<AttentionGroup["kind"], { page: "needs" | "work"; label: strin
 function AttentionRows({ a, now, gridAt, onDone }: { a: AttentionGroup; now: number; gridAt: number; onDone(): void }) {
   const nav = useNav();
   const [err, setErr] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState<number | null>(null);
   const shown = a.items.slice(0, 5);
   const row = ROW[a.kind] ?? { page: "work", label: "Open" };
   const open = (id: number) => nav.go(row.page, { id: String(id) });
   const retry = async (id: number) => {
+    setRetrying(id);
+    setErr(null);
     try {
       await call("work.retry", { id });
       onDone();
     } catch (e) {
       setErr((e as Error).message);
+    } finally {
+      setRetrying(null);
     }
   };
   return (
@@ -311,8 +315,8 @@ function AttentionRows({ a, now, gridAt, onDone }: { a: AttentionGroup; now: num
             <ProjectTag pipeline={i.pipeline} />
           </span>
           <span className="mono small dim">{age(i.ageMs + Math.max(0, now - gridAt))}</span>
-          <button onClick={() => (a.kind === "failed" ? void retry(i.id) : open(i.id))} aria-label={`${row.label} #${i.id} ${i.title}`}>
-            {row.label}
+          <button disabled={retrying !== null} onClick={() => (a.kind === "failed" ? void retry(i.id) : open(i.id))} aria-label={`${row.label} #${i.id} ${i.title}`}>
+            {retrying === i.id ? "Retrying…" : row.label}
           </button>
         </li>
       ))}

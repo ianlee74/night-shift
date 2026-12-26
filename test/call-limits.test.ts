@@ -1,7 +1,7 @@
 import net from "node:net";
 import { describe, expect, it } from "vitest";
 import { createAzureDevOps } from "../src/azure-devops/client.js";
-import { sendMail } from "../src/connectors/smtp.js";
+import { Conn, sendMail } from "../src/connectors/smtp.js";
 import { outageOf } from "../src/core/step-errors.js";
 import { createGitHub } from "../src/github/client.js";
 
@@ -53,6 +53,43 @@ describe("a call that gets no answer", () => {
       server.close();
     }
   };
+  it("email: a server that goes quiet while the connection is being encrypted is given up on in time", async () => {
+    const socks: net.Socket[] = [];
+    const server = net.createServer((s) => {
+      socks.push(s.on("error", () => {}));
+      s.write("220 hi\r\n");
+      s.on("data", (d) => /^EHLO/.test(String(d)) ? s.write("250-hi\r\n250 STARTTLS\r\n") : /^STARTTLS/.test(String(d)) && s.write("220 go\r\n"));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const from = Date.now();
+    const e = await sendMail({ host: "127.0.0.1", port: (server.address() as net.AddressInfo).port, security: "starttls", from: "a@example.test", to: ["b@example.test"], subject: "s", text: "t", timeoutMs: 500 } as never).catch((x: unknown) => x);
+    expect((e as Error).message).toMatch(/stopped answering/);
+    expect(outageOf(e)).toBe("not-sent");
+    expect(Date.now() - from).toBeLessThan(5000);
+    for (const s of socks) s.destroy();
+    server.close();
+  });
+
+  it("email: what came before the encryption doesn't count as an answer after it", async () => {
+    let far!: net.Socket;
+    const server = net.createServer((s) => void (far = s));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const near = net.connect((server.address() as net.AddressInfo).port, "127.0.0.1");
+    const c = new Conn(near, 5000);
+    await new Promise((r) => near.once("connect", r));
+    const go = c.read();
+    await new Promise((r) => setTimeout(r, 50));
+    far.write("220 go\r\n250 slipped in\r\n250 and ha");
+    expect((await go).lines).toEqual(["go"]);
+    c.detach();
+    c.attach(near);
+    const next = c.read();
+    far.write("250 real\r\n");
+    expect((await next).lines).toEqual(["real"]);
+    c.close();
+    server.close();
+  });
+
   it("email: lost before the message went out, it wasn't sent; lost after, it may have been", async () => {
     expect(outageOf(await mail("HELLO"))).toBe("not-sent");
     expect(outageOf(await mail("BODY"))).toBe("no-answer");

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { run } from "../src/github/exec.js";
+import { git as ownGit } from "../src/github/exec.js";
 import { hasWorktree, prepareGitWorkspace, removeGitWorkspace } from "../src/core/git-workspace.js";
 
 /** A folder left at a removed worktree's place (a process wrote into it afterwards) is not a worktree: real git against temp repos. */
@@ -11,7 +11,7 @@ import { hasWorktree, prepareGitWorkspace, removeGitWorkspace } from "../src/cor
 vi.setConfig({ testTimeout: 60_000 });
 vi.mock("../src/github/exec.js", async (real) => {
   const m = await real<typeof import("../src/github/exec.js")>();
-  return { ...m, run: vi.fn(m.run) };
+  return { ...m, git: vi.fn(m.git) };
 });
 
 /** An ignored file whose path is over Windows' 260 characters, as a build's output can be. */
@@ -113,18 +113,18 @@ describe("removing a worktree with build output in it", () => {
   it.runIf(process.platform === "win32")("finishes the job when git forgets the worktree but can't delete every file", async () => {
     const { ws } = await withIgnoredOutput();
     deepFile(ws.dir);
-    const real = vi.mocked(run).getMockImplementation()!;
+    const real = vi.mocked(ownGit).getMockImplementation()!;
     const results: number[] = [];
-    vi.mocked(run).mockImplementation(async (cmd, args, opts) => {
-      if (!args.includes("remove")) return real(cmd, args, opts);
-      const r = await real(cmd, args.filter((a) => a !== "-c" && a !== "core.longpaths=true"), opts);
+    vi.mocked(ownGit).mockImplementation(async (args, opts) => {
+      if (!args.includes("remove")) return real(args, opts);
+      const r = await real(args.filter((a) => a !== "-c" && a !== "core.longpaths=true"), opts);
       results.push(r.code);
       return r;
     });
     try {
       expect(await removeGitWorkspace(ws)).toEqual({ removed: true, stopped: 0 });
     } finally {
-      vi.mocked(run).mockImplementation(real);
+      vi.mocked(ownGit).mockImplementation(real);
     }
     expect(results).toHaveLength(1);
     expect(results[0]).not.toBe(0);

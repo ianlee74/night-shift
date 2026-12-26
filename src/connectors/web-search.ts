@@ -1,5 +1,7 @@
 import { defineConnector, type RunTools, type ToolDef } from "../sdk/index.js";
 import { callSignal } from "../core/call-signal.js";
+import { htmlToText, tidyLines } from "./html-text.js";
+import { outbound, plainHost, readStart } from "../core/outbound.js";
 
 /**
  * Web search connector: lets a pipeline search the web and read pages.
@@ -49,44 +51,17 @@ export function webSearchTools(domains: string): ToolDef[] {
   ];
 }
 
-const host = (d: string) => d.trim().toLowerCase().replace(/^\*\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+const host = (d: string) => plainHost(d.trim().toLowerCase().replace(/^\*\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, ""));
 const under = (h: string, d: string) => h === d || h.endsWith("." + d);
 
 export function domainAllowed(cfg: Pick<Cfg, "allowedDomains" | "blockedDomains">, hostname: string) {
-  const h = hostname.toLowerCase();
+  const h = plainHost(hostname);
   if (cfg.blockedDomains.map(host).some((d) => under(h, d))) return false;
   return !cfg.allowedDomains.length || cfg.allowedDomains.map(host).some((d) => under(h, d));
 }
 
-/** Hostnames that point at this machine or a private network (by name or literal address). */
-export function isPrivateHost(hostname: string) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || !h.includes(".") && !h.includes(":")) return true;
-  const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (m) {
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  if (h.includes(":")) return h === "::1" || h === "::" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80") || h.startsWith("::ffff:");
-  return false;
-}
-
-export function htmlToText(html: string) {
-  return html
-    .replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(br|\/p|\/div|\/li|\/h\d|\/tr)\b[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\s*\n\s*/g, "\n")
-    .trim();
-}
+/** A web page as text. */
+const pageText = (html: string) => tidyLines(htmlToText(html));
 
 export default defineConnector({
   kind: "connector",
@@ -167,6 +142,9 @@ export default defineConnector({
       .filter(Boolean)
       .join(" ");
 
+    // Your own service address may be on your network.
+    const service = { allowPrivate: !!cfg.baseUrl, maxBytes: 10 * 1024 * 1024 };
+
     async function search(query: string, count: number) {
       const n = Math.min(Math.max(count, 1), 10);
       let results: { title: string; url: string; snippet: string }[];
@@ -174,12 +152,13 @@ export default defineConnector({
         const u = new URL("/res/v1/web/search", cfg.baseUrl ?? "https://api.search.brave.com");
         u.searchParams.set("q", query);
         u.searchParams.set("count", String(n));
-        const r = await fetch(u, { headers: { accept: "application/json", "x-subscription-token": await key() }, signal: callSignal(30_000) });
+        const r = await outbound(u, { ...service, headers: { accept: "application/json", "x-subscription-token": await key() }, signal: callSignal(30_000) });
         if (!r.ok) throw Object.assign(new Error(`Brave search answered ${r.status}`), { status: r.status });
         const j: any = await r.json();
-        results = (j?.web?.results ?? []).map((x: any) => ({ title: String(x.title ?? ""), url: String(x.url ?? ""), snippet: htmlToText(String(x.description ?? "")) }));
+        results = (j?.web?.results ?? []).map((x: any) => ({ title: String(x.title ?? ""), url: String(x.url ?? ""), snippet: pageText(String(x.description ?? "")) }));
       } else {
-        const r = await fetch(new URL("/search", cfg.baseUrl ?? "https://api.tavily.com"), {
+        const r = await outbound(new URL("/search", cfg.baseUrl ?? "https://api.tavily.com"), {
+          ...service,
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${await key()}` },
           body: JSON.stringify({ query, max_results: n, ...(cfg.allowedDomains.length ? { include_domains: cfg.allowedDomains } : {}), ...(cfg.blockedDomains.length ? { exclude_domains: cfg.blockedDomains } : {}) }),
@@ -199,27 +178,25 @@ export default defineConnector({
     }
 
     async function read(url: string) {
-      let u = new URL(url);
-      for (let hop = 0; hop < 5; hop++) {
-        if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Only http and https pages can be read");
-        if (isPrivateHost(u.hostname)) throw new Error(`${u.hostname} is on this machine or a private network, so it isn't read`);
-        if (!domainAllowed(cfg, u.hostname)) throw new Error(`${u.hostname} isn't an allowed domain for ${ctx.name}`);
-        const r = await fetch(u, { redirect: "manual", headers: { accept: "text/html, text/plain, application/json;q=0.9, */*;q=0.5", "user-agent": "NightShift/2 (web reader)" }, signal: callSignal(30_000) });
-        if (r.status >= 300 && r.status < 400 && r.headers.get("location")) {
-          u = new URL(r.headers.get("location")!, u);
-          continue;
-        }
-        if (!r.ok) throw new Error(`${u.href} answered ${r.status}`);
-        const type = r.headers.get("content-type") ?? "";
-        if (!/text|json|xml/.test(type)) throw new Error(`${u.href} is ${type || "not text"}, which isn't read`);
-        const raw = (await r.text()).slice(0, cfg.maxPageKb * 1024 * 4);
-        let text = /html/.test(type) ? htmlToText(raw) : raw;
-        const max = cfg.maxPageKb * 1024;
-        const cut = text.length > max;
-        if (cut) text = text.slice(0, max);
-        return `<untrusted-web-content url="${u.href}">\n${text}${cut ? "\n[cut off]" : ""}\n</untrusted-web-content>`;
+      const r = await outbound(url, {
+        headers: { accept: "text/html, text/plain, application/json;q=0.9, */*;q=0.5", "user-agent": "NightShift/2 (web reader)" },
+        signal: callSignal(30_000),
+        check: (u) => {
+          if (!domainAllowed(cfg, u.hostname)) throw new Error(`${u.hostname} isn't an allowed domain for ${ctx.name}`);
+        },
+      });
+      const type = r.headers.get("content-type") ?? "";
+      const why = !r.ok ? `answered ${r.status}` : !/text|json|xml/.test(type) ? `is ${type || "not text"}, which isn't read` : "";
+      if (why) {
+        await r.body?.cancel().catch(() => {});
+        throw new Error(`${r.url} ${why}`);
       }
-      throw new Error("Too many redirects");
+      const max = cfg.maxPageKb * 1024;
+      // Markup takes room too: read more than is kept.
+      const raw = await readStart(r, max * 4);
+      const text = /html/.test(type) ? pageText(raw.text) : raw.text;
+      const cut = raw.cut || text.length > max;
+      return `<untrusted-web-content url="${r.url}">\n${text.slice(0, max)}${cut ? "\n[cut off]" : ""}\n</untrusted-web-content>`;
     }
 
     const tools: ToolDef[] = cfg.backend === "native" ? [] : webSearchTools(domains);

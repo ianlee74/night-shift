@@ -6,6 +6,8 @@ import { AssistantIcon } from "./icons";
 import { useLimits } from "./LimitsMeter";
 import { runInAssistant, useNav, useNow } from "./lib";
 import { ReportButton } from "./ReportButton";
+import { confirmLeave } from "./unsaved";
+import { useWindowState, WindowControls } from "./WindowControls";
 
 /**
  * The window's title bar, drawn by the page because the window has no Windows frame: the logo and
@@ -16,14 +18,9 @@ import { ReportButton } from "./ReportButton";
  * The empty part drags the window; double-clicking it maximizes.
  */
 export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolean; onAssistant: () => void }) {
-  const [state, setState] = useState({ maximized: false, fullScreen: false });
-  const ns = window.nightShift;
+  const [state] = useWindowState();
   // macOS keeps its own traffic-light buttons on the left.
-  const mac = ns.platform === "darwin";
-  useEffect(() => {
-    void ns.window?.("state").then((s) => s && setState(s));
-    return ns.on("window.state", (s) => setState(s as typeof state));
-  }, [ns]);
+  const mac = window.nightShift.platform === "darwin";
   if (state.fullScreen) return null;
   return (
     <header className={mac ? "titlebar mac" : "titlebar"} data-testid="titlebar">
@@ -43,38 +40,7 @@ export function TitleBar({ assistantOpen, onAssistant }: { assistantOpen: boolea
       >
         <AssistantIcon size={16} filled={assistantOpen} />
       </button>
-      {!mac && (
-        <div className="tb-controls">
-          <button className="tb-win" onClick={() => void ns.window("minimize")} aria-label="Minimize" title="Minimize" data-testid="window-minimize">
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <path d="M0 5.5h10" stroke="currentColor" strokeWidth="1" />
-            </svg>
-          </button>
-          <button
-            className="tb-win"
-            onClick={() => void ns.window("maximize").then((s) => s && setState(s))}
-            aria-label={state.maximized ? "Restore" : "Maximize"}
-            title={state.maximized ? "Restore Down" : "Maximize"}
-            data-testid="window-maximize"
-          >
-            {state.maximized ? (
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="0.5" y="2.5" width="7" height="7" rx="1" />
-                <path d="M2.5 2.5V1.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1" />
-              </svg>
-            ) : (
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="0.5" y="0.5" width="9" height="9" rx="1" />
-              </svg>
-            )}
-          </button>
-          <button className="tb-win tb-close" onClick={() => void ns.window("close")} aria-label="Close" title="Close" data-testid="window-close">
-            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-              <path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" strokeWidth="1" />
-            </svg>
-          </button>
-        </div>
-      )}
+      <WindowControls />
     </header>
   );
 }
@@ -127,6 +93,12 @@ function UpdateButton() {
   if (u.phase === "none" || u.phase === "installing") return null;
   const busy = u.phase === "downloading" && u.installAfter;
   const label = busy ? `Updating… ${u.percent}%` : "Update Now";
+  // Updating restarts the app, which asks about unsaved changes and running steps in one go.
+  const install = async () => {
+    if (!ns.unsaved && !(await confirmLeave())) return;
+    const s = await ns.update?.("install");
+    if (s) setU(s);
+  };
   const tip = busy
     ? `Downloading Night Shift ${u.version}`
     : u.phase === "error"
@@ -136,7 +108,7 @@ function UpdateButton() {
     <button
       className="tb-update"
       disabled={busy}
-      onClick={() => void ns.update?.("install").then((s) => s && setU(s))}
+      onClick={() => void install()}
       aria-label={label}
       title={tip}
       data-testid="update-now"

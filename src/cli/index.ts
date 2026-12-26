@@ -6,14 +6,14 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { requirementsScript, type RequirementRow } from "../shared/requirements-script.js";
-import { cliIsDev, pipeName, resolveHome } from "../shared/home.js";
+import { cliIsDev, currentPipe, resolveHome } from "../shared/home.js";
 import { lineDiff } from "../shared/diff.js";
 import { limitsLine, type LimitsEntry } from "../shared/limits.js";
 import { EXIT, type AppStatus, type CallResult } from "../shared/protocol.js";
 import { groupByRef } from "../shared/reference.js";
 import { callPipe, NotRunning, readToken } from "./client.js";
 import { complete, POWERSHELL_SCRIPT } from "./complete.js";
-import { table } from "./format.js";
+import { plain, table } from "./format.js";
 import type { KeyInput, RunDeps, SignalSource } from "./run.js";
 
 /**
@@ -83,7 +83,7 @@ Usage: ns <command> [--json]
   project create <name> [--id <id>]  Adds a new, empty project (the id is made from the name unless given)
   project export <id> [--pipeline <id>]… [--out <file>] [--yaml]  The project, its pipelines, connections and icon as a zip (default ./<id>.night-shift-project.zip; no secret values). --yaml prints just the YAML
   project icon <id> <image file> | <id> --clear  Set the project's icon (PNG, JPEG, WebP or SVG, up to 256 KB) or remove it
-  project import <file.zip|p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConn=myConn]… [--set at=value]… [--dry-run]  A new project from a file; everything arrives stopped
+  project import <file.zip|p.yml> [--name "…"] [--only <pipeline id>]… [--use fileConn=myConn]… [--set at=value]… [--allow <what>]… [--dry-run]  A new project from a file; everything arrives stopped
   project worktrees <id>              Its items' open git worktrees
   project log <id> [--level x] [--limit n]  Its log, newest first
   project log-write <id> <text> [--title t] [--level x]  Writes an entry to its log
@@ -101,6 +101,8 @@ Usage: ns <command> [--json]
   worktree-folder [path|--clear] The app's default worktree folder (a folder per project in it)
   owner                          Who Ask me questions are sent to
   connector test|tools <id>
+  connector program <id>         The program a connection starts on this PC, and whether you approved it
+  connector approve <id> <hash>  Lets it start, as connector program showed it
   provider status [id]           Sign-in and usage-limit pauses
   provider test <id>             Sign-in, then one tiny question (uses a little quota)
   provider sign-in <id>          Opens the provider's own sign-in (Claude Code's login)
@@ -108,7 +110,7 @@ Usage: ns <command> [--json]
   provider clear-pause <id>     Lifts a usage-limit pause early
   secret set <scope> <id> <name>  Reads the value from stdin (never from the command line)
   secret list [scope] [id] | secret delete <scope> <id> <name>
-  module list | module trust <name> [hash]
+  module list | module trust <name> [hash] [--full] | module untrust <name>  (--full: let it run inside the app, for one with a connector or provider)
   plugin list                    Plugin marketplaces, installed plugins and their skills
   plugin marketplace add <source>   A GitHub repo (owner/name), git address (#ref optional) or folder
   plugin marketplace update [name] | plugin marketplace remove <name>
@@ -144,7 +146,7 @@ function statusText(s: AppStatus): string {
 class Usage extends Error {}
 
 /** Flags that may be given more than once: their values are joined with newlines. */
-const REPEATED = new Set(["set", "use", "only", "pipeline", "keep", "take"]);
+const REPEATED = new Set(["set", "use", "only", "pipeline", "keep", "take", "allow"]);
 /** The values of a repeated flag. */
 const many = (v: string | true | undefined) => (typeof v === "string" ? v.split("\n").filter(Boolean) : []);
 
@@ -374,7 +376,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
               "\n",
             ),
         };
-      if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0] }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}`) };
+      if (b === "trust") return { cmd: "module.trust", args: { name: need(c, "name"), hash: rest[0], ...(flags.full ? { full: true } : {}) }, text: (r) => (r?.loaded ? `Trusted and loaded ${r.name}.` : `Trusted ${c}. ${r?.error ?? ""}${r?.needsFull ? `\nTo allow it: ns module trust ${c} --full` : ""}`) };
+      if (b === "untrust") return { cmd: "module.untrust", args: { name: need(c, "name") }, text: (r) => `${c} is no longer trusted.${r?.restart ? " Restart Night Shift to stop it completely." : ""}` };
       break;
     case "plugin":
       if (b === "list" || !b)
@@ -500,12 +503,15 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
           ...(many(flags.only).length ? { pipelines: many(flags.only) } : {}),
           map: pairs("use", many(flags.use)),
           values: pairs("set", many(flags.set)),
+          allow: many(flags.allow),
         },
         text: (r) =>
           [
             `${r.dryRun ? "Would make" : "Made"} project ${r.project.id} (${r.project.name}).`,
             `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s) and ${r.connectors.made.length} connection(s); they arrive stopped.`,
             ...r.connectors.used.map((x: any) => `  using your ${x.id} for ${x.fileId}`),
+            ...(r.programs ?? []).map((x: any) => `  ${x.id} starts a program, once you approve it: ${x.line}\n    ns connector approve ${x.id} ${x.hash}`),
+            ...(r.refused ?? []).map((x: any) => `  left out (${x.kind}): ${x.text}\n    to keep it, import with --allow ${JSON.stringify(x.key)}`),
             ...r.pipelines.flatMap((p: any) => p.problems.map((x: any) => `  ${p.id} ${x.level}: ${x.message}`)),
             ...r.missing.map((x: any) => `  not set: ${x.at}. Fill it in on the project's or connection's page; the pipeline check flags it until then.`),
             ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
@@ -640,6 +646,7 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
         text: (r) =>
           [
             `${r.dryRun ? "Would import" : "Imported"} ${r.pipelines.length} pipeline(s) and ${r.connectors.length} connector(s); pipelines arrive stopped.`,
+            ...(r.programs ?? []).map((x: any) => `  ${x.id} starts a program, once you approve it: ${x.line}\n    ns connector approve ${x.id} ${x.hash}`),
             ...r.pipelines.flatMap((p: any) => p.problems.map((x: any) => `  ${p.id} ${x.level}: ${x.message}`)),
             ...r.secrets.map((x: any) => `  set secret: ns secret set ${x.scope} ${x.id} ${x.name}`),
           ].join("\n"),
@@ -658,6 +665,9 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
       return { cmd: "provider.test", args: { name: need(c, "id") }, text: (r) => (r.answer ? `OK: ${r.status.detail ?? "signed in"}; it answered ${JSON.stringify(r.answer)}.` : `Not ready: ${r.status?.detail ?? "unknown"}`) };
     if (a === "provider" && b === "sign-in") return { cmd: "provider.sign-in", args: { name: need(c, "id") }, text: (r) => (r.ok ? `Signed in${r.detail ? ` (${r.detail})` : ""}; waiting work goes on.` : `Still not signed in: ${r.detail ?? "unknown"}`) };
     if (a === "provider" && b === "clear-pause") return { cmd: "provider.clear-pause", args: { name: need(c, "id") }, text: () => "Pause lifted." };
+    if (a === "connector" && b === "program")
+      return { cmd: "connector.program", args: { id: need(c, "id") }, text: (r) => (!r ? "It starts no program." : r.approved ? `Approved: ${r.line}` : `Not approved: ${r.line}\nTo let it start: ns connector approve ${c} ${r.hash}`) };
+    if (a === "connector" && b === "approve") return { cmd: "connector.approve-program", args: { id: need(c, "id"), hash: need(rest[0], "hash (from ns connector program)") }, text: (r) => `Approved: ${r.line}` };
     if (a === "connector" && b === "tools") return { cmd: "connector.tools", args: { id: need(c, "id") }, text: (r) => table(r, ["name", "access", "description"]) };
   }
   throw new Usage(`Unknown command: ${pos.join(" ")}. Run \`ns help\`.`);
@@ -737,7 +747,7 @@ async function main(argv: string[]): Promise<number> {
   }
   if (pos[0] === "pipeline" && pos[1] === "setup" && !flags.yes) {
     try {
-      const look = await callPipe(pipeName(home, dev), token, "pipeline.requirements", p.args, 120_000);
+      const look = await callPipe(currentPipe(home, dev), token, "pipeline.requirements", p.args, 120_000);
       if (!look.ok) {
         console.error(look.error.message);
         return EXIT.error;
@@ -747,7 +757,7 @@ async function main(argv: string[]): Promise<number> {
         console.log("Nothing to create.");
         return EXIT.ok;
       }
-      console.error(`Night Shift will create these labels:\n${todo.map((x) => `  ${x.name} on ${x.repo}`).join("\n")}`);
+      console.error(`Night Shift will create these labels:\n${todo.map((x) => `  ${plain(x.name)} on ${plain(x.repo)}`).join("\n")}`);
       if (!(await askYes("Create them? [y/N] "))) {
         console.error("Nothing was created.");
         return EXIT.error;
@@ -763,7 +773,7 @@ async function main(argv: string[]): Promise<number> {
   }
   let r: CallResult;
   try {
-    r = await callPipe(pipeName(home, dev), token, p.cmd, p.args, 120_000);
+    r = await callPipe(currentPipe(home, dev), token, p.cmd, p.args, 120_000);
   } catch (e) {
     if (e instanceof NotRunning) {
       console.error(`${e.message} Start it with \`ns start\` or from the Start menu.`);
@@ -773,11 +783,11 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.error;
   }
   if (!r.ok) {
-    console.error(r.error.message);
+    console.error(plain(r.error.message));
     return r.error.code === "unauthorized" || r.error.code === "not_allowed" ? EXIT.notAllowed : EXIT.error;
   }
   try {
-    console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(r.result));
+    console.log(json || !p.text ? JSON.stringify(r.result, null, 2) : p.text(plain(r.result)));
   } catch (e) {
     if (!(e instanceof Usage)) throw e;
     console.error(e.message);
@@ -794,7 +804,7 @@ async function completeWords(args: string[]): Promise<number> {
     const token = readToken(home);
     if (!token) return [];
     const cmd = kind === "work" ? "work.list" : `${kind}.list`;
-    const r = await callPipe(pipeName(home, dev), token, cmd, kind === "work" ? { active: true, limit: 200 } : {}, 1500);
+    const r = await callPipe(currentPipe(home, dev), token, cmd, kind === "work" ? { active: true, limit: 200 } : {}, 1500);
     return r.ok && Array.isArray(r.result) ? (r.result as { id: string | number }[]).map((x) => String(x.id)) : [];
   };
   for (const w of await complete(HELP, args.slice(1), cur, ids)) console.log(w);
@@ -857,7 +867,7 @@ function realDeps(): RunDeps {
     call: async (cmd, args, timeoutMs) => {
       const token = readToken(home);
       if (!token) throw new NotRunning("Night Shift isn't running.");
-      return callPipe(pipeName(home, dev), token, cmd, args, timeoutMs ?? 15_000);
+      return plain(await callPipe(currentPipe(home, dev), token, cmd, args, timeoutMs ?? 15_000));
     },
     spawnApp: async () => {
       const c = await appCommand();

@@ -39,6 +39,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test -- --shard=${{ matrix.shard }}/4
+  # The built app, driven through its window with a fake AI. Not one of the required checks below: a
+  # window on a build machine can fail for reasons of its own.
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run e2e
   # The check main's ruleset requires: green only when typecheck and every shard passed.
   test:
     if: always()

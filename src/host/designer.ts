@@ -7,6 +7,7 @@ import { BRIDGE_SERVER } from "../core/bridge.js";
 import type { Engine } from "../core/engine.js";
 import type { BridgeTool } from "../bridge/mcp.js";
 import type { McpServer } from "../sdk/index.js";
+import { SECRET_VALUE, scrub } from "../shared/secrets-shape.js";
 import { catalog } from "../skills/catalog.js";
 import { CommandFailure, dispatch, type CommandTable } from "./commands.js";
 
@@ -40,8 +41,6 @@ const MAX_SEED_PIPELINES = 3;
 /** Chats kept in memory; past this, the oldest that isn't replying goes (its conversation can start a new one). */
 const MAX_CHATS = 20;
 
-/** Values that look like a key or token, in a message or a file. */
-const SECRET_VALUE = /\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(ant-)?[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
 /** Setting names that hold a secret's value; those belong in the secret store, never the file. */
 const SECRET_KEY = /^(password|passwd|pass|secret|token|apikey|api_key|accesstoken|access_token|clienttoken|clientsecret|client_secret|privatekey|private_key|bottoken|bot_token|apptoken|app_token|webhooksecret|signingsecret|signing_secret|authorization)$/i;
 
@@ -247,6 +246,8 @@ export function graphOf(p: unknown): DraftGraph | undefined {
 export interface DraftSummary {
   pipelines: { id: string; name: string; steps: number; errors: string[]; warnings: string[]; graph?: DraftGraph }[];
   connectors: { id: string; name: string; type: string }[];
+  /** Programs its new connections would start, once the owner approves each. */
+  programs: { id: string; name: string; line: string }[];
   presets: string[];
   secrets: { scope: string; id: string; name: string }[];
 }
@@ -353,7 +354,7 @@ export class Designer {
     const history = (Array.isArray(o.history) ? o.history : [])
       .filter((h): h is { who: "you" | "ai"; text: string } => !!h && typeof h === "object" && ((h as { who?: unknown }).who === "you" || (h as { who?: unknown }).who === "ai") && typeof (h as { text?: unknown }).text === "string" && !!(h as { text: string }).text.trim())
       .slice(-MAX_SEED_TURNS)
-      .map((h) => ({ who: h.who, text: scrubSecrets(h.text.length > MAX_SEED_CHARS ? `${h.text.slice(0, MAX_SEED_CHARS)}…` : h.text) }));
+      .map((h) => ({ who: h.who, text: scrub(h.text.length > MAX_SEED_CHARS ? `${h.text.slice(0, MAX_SEED_CHARS)}…` : h.text) }));
     let draft: string | undefined;
     if (o.draft !== undefined && o.draft !== null) {
       if (typeof o.draft !== "string" || !ID_RE.test(o.draft)) throw new CommandFailure("bad_args", "draft is a draft's id: lower-case letters, digits and dashes.");
@@ -602,7 +603,7 @@ export class Designer {
     if (!r.ok) return { error: `Couldn't read pipeline ${id}: ${r.error.message}` };
     const yaml = (r.result as { yaml: string }).yaml;
     if (yaml.length > MAX_YAML) return { error: `Pipeline ${id}'s file is too long to read here.` };
-    return scrubSecrets(yaml);
+    return scrub(yaml);
   }
 
   private draftPath(id: string) {
@@ -663,13 +664,13 @@ export class Designer {
         const graph = typeof p?.id === "string" ? graphOf(p) : undefined;
         return graph ? [{ id: p.id as string, name: typeof p.name === "string" ? p.name : p.id, steps: graph.steps.length, errors: [], warnings: [], graph }] : [];
       });
-      return pipelines.length ? { pipelines, connectors: [], presets: [], secrets: [] } : undefined;
+      return pipelines.length ? { pipelines, connectors: [], programs: [], presets: [], secrets: [] } : undefined;
     } catch {
       return undefined;
     }
   }
 
-  private summarize(yaml: string, out: { pipelines: { id: string; name: string; problems: { level: string; message: string }[] }[]; connectors: string[]; presets: string[]; secrets: DraftSummary["secrets"] }): DraftSummary {
+  private summarize(yaml: string, out: { pipelines: { id: string; name: string; problems: { level: string; message: string }[] }[]; connectors: string[]; programs?: DraftSummary["programs"]; presets: string[]; secrets: DraftSummary["secrets"] }): DraftSummary {
     const r = this.d.engine.registry;
     const doc = (parseYaml(yaml) ?? {}) as { connectors?: { id: string; name?: string; type: string }[]; pipelines?: { id: string; steps?: unknown[] }[] };
     const secrets = [...out.secrets];
@@ -688,6 +689,7 @@ export class Designer {
         warnings: p.problems.filter((x) => x.level !== "error").map((x) => x.message),
       })),
       connectors: connectors.map((x) => ({ id: x.id, name: x.name ?? x.id, type: x.type })),
+      programs: (out.programs ?? []).map(({ id, name, line }) => ({ id, name, line })),
       presets: out.presets,
       secrets,
     };
@@ -727,8 +729,6 @@ export class Designer {
   }
 }
 
-const SECRET_VALUES = new RegExp(SECRET_VALUE.source, "g");
-const scrubSecrets = (s: string) => s.replace(SECRET_VALUES, "[secret]");
 
 const CHAT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");

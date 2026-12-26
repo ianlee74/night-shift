@@ -12,9 +12,12 @@ Please don't test against other people's repositories, Slack workspaces or accou
 ## Supported versions
 
 Before the first release, only `main` is supported. After it, only the latest release. Updates reach
-installed copies through **Update Now**, which appears in the title bar when a newer version is available. Release installers
-aren't code-signed yet: download them only from this repository's Releases page or the project
-website, and report a download from anywhere else that claims to be Night Shift.
+installed copies through **Update Now**, which appears in the title bar when a newer version is available. A release installer
+is code-signed only if signing was set up when it was built (docs/RELEASING.md); its Properties say so
+under Digital Signatures. An unsigned copy checks an update only against the release feed it came from,
+so whoever can publish a release here can run code on every PC that updates. Download installers only
+from this repository's Releases page or the project website, and report a download from anywhere else
+that claims to be Night Shift.
 
 ## What Night Shift is
 
@@ -38,7 +41,29 @@ An AI Work step in agent mode runs a Claude Code session on the same PC, as you.
   the project marks read and write (`Edit(./**)` and `Edit(<folder>/**)`); the project's other
   folders are read only. The shell commands it may run are the project's **shell** list (`Bash(...)`
   rules), unless the step lists its own tools. Programs are started with argument arrays, never a shell.
+- **What it can read.** In a project with a workspace, Claude Code's file tools (Read, Glob, Grep)
+  are allowed only in the run's own folder, the project's folders, its repos' checkouts and the
+  skills it was given. Without one, a step with the Read tool can read any file you can. Every run is denied the
+  usual places for keys and sign-ins under your user folder (`~/.ssh`, `~/.aws`, GitHub CLI, npm,
+  browsers, Claude Code's and Codex's own…) and Night Shift's secrets, install token, database, logs, backups and
+  transcripts (`src/providers/agent-access.ts`). These are Claude Code permission rules: best effort
+  for Glob and Grep, and they don't bind a program that a shell command starts. So a run with a shell
+  command such as `npm test`, which runs code from the repo, can read whatever you can. Codex's sandbox limits changes
+  only: **a Codex run can read every file you can**, these included.
+- The built-in git rules (`git diff`, `log`, `show`, `add`, `commit`) come with denies for the options that write
+  a file, read one outside the repo or start a program (`--output`, `--no-index`, `--ext-diff`,
+  `--contents`). They don't cover everything: `git diff /dev/null <file>` reads a file with no
+  option. A run whose shell can only do named git commands doesn't run the repo's hooks or its file
+  system monitor, since an agent could edit those files and have git start them. One with any other
+  command could run code anyway, so the repo's hooks work there. Filters, diff drivers and signing programs
+  named in git's settings still run.
 - It never pushes. Pushing is the `git-push` action, which never forces (`src/core/git-workspace.ts`).
+- **Night Shift's own git commands don't run the repo's hooks** (`git` in `src/github/exec.ts`): committing
+  leftovers, merging and pushing run with `core.hooksPath` pointed at nothing and `core.fsmonitor` off,
+  because an agent can edit files that git would run, and those would run in Night Shift's process. They
+  also name the worktree's git folder themselves, so a `.git` file an agent replaced leads nowhere.
+  Hooks still run when the agent itself commits (above). The repo's shared `.git/config` is not checked:
+  an agent that can write to your checkout could name a program there (a filter or a credential helper).
 - Without a project workspace, the run's tools are whatever the step lists. The workspace boundary is
   how you narrow agents; use it for anything that handles text from outside.
 - An agent run is not a sandbox. It runs as your Windows user; the permission rules above are Claude
@@ -66,17 +91,29 @@ description above is Claude Code's, whose permission rules the project's workspa
 ### Credentials
 
 - Secrets (tokens, keys) are encrypted with Electron's `safeStorage` (DPAPI on Windows) in
-  `secrets.json` (`src/main/secrets.ts`). Only the main process decrypts them. They are never sent to
+  `secrets.json` (`src/main/secrets.ts`), with the previous copy, encrypted the same way, in
+  `secrets.json.bak`. A deleted secret is taken out of both. Only the main process decrypts them. They are never sent to
   the renderer, never logged and never returned by a command (`src/host/secrets.ts`).
 - **GitHub sign-in through `gh` acts as you.** What Night Shift writes there looks like your own
   activity, which is why trust decisions below rest on Night Shift's own records of what it wrote, not
   on the GitHub account alone. A token saved in Night Shift acts the same way.
 - **GitHub App sign-in** (`src/github/app-auth.ts`) acts as the app's own bot, with only the repos and
   permissions it is installed with, and short-lived installation tokens.
-- For the Claude Code provider, an API key is given to the AI child process only, as
-  `ANTHROPIC_API_KEY` for that run; one in Night Shift's own environment is removed from the child's.
-  A project's secret variables reach agent runs as environment variables and are replaced with
-  `[secret]` in setup output and transcripts.
+- An AI account's key is given to its own child process only (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`).
+  From Night Shift's own environment a child gets an allow-list (`src/providers/child-env.ts`): what
+  Windows, proxies, git, ssh, `gh` and build tools need, **including `GH_TOKEN` and `GITHUB_TOKEN` if
+  you set them**, which an agent with a shell command can use. Other keys and tokens stay out unless you name them in the
+  account's **Also pass these variables**.
+- A project's secret variables reach agent runs as environment variables. They are replaced with
+  `[secret]` in setup output, live views and transcripts, also escaped for JSON, URL-encoded, in base64 or
+  one line of a longer value. An agent that rewrites a value some other way isn't caught. Saved secrets (6 characters
+  or more) are replaced the same ways in everything the engine logs: step inputs and outputs, tool and AI calls,
+  errors, questions and the timeline (`scrub` in `src/core/store.ts`). What an approval will write is kept as it
+  is, so it can be sent. A project's variables can't
+  change which account or address an AI program uses.
+- The token of a run's MCP bridge is never on a command line, which other programs can read: Claude
+  Code gets it in a private file removed after the run, Codex in its environment, which it is told to keep from
+  the agent's commands.
 
 ### Untrusted input
 
@@ -106,12 +143,16 @@ public GitHub repos that is closed with the defaults:
    an OK at the time; an issue Night Shift opened from an untrusted item stays untrusted. A label by
    the same account that Night Shift has no record of is taken as yours with `gh` or a saved token,
    and as unknown (so not trusted) with a GitHub App. An OK is **Take it**, or any Ask me answered
-   for the item. These records are the item list and tool-call log; if retention ever prunes them,
-   the match fails closed for anything it can't find, except as stated for your own labels.
+   for the item. The record is a table of its own (`own_writes`) that retention never prunes. A write
+   is noted before it is sent, so one whose answer was lost still counts as Night Shift's. For writes
+   from before the table existed it was filled from the tool-call log; where that log had already been
+   cleared, any label or comment by Night Shift's sign-in on that item counts as Night Shift's, not
+   yours. An item by someone trusted whose text Night Shift changed from untrusted text isn't trusted
+   either.
 5. **Edits after the OK.** The item keeps the text it was taken with, and a later edit on GitHub adds
    a note to its timeline. On a public repo `get_issue` and `get_pr` for the item's own issue give
    that saved text (marked `editedSinceOk`) when its author can't write and it was edited after the
-   OK, unless someone who can write made the edit. If the issue leaves the search and comes back, it
+   OK, unless everyone who edited it since can write. Title changes count as edits. If the issue leaves the search and comes back, it
    is checked again as a new item.
 6. **What AI steps read on a public repo.** When a step runs for an item, `list_comments` leaves out
    comments by people who can't write (the item's author keeps what they wrote before the OK), and
@@ -147,43 +188,88 @@ What this does **not** cover, by design:
   on the same issue can pass as your answer too, unless it starts with an HTML comment.
 - Items from schedule triggers and from connections other than GitHub are stored unchecked, so a
   label Night Shift adds for them counts as clean.
-- Whether GitHub moves `lastEditedAt` for every kind of edit (a title rename, say) has not been
-  verified against the live API; where an edit time can't be read, a label counts as edited.
+- Title changes are read from GitHub's `renamed` events, since `lastEditedAt` may not move for them.
+  Where an edit time or the list of edits can't be read, the text counts as edited by a stranger.
+- **Checks and merges name a commit.** `merge_pr` and `approve_pr` with a `sha` refuse when the pull
+  request has moved on, and the merge itself carries the head it was checked at. An approval on Azure
+  DevOps can't: the vote is taken back if the head moved meanwhile.
+- **Text sent to Slack** keeps only the marks the connection's **Mentions that notify** allows: by default
+  a stranger's text can't ping a channel or a group, or hide where a link goes (`src/connectors/slack-text.ts`).
 - **Azure DevOps** has no trust gate. Its public projects are rare and it has no author association.
 - **Other connectors** (Slack, email, Freshdesk, web) stay "outside text is untrusted; AI steps only
   read". Their items aren't checked.
 - Issue templates must not apply a label that feeds a build pipeline: a label added by GitHub's own
   automation isn't from a person who can write.
 
+### Web addresses
+
+A page to read, a webhook, an MCP server's address and a sandboxed module's requests go through one helper (`src/core/outbound.ts`).
+It looks a name up, checks every address it has, and connects to the address it checked, again for each
+redirect. Addresses on this PC or a private network are refused (`src/core/private-address.ts`) unless you
+typed the address yourself (an MCP server, **Connect through**), turned on **Allow a local address**, or approved a module whose
+`package.json` names the host in full. A
+redirect to another site carries none of your headers or keys. The provider's own web search and fetch (Claude
+Code's) don't use it. A PC whose DNS answers with made-up private addresses (some VPNs and
+proxies do) can't read pages this way.
+
+### Imported files
+
+A pipeline or project file can be written by anyone, so importing one gives it nothing on its own
+(`src/core/project-export.ts`, `src/core/program-trust.ts`):
+
+- Its pipelines arrive stopped and Not reviewed.
+- A connection that starts a program (Script, or MCP by command) can't start it, not even to list its
+  tools, until you approve the exact command, arguments, folder and environment settings. The gateway
+  checks this for every caller (`src/core/gateway.ts`), and any change to them needs a new approval.
+  Typing a program into the connection's own settings is that approval.
+- A project file's own folders, checkouts and program paths are never used: the import asks for yours.
+  Its setup commands, agent shell commands, writable folders and environment settings are shown word
+  for word and left out unless you tick them.
+
 ### Plugins and modules
 
 - Folder-module functions run in a process of their own (`src/core/sandbox.ts`): Node's permission
   model limits files to the module's folder and its step's workspace plus what it declared and you
-  approved, with no child processes, workers or native addons. The network is taken away and replaced
-  with a `fetch` the app performs, only to the hosts the module declared. This is a strong guard for
+  approved, with no child processes, workers or native addons. That model covers neither the network,
+  SQLite nor signals, so every built-in outside a short list is disabled before the code loads, and
+  the app performs a `fetch` for it, only to the hosts the module declared (a wildcard never reaches
+  this PC or its network). A code Decide step's script runs in the same sandbox with less: no hosts,
+  and only its own file, which can't be on a network share. This is a strong guard for
   ordinary code, not a proof against code written to escape it: **a module you trust is still code
   you trust.** Check what a module declares before approving it.
+- What runs is a copy of the contents you trusted (`<home>/module-store`), checked against its hash each
+  time it loads, so a later change to the module's folder does nothing until you trust it.
+- A module that provides a connector or an AI provider runs inside the app with your full access. That
+  takes a second approval, asked once its code has been read in the sandbox.
 - Plugin skills (`src/core/plugins.ts`) are staged into a folder holding only the skills a step
-  picked: the plugin's hooks, MCP and LSP servers, agents and commands are left out, and a skill's
-  front matter loses `allowed-tools`, `hooks` and `model`, so a skill can't widen a step's permissions
-  or run commands as it loads. Agent runs with skills read only project and local Claude Code
-  settings, so plugins installed in your own Claude Code aren't loaded.
+  picked and the plugin's folders of scripts and references, by an allow-list: its hooks, MCP and LSP
+  servers, agents, commands and programs are left out, whatever the case of their names, and a skill
+  keeps only descriptive front matter (none if it can't be parsed), so a skill can't widen a step's permissions
+  or run commands as it loads. Agent runs and questions load no Claude Code settings files, yours or
+  a repo's, so plugins and hooks in your own Claude Code aren't loaded.
 
 ### The local pipe
 
 The command line and the AI bridge reach the running app over a named pipe made for your Windows
-user (`\\.\pipe\night-shift-<user>`; a socket file elsewhere), not over the network
-(`src/host/pipe.ts`, `src/shared/home.ts`).
+user (`\\.\pipe\night-shift-<user>-<random>`; a socket file elsewhere), not over the network
+(`src/host/pipe.ts`, `src/shared/home.ts`). The name is new at every start and kept in the `pipe` file
+in your Night Shift folder, so another account on the PC can't make a pipe by that name first and be
+sent the token.
 
 Headless mode (`Night Shift.exe --headless`, started by `ns run`) uses the same secret store and
 pipe and exposes nothing new; approvals are never automatic.
 
 - Every request carries the install token, 32 random bytes made once per home (`src/host/token.ts`),
-  kept in a file in your Night Shift folder (created readable by its owner only) and never printed or logged. It is compared in constant time.
+  kept in a file in your Night Shift folder and never printed or logged. At each start its Windows
+  permissions are set so that only you, Windows itself and administrators can read it. It is compared in constant time.
   Requests without it get `unauthorized` and nothing else.
 - An AI run's MCP bridge carries a per-run token (`src/core/bridge.ts`) opened for one run, as one
   step, over the connections that step may read or use, and revoked when the run ends or is stopped.
   It can list and call only those tools, and the gateway checks every call again.
+- The rest of the Night Shift folder (the database with your items' texts, transcripts, worktrees) has
+  the permissions of the folder it is in. Under your user folder that is normally you and
+  administrators; if you put it elsewhere with `NIGHT_SHIFT_HOME`, other accounts on the PC may be
+  able to read it.
 - Anyone who can run code as your Windows user can read the install token. The pipe is not a
   boundary against your own account.
 

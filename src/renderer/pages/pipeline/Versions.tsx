@@ -1,18 +1,18 @@
 import { useState } from "react";
 import { Err, Loading, Modal } from "../../components";
-import { call, useAction, useCall } from "../../lib";
+import { call, money, useAction, useCall, when } from "../../lib";
 import { lineDiff } from "../../../shared/diff";
 import type { CompareColumn, VersionRow } from "./types";
 
 const HOW: Record<string, string> = { save: "Saved", import: "Imported", bump: "Raised", restore: "Restored", run: "Started a run", migrated: "From before versions", describe: "Descriptions by AI", upgrade: "Upgraded" };
-const when = (t: number) => new Date(t).toLocaleString();
-const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
-const secs = (ms: number) => (ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`);
+/** Finer than ms(): versions are compared on it, so 61 s and 89 s must not read the same. */
+const secs = (v: number) => (v >= 60_000 ? `${(v / 60_000).toFixed(1)} min` : `${(v / 1000).toFixed(1)} s`);
 
 /** A pipeline's versions: raise, view, restore and compare. */
 export function Versions({ id, name, dirty, onClose }: { id: string; name: string; dirty: boolean; onClose(): void }) {
   const list = useCall<VersionRow[]>("pipeline.versions", { id }, ["config.changed"]);
   const act = useAction();
+  const restore = useAction();
   const [note, setNote] = useState("");
   const [view, setView] = useState<{ label: string; diff: { op: string; line: string }[] } | null>(null);
   const [confirm, setConfirm] = useState<VersionRow | null>(null);
@@ -22,10 +22,10 @@ export function Versions({ id, name, dirty, onClose }: { id: string; name: strin
   const rows = list.data ?? [];
   const cur = rows[0];
 
-  const show = async (v: VersionRow) => {
-    const [old, now] = await Promise.all([call<{ yaml: string }>("pipeline.version", { id, version: v.version }), call<{ yaml: string }>("pipeline.version", { id, version: cur!.version })]);
-    setView({ label: v.label, diff: lineDiff(old.yaml, now.yaml) });
-  };
+  const show = (v: VersionRow) =>
+    void act
+      .run(() => Promise.all([call<{ yaml: string }>("pipeline.version", { id, version: v.version }), call<{ yaml: string }>("pipeline.version", { id, version: cur!.version })]))
+      .then((r) => r && setView({ label: v.label, diff: lineDiff(r[0].yaml, r[1].yaml) }));
   const compare = () =>
     void act
       .run(() => call<{ columns: CompareColumn[] }>("pipeline.compare", { id, ...(by ? { by } : {}), ...(!by && ticked.length ? { versions: ticked } : {}) }))
@@ -36,7 +36,7 @@ export function Versions({ id, name, dirty, onClose }: { id: string; name: strin
     <Modal title={`${name}: versions`} onClose={onClose} wide>
       <div data-testid="versions">
         {!list.data ? (
-          <Loading />
+          list.error ? <Err error={list.error} /> : <Loading />
         ) : (
           <>
             <p data-testid="versions-current">
@@ -73,16 +73,16 @@ export function Versions({ id, name, dirty, onClose }: { id: string; name: strin
                     <td>
                       {v.label} {v.current && <span className="dim small">current</span>}
                     </td>
-                    <td>{when(v.at)}</td>
+                    <td title={new Date(v.at).toLocaleString()}>{when(v.at)}</td>
                     <td>{HOW[v.source] ?? v.source}</td>
                     <td>{v.note}</td>
                     <td>{v.items}</td>
                     <td>
-                      <button className="ghost" onClick={() => void show(v)}>
+                      <button className="ghost" disabled={act.busy} onClick={() => show(v)}>
                         View
                       </button>
                       {!v.current && (
-                        <button className="ghost" disabled={dirty} title={dirty ? "Save or discard your changes first" : ""} onClick={() => setConfirm(v)}>
+                        <button className="ghost" disabled={dirty} title={dirty ? "Save or discard your changes first" : ""} onClick={() => (restore.setError(null), setConfirm(v))}>
                           Restore…
                         </button>
                       )}
@@ -123,15 +123,23 @@ export function Versions({ id, name, dirty, onClose }: { id: string; name: strin
         {confirm && (
           <Modal title={`Restore ${confirm.label}?`} onClose={() => setConfirm(null)}>
             <p>Saves version {confirm.label}'s settings as a new build. Items already running keep the version they started with.</p>
+            <Err error={restore.error} />
             <div className="row">
               <span className="grow" />
+              <button onClick={() => setConfirm(null)}>Cancel</button>
               <button
                 className="primary"
-                disabled={act.busy}
+                disabled={restore.busy}
                 onClick={() =>
-                  void act
-                    .run(() => call<{ label: string; stopped: boolean }>("pipeline.restore", { id, version: confirm.version }), (r) => (r.stopped ? `Restored as ${r.label}. It has problems to fix, so it was stopped.` : `Restored as ${r.label}.`))
-                    .then(() => (setConfirm(null), void list.reload()))
+                  void restore
+                    .run(() => call<{ label: string; stopped: boolean }>("pipeline.restore", { id, version: confirm.version }))
+                    .then((r) => {
+                      if (!r) return;
+                      act.setError(null);
+                      act.setDone(r.stopped ? `Restored as ${r.label}. It has problems to fix, so it was stopped.` : `Restored as ${r.label}.`);
+                      setConfirm(null);
+                      void list.reload();
+                    })
                 }
                 data-testid="confirm-restore"
               >
@@ -152,9 +160,9 @@ function CompareTable({ columns }: { columns: CompareColumn[] }) {
     ["Done", (c) => String(c.items.done)],
     ["Failed", (c) => String(c.items.failed)],
     ["Success rate", (c) => `${Math.round((c.items.successRate ?? 0) * 100)}%`],
-    ["Cost per item (average)", (c) => usd(c.items.avgUsd)],
-    ["Cost per item (p90)", (c) => usd(c.items.p90Usd)],
-    ["Cost (total)", (c) => usd(c.items.totalUsd)],
+    ["Cost per item (average)", (c) => money(c.items.avgUsd)],
+    ["Cost per item (p90)", (c) => money(c.items.p90Usd)],
+    ["Cost (total)", (c) => money(c.items.totalUsd)],
     ["Run time per item (average)", (c) => secs(c.items.avgRunMs)],
     ["Run time per item (p90)", (c) => secs(c.items.p90RunMs)],
     ["Wall time (average)", (c) => secs(c.items.avgWallMs)],
@@ -186,7 +194,7 @@ function CompareTable({ columns }: { columns: CompareColumn[] }) {
             <td>Step {s}: runs · avg time · avg cost · errors</td>
             {columns.map((c) => {
               const x = c.steps[s];
-              return <td key={c.key}>{x ? `${x.runs} · ${secs(x.avgMs)} · ${usd(x.avgUsd)} · ${x.errors}` : "—"}</td>;
+              return <td key={c.key}>{x ? `${x.runs} · ${secs(x.avgMs)} · ${money(x.avgUsd)} · ${x.errors}` : "—"}</td>;
             })}
           </tr>
         ))}

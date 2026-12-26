@@ -1,5 +1,5 @@
 import { defineProvider, type Capability, type ModelInfo, type Usage } from "../sdk/index.js";
-import { callJson } from "./http.js";
+import { billed, callJson } from "./http.js";
 
 /**
  * OpenAI by API key: structured answers through the Responses API (`text.format` json_schema),
@@ -92,10 +92,11 @@ export default defineProvider({
         },
       });
 
+    /** Input tokens include the cached ones, which have their own price. */
     const usage = (u: any): Usage | undefined =>
       u
         ? {
-            inputTokens: u.input_tokens,
+            inputTokens: typeof u.input_tokens === "number" ? Math.max(0, u.input_tokens - (u.input_tokens_details?.cached_tokens ?? 0)) : undefined,
             outputTokens: u.output_tokens,
             cacheReadTokens: u.input_tokens_details?.cached_tokens,
           }
@@ -111,22 +112,24 @@ export default defineProvider({
           input: [...(req.system ? [{ role: "system", content: req.system }] : []), { role: "user", content: req.prompt }],
           text: { format: { type: "json_schema", name: "answer", schema, strict: strictable(schema) } },
         }, req.signal);
+        // Whatever comes of it from here, the call was made: a failure says what it used.
+        const failed = (why: string) => billed(new Error(why), { ...usage(r?.usage), costSource: "price" }, r?.model ?? model);
         let text = typeof r?.output_text === "string" ? r.output_text : "";
         if (!text) {
           for (const item of r?.output ?? []) {
             if (item?.type !== "message") continue;
             for (const c of item.content ?? []) {
-              if (c?.type === "refusal") throw new Error(`${ctx.name} refused: ${c.refusal ?? "no reason given"}`);
+              if (c?.type === "refusal") throw failed(`${ctx.name} refused: ${c.refusal ?? "no reason given"}`);
               if (c?.type === "output_text") text += c.text ?? "";
             }
           }
         }
-        if (!text) throw new Error(`${ctx.name} gave no answer${r?.status && r.status !== "completed" ? ` (status ${r.status})` : ""}`);
+        if (!text) throw failed(`${ctx.name} gave no answer${r?.status && r.status !== "completed" ? ` (status ${r.status})` : ""}`);
         let value: unknown;
         try {
           value = JSON.parse(text);
         } catch {
-          throw new Error(`${ctx.name}'s answer wasn't JSON`);
+          throw failed(`${ctx.name}'s answer wasn't JSON`);
         }
         return { value, model: r.model ?? model, usage: { ...usage(r.usage), costSource: "price" } };
       },
@@ -144,7 +147,7 @@ export default defineProvider({
           output_format: format,
         });
         const images = (r?.data ?? []).filter((d: any) => typeof d?.b64_json === "string").map((d: any) => ({ base64: d.b64_json as string, mime: `image/${format}` }));
-        if (!images.length) throw new Error(`${ctx.name} returned no image`);
+        if (!images.length) throw billed(new Error(`${ctx.name} returned no image`), { ...usage(r?.usage), costSource: "price" }, model);
         return { images, model, usage: { ...usage(r.usage), images: images.length, costSource: "price" } };
       },
 

@@ -1,10 +1,11 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Notification, screen, shell, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Notification, screen, session, shell, utilityProcess, type UtilityProcess } from "electron";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { files } from "../shared/home.js";
-import { opensInApp } from "../shared/links.js";
+import { HostRestarts } from "./host-restarts.js";
+import { isRemotePath, opensInApp } from "../shared/links.js";
 import type { CallResult, HostMessage, HostRequest } from "../shared/protocol.js";
 import { Attention } from "./attention.js";
 import { moveHome } from "./home-move.js";
@@ -43,13 +44,15 @@ let host: UtilityProcess | null = null;
 let quitting = false;
 let nextId = 1;
 const pending = new Map<number, (r: CallResult) => void>();
-const secrets = new SecretFile(files.secrets(home));
+const secrets = new SecretFile(files.secrets(home), (m) => console.error(`[secrets] ${m}`));
 /** Started by the login item: open minimized. */
 const { headless, hidden } = parseMode(process.argv);
 /** The session focus (`ns run --only`), kept here so a restarted host gets it back. Ends when Main quits. */
 let focus: string[] | null = null;
 /** Set once the owner has agreed to quit (or nothing was running). */
 let closeConfirmed = false;
+/** What the window holds that isn't saved, as it names it. */
+let unsaved: string[] = [];
 const notices = new Set<Notification>();
 const attention = new Attention((on) => win?.flashFrame(on), () => !!win?.isFocused());
 
@@ -61,7 +64,7 @@ async function desktopRequest(m: Extract<HostMessage, { type: "desktop" }>): Pro
     if (m.op === "open.path") {
       // Checked again here: a folder, or a document type that exists. Never a program.
       const p = (m.args as { path?: unknown } | undefined)?.path;
-      if (typeof p !== "string" || !p || !path.isAbsolute(p)) throw new Error("Not an absolute path");
+      if (typeof p !== "string" || !p || !path.isAbsolute(p) || isRemotePath(p)) throw new Error("Not an absolute path");
       const st = fs.statSync(p);
       if (!st.isDirectory() && !(st.isFile() && opensInApp(p))) throw new Error("That type isn't opened from here");
       const err = await shell.openPath(p);
@@ -129,7 +132,7 @@ function notify(m: Extract<HostMessage, { type: "notify" }>) {
   n.on("click", () => {
     forget();
     showWindow();
-    win?.webContents.send("ns:topic", "app.navigate", { page: m.page });
+    win?.webContents.send("ns:topic", "app.navigate", { page: m.page, ...(m.work ? { work: m.work } : {}) });
   });
   n.on("close", forget);
   n.show();
@@ -164,7 +167,37 @@ async function secretRequest(m: Extract<HostMessage, { type: "secret" }>): Promi
   }
 }
 
+const restarts = new HostRestarts();
+/** Why the engine couldn't start, in its own words. */
+let hostProblem: string | null = null;
+
+/** The engine keeps stopping: say why, and let the owner choose. */
+async function engineGaveUp() {
+  const why = hostProblem ?? "It stops soon after it starts.";
+  if (headless) {
+    process.stderr.write(`${why}\n`);
+    return app.exit(1);
+  }
+  const opts = {
+    type: "error" as const,
+    buttons: ["Try again", "Open the logs folder", "Quit"],
+    defaultId: 0,
+    cancelId: 2,
+    title: "Night Shift",
+    message: "Night Shift's engine can't start.",
+    detail: `${why}\n\nNothing runs until it does. The logs folder has the details (host.log). If the database is damaged, the user guide says how to put a backup back.`,
+  };
+  const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+  if (quitting) return;
+  if (response === 2) return app.quit();
+  if (response === 1) await shell.openPath(files.logs(home));
+  restarts.reset();
+  startHost();
+}
+
 function startHost() {
+  const startedAt = Date.now();
+  hostProblem = null;
   host = utilityProcess.fork(path.join(here, "host.js"), [], {
     serviceName: "Night Shift engine",
     stdio: "pipe",
@@ -201,7 +234,10 @@ function startHost() {
         process.stderr.write(`${m.message}\n`);
         quitting = true;
         app.exit(1);
-      } else console.error(m.message);
+      } else {
+        hostProblem = m.message;
+        console.error(m.message);
+      }
     } else if (m.type === "quit") {
       app.quit();
     } else if (m.type === "ready") {
@@ -215,8 +251,10 @@ function startHost() {
       done({ ok: false, error: { code: "failed", message: "The engine stopped." } });
     }
     if (!quitting) {
-      console.error(`engine exited (${code}); restarting`);
-      setTimeout(startHost, 1000);
+      const wait = restarts.next(Date.now() - startedAt);
+      console.error(`engine exited (${code}); ${wait === null ? "not restarting" : `restarting in ${wait / 1000}s`}`);
+      if (wait === null) void engineGaveUp();
+      else setTimeout(() => !quitting && !host && startHost(), wait);
     }
   });
 }
@@ -228,6 +266,13 @@ function callHost(cmd: string, args: unknown): Promise<CallResult> {
     pending.set(id, resolve);
     host!.postMessage({ type: "call", id, cmd, args, origin: "ui" } satisfies HostRequest);
   });
+}
+
+/** The page may copy text; nothing else a web page can ask for (camera, location, reading the clipboard) is used. */
+function limitPermissions() {
+  const allowed = (p: string) => p === "clipboard-sanitized-write";
+  session.defaultSession.setPermissionRequestHandler((_w, p, done) => done(allowed(p)));
+  session.defaultSession.setPermissionCheckHandler((_w, p) => allowed(p));
 }
 
 function createWindow() {
@@ -278,8 +323,12 @@ function createWindow() {
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   if (dev && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void win.loadFile(path.join(here, "../renderer/index.html"));
+  // A page that's gone or loading again holds nothing; it says so itself once it does.
+  win.webContents.on("did-start-loading", () => (unsaved = []));
+  win.webContents.on("render-process-gone", () => (unsaved = []));
   win.on("closed", () => {
     win = null;
+    unsaved = [];
   });
 }
 
@@ -339,6 +388,18 @@ function windowReady(): Promise<BrowserWindow | null> {
   });
 }
 
+/** What closing or restarting would lose or stop, for its dialog: unsaved changes first, then running steps. */
+function lossOf(running: { title: string; stage: string }[], stops: string) {
+  const NL = "\n";
+  const steps = running.length === 1 ? "1 step is running." : `${running.length} steps are running.`;
+  const lost = unsaved.length ? `Not saved, and lost if you go on:${NL}${unsaved.slice(0, 6).map((x) => `• ${x}`).join(NL)}${unsaved.length > 6 ? `${NL}…and ${unsaved.length - 6} more` : ""}` : "";
+  const work = running.length ? `${stops} An action that may have changed something asks you first.${NL}${NL}${runningList(running).list}` : "";
+  return {
+    message: [unsaved.length ? "You have unsaved changes." : "", running.length ? steps : ""].filter(Boolean).join(" "),
+    detail: [lost, work].filter(Boolean).join(`${NL}${NL}`),
+  };
+}
+
 /**
  * Close means quit. When steps are running, ask first: they stop now and pick up again on the next
  * start (a resumed session where there is one). An action that may have changed something asks
@@ -346,16 +407,14 @@ function windowReady(): Promise<BrowserWindow | null> {
  */
 async function confirmClose(w: BrowserWindow) {
   const running = await runningSteps();
-  if (running.length) {
-    const { list, NL } = runningList(running);
+  if (running.length || unsaved.length) {
     const { response } = await dialog.showMessageBox(w, {
       type: "warning",
-      buttons: ["Quit", "Keep running"],
+      buttons: ["Quit", running.length ? "Keep running" : "Cancel"],
       defaultId: 1,
       cancelId: 1,
       title: "Quit Night Shift?",
-      message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
-      detail: `Closing Night Shift stops all work. Running steps pick up again the next time it starts. An action that may have changed something asks you first.${NL}${NL}${list}`,
+      ...lossOf(running, "Closing Night Shift stops all work. Running steps pick up again the next time it starts."),
     });
     if (response !== 0) return;
   }
@@ -376,6 +435,10 @@ app.whenReady().then(() => {
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return null;
     return windowControl(win, op);
   });
+  ipcMain.handle("ns:unsaved", (e, labels: unknown) => {
+    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return;
+    unsaved = Array.isArray(labels) ? labels.filter((x) => typeof x === "string").map((x) => x.slice(0, 200)) : [];
+  });
   ipcMain.handle("ns:update", (e, op: unknown) => {
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return null;
     if (op === "state") return updates?.state() ?? { phase: "none" };
@@ -395,20 +458,20 @@ app.whenReady().then(() => {
   startHost();
   // Headless: no window and no updater (its confirm is a dialog, and an unattended engine must not restart itself).
   if (headless) return;
+  limitPermissions();
   createWindow();
   updates = startUpdater({
-    idle: async () => (await runningSteps()).length === 0,
+    idle: async () => !unsaved.length && (await runningSteps()).length === 0,
+    unsaved: () => unsaved.length > 0,
     running: runningSteps,
     confirm: async (running) => {
-      const { list, NL } = runningList(running);
       const opts = {
         type: "warning" as const,
         buttons: ["Update now", "Later"],
         defaultId: 1,
         cancelId: 1,
         title: "Update Night Shift?",
-        message: running.length === 1 ? "1 step is running." : `${running.length} steps are running.`,
-        detail: `Updating restarts Night Shift and stops all work. Running steps pick up again after the restart. An action that may have changed something asks you first.${NL}${NL}${list}`,
+        ...lossOf(running, "Updating restarts Night Shift and stops all work. Running steps pick up again after the restart."),
       };
       const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
       return response === 0;
@@ -420,8 +483,12 @@ app.whenReady().then(() => {
     beforeInstall: () => {
       closeConfirmed = true;
     },
+    // The installer ends the app by force soon after it starts, so the engine stops first.
+    stopEngine: stopHost,
     installFailed: () => {
       closeConfirmed = false;
+      quitting = false;
+      if (!host) startHost();
     },
     enabled: async () => {
       const r = await callHost("update.settings", {});
@@ -475,13 +542,41 @@ app.on("window-all-closed", () => {
   if (!headless) app.quit();
 });
 
-app.on("before-quit", () => {
-  updates?.beforeQuit();
+/** The longest the engine gets to stop its steps and close its database. */
+const STOP_MS = 4000;
+
+/** Stops the engine and waits until it has: a write that's under way gets its answer recorded, and the database is closed. */
+function stopHost(): Promise<void> {
+  const h = host;
   quitting = true;
-  if (win && !win.isDestroyed()) saveWindowState(files.windowState(home), currentState(win));
-  if (host) {
-    host.postMessage({ type: "shutdown" } satisfies HostRequest);
-    const h = host;
-    setTimeout(() => h.kill(), 2000).unref();
-  }
+  if (!h) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      h.kill();
+      resolve();
+    }, STOP_MS);
+    h.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    h.postMessage({ type: "shutdown" } satisfies HostRequest);
+  });
+}
+
+/** Set once everything that must happen before the app ends has. */
+let mayQuit = false;
+let ending: Promise<void> | null = null;
+
+app.on("before-quit", (e) => {
+  if (mayQuit) return;
+  // The quit waits: Electron ends the engine with the app, in the middle of whatever it's doing.
+  e.preventDefault();
+  ending ??= (async () => {
+    if (win && !win.isDestroyed()) saveWindowState(files.windowState(home), currentState(win));
+    // Asks the engine, so before it stops.
+    await Promise.race([updates?.beforeQuit(), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
+    await stopHost();
+    mayQuit = true;
+    app.quit();
+  })();
 });

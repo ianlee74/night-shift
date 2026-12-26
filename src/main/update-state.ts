@@ -4,6 +4,8 @@ import type { CheckResult, UpdateNowResult, UpdateState } from "../shared/update
 /** The part of electron-updater's `autoUpdater` the controller uses (injected, so tests need no Electron). */
 export interface UpdaterLike {
   autoDownload: boolean;
+  /** Whether a downloaded update installs when the app quits. */
+  autoInstallOnAppQuit?: boolean;
   checkForUpdates(): Promise<unknown>;
   downloadUpdate(): Promise<unknown>;
   quitAndInstall(silent: boolean, runAfter: boolean): void;
@@ -28,12 +30,16 @@ export interface UpdateDeps {
   running(): Promise<RunningStep[]>;
   /** Ask whether to update while these steps run. */
   confirm(running: RunningStep[]): Promise<boolean>;
+  /** Whether the window holds changes that aren't saved: then Update now asks too. */
+  unsaved?(): boolean;
   publish(state: UpdateState): void;
   log(m: string): void;
   /** Saves a copy of the database before an update installs; returns the file's path. May throw. */
   backup(): string;
   /** Called just before the installer starts, so nothing can cancel the quit. */
   beforeInstall(): void;
+  /** Stops the engine, after which nothing runs any more. */
+  stopEngine?(): Promise<void>;
   /** Called when the installer didn't start. */
   installFailed?(): void;
 }
@@ -227,7 +233,7 @@ export class UpdateController {
     const s = this.s;
     if (s.phase === "none" || s.phase === "installing" || (s.phase === "downloading" && s.installAfter)) return this.s;
     const running = await this.d.running();
-    if (running.length && !(await this.d.confirm(running))) return this.s;
+    if ((running.length || this.d.unsaved?.()) && !(await this.d.confirm(running))) return this.s;
     this.installConfirmed();
     return this.s;
   }
@@ -278,9 +284,17 @@ export class UpdateController {
     }
   }
 
-  /** Called when Night Shift is about to quit: a downloaded update installs on quit, so back up first. */
-  beforeQuit() {
+  /**
+   * Called when Night Shift is about to quit. A downloaded update installs then, so the database is
+   * copied first; with Update automatically off it doesn't, unless the owner had said to install it.
+   */
+  async beforeQuit() {
     const s = this.s;
+    if (s.phase === "ready") {
+      const on = (await this.d.enabled().catch(() => null)) !== false;
+      this.u.autoInstallOnAppQuit = on;
+      if (!on) return this.d.log(`update ${s.version} not installed: Update automatically is off`);
+    }
     if (this.backedUp) return;
     if (s.phase === "ready" || (s.phase === "error" && s.downloaded)) this.takeBackup();
   }
@@ -290,10 +304,15 @@ export class UpdateController {
     if (!this.backedUp) this.takeBackup();
     this.d.beforeInstall();
     this.set({ phase: "installing", version });
-    try {
-      this.u.quitAndInstall(true, true);
-    } catch (e) {
-      this.onError(e);
-    }
+    const install = () => {
+      try {
+        this.u.quitAndInstall(true, true);
+      } catch (e) {
+        this.onError(e);
+      }
+    };
+    const stopped = this.d.stopEngine?.();
+    if (stopped) void stopped.catch(() => {}).then(install);
+    else install();
   }
 }

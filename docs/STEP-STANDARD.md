@@ -10,8 +10,8 @@ It is enforced in three places:
   so it can't drift, and a new kind or function doesn't compile until it has a row.
 - `test/step-standard.test.ts` fails when the tables below and that file disagree, or when a kind,
   function or rule is missing here.
-- `test/join-failure.test.ts` runs the rules on a real engine, and `test/lost-answers.test.ts` those for
-  a call nobody saw the end of.
+- `test/join-failure.test.ts` and `test/engine-safety.test.ts` run the rules on a real engine, and
+  `test/lost-answers.test.ts` those for a call nobody saw the end of.
 
 ## The rules
 
@@ -42,6 +42,8 @@ wait, use no retry, and go on by themselves. Every step now does the same.
 - An address nobody knows (`ENOTFOUND`) is an outage only for a connection that has worked since its
   settings were last saved. Otherwise it's probably mistyped, so it gets the ordinary retries and the
   message says to check the address.
+- A schedule whose service can't be reached at its time is tried again after a minute, then less often,
+  up to every 15 minutes, until it can. Its time counts as used only together with the items it makes.
 
 ### 3. Never do a write twice by accident
 
@@ -50,7 +52,7 @@ wait, use no retry, and go on by themselves. Every step now does the same.
 - A write that leaves the same thing behind however often it runs says `repeatable: true` on its
   tool, and is tried again.
 - Once a write is done, nothing after it (saving fields, rules) may cause a retry of it.
-- A module function wraps each write in `ctx.once`.
+- A module function wraps each write in `ctx.once` (`per: "visit"` for one it makes each time round a loop).
 - A question or answer posted on its source carries a mark of its own, and after a post with no answer
   that mark is looked for before it's posted again (`findReply`).
 
@@ -72,6 +74,7 @@ wait, use no retry, and go on by themselves. Every step now does the same.
 
 - It takes the abort signal and passes it to whatever it waits on: AI questions, processes, sandboxed
   functions, and a connector's reads (`callSignal` in `src/core/call-signal.ts`; `ctx.signal` in a module).
+- An item isn't moved on by hand (Retry from) while one of its steps runs: that step's write could be done twice.
 - **A write that's under way is never cut off**, since nobody could then say whether it happened. It
   runs to its own time limit, and a stopped step starts no more of them.
 - A call that several callers share (a sign-in, a shared check) isn't ended by one of them stopping.
@@ -105,7 +108,8 @@ wait, use no retry, and go on by themselves. Every step now does the same.
 ### 10. Everything is logged
 
 - What went in, each tool call and AI call, what came out and the error are on the step's run, with
-  secrets scrubbed.
+  secrets scrubbed: every value Night Shift has read or saved as a secret, also where it's escaped or encoded
+  (`scrub`, which the store runs on what it logs). A step never has to do it itself.
 
 ### 11. Cancel can undo it
 
@@ -116,7 +120,16 @@ wait, use no retry, and go on by themselves. Every step now does the same.
   - A write that opens something or returns the one already there gives `creates.key` and `created_at`: one
     made while an unseen try ran (within 10 minutes) is this item's own.
   - A push notes what it's about to push: a remote branch at exactly that commit is this item's own.
-- What an action makes never comes back as new work for the same pipeline.
+- What an action makes never comes back as new work for the same pipeline. So a connector's write tool
+  that leaves something new, or gives a file another path, says `creates`; one that makes nothing a trigger
+  could take in is listed, with the reason, in `test/step-standard.test.ts`.
+- An undo never destroys what someone did since: it checks that the thing is as the step left it, or keeps
+  a copy of what it replaces. (The Folder connection does both; a branch a push made, and one Close the pull
+  requests deletes, goes only while it's at the commit the step knows.)
+- A cancel that Night Shift's stop cut off carries on at the next start: the undo, then the When cancelled
+  steps, then taking it in again. An undo is run again; a When cancelled step that was running is not, and
+  the timeline says it may have happened.
+- A write you approve in Needs you is recorded, and undone, like one a step makes.
 
 ### 12. The least it needs
 

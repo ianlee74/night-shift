@@ -80,7 +80,7 @@ const cfg = (extra: Record<string, unknown> = {}) => ({
 
 /** One item on a version, finished, with a step run per `steps` entry. */
 function item(s: ReturnType<typeof setup>, version: number, o: { ref?: string; stage?: string; runs?: { step: string; status?: string; attempt?: number; ms?: number; cost?: number; error?: string; branch?: number; at?: number }[]; via?: string[] } = {}) {
-  const id = s.e.runs.createItem({ pipeline: "inbox", version, trigger: "t", connector: "c", ref: o.ref ?? `r${Math.random()}`, title: "x", fields: {}, first: [] });
+  const id = s.e.runs.createItem({ pipeline: "inbox", version, trigger: "t", connector: "c", ref: o.ref ?? `r${Math.random()}`, title: "x", fields: {}, first: [], test: o.ref?.startsWith("test-") });
   s.db.prepare("UPDATE work SET stage = ? WHERE id = ?").run(o.stage ?? "done", id);
   const ids: number[] = [];
   for (const r of o.runs ?? []) {

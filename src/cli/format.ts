@@ -6,6 +6,20 @@ export function dur(sec: number): string {
   return [h && `${h}h`, m && `${m}m`, (!h && x) || (!h && !m) ? `${x}s` : ""].filter(Boolean).join(" ");
 }
 
+/** Escape codes and other control characters (all but a new line and a tab), and marks that turn text around. */
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
+
+/**
+ * An answer with those taken out of every text in it, for showing in a terminal. A title comes from
+ * outside: with an escape code in it, it could clear the screen, rename the window or fake a line.
+ */
+export function plain<T>(v: T): T {
+  if (typeof v === "string") return v.replace(/\r\n/g, "\n").replace(CONTROL, " ") as T;
+  if (Array.isArray(v)) return v.map(plain) as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), plain(x)])) as T;
+  return v;
+}
+
 export function table(rows: Record<string, unknown>[], cols: string[]): string {
   if (!rows.length) return "(none)";
   const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v)).replace(/\s+/g, " ").slice(0, 70);

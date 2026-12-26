@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Err, Field, SchemaForm } from "../../../components";
+import { Err, Field, FormProblems, SchemaForm, useFormProblems } from "../../../components";
 import { unwrap } from "../../../../shared/form";
 import { call, cls, useNav } from "../../../lib";
 import { AdoWorkItemTypes, freeId, type ModuleType } from "../shared";
@@ -47,6 +47,7 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
   const [error, setError] = useState<string | null>(null);
   // Bumped after each save, so the work item type list is read again (e.g. with a token fixed on step 2).
   const [savedCount, setSavedCount] = useState(0);
+  const problems = useFormProblems();
   const step: StepDef | undefined = def.steps[at];
   const title = `${existing ? "Set up" : "Add"} ${type.title}`;
 
@@ -83,6 +84,8 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
 
   async function next() {
     setError(null);
+    // A JSON box that doesn't parse would be saved as it was before.
+    if (problems.list.length) return setError("Fix the setting that isn't valid JSON to go on.");
     if (step) {
       const sofar = def.steps.slice(0, at + 1);
       const miss = missing(schema, config, sofar.flatMap((s) => [...(s.fields ?? []), ...(s.more ?? [])].map(fieldKey)));
@@ -144,7 +147,7 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
   );
 
   const stepFields = (s: StepDef) => (
-    <>
+    <FormProblems.Provider value={problems.report}>
       {/* A type with no form of its own (a folder module that describes nothing) is edited as JSON. */}
       {!schema?.properties && s.id === "settings" ? <SchemaForm schema={type.schema} value={config} onChange={change} /> : fields(s.fields, s.drawn)}
       {s.custom === "github-app" && config.token === "app" && (
@@ -156,7 +159,7 @@ export function ConnectorWizard({ type, existing, taken, onClose, onDone }: { ty
           {fields(s.more, s.drawn)}
         </details>
       )}
-    </>
+    </FormProblems.Provider>
   );
 
   return (
@@ -288,7 +291,9 @@ function TestStep({ id, note }: { id: string; note: string }) {
           </button>
         )}
       </div>
-      {sent && <p className={sent.ok ? "ok-text" : "bad"}>{sent.text}</p>}
+      <p role="status" className={sent?.ok ? "ok-text" : "bad"}>
+        {sent?.text}
+      </p>
     </>
   );
 }

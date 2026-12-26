@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Err, Tabs } from "../components";
 import { useCall, useNav, useProject } from "../lib";
+import { leaving } from "../unsaved";
 import { Log } from "./projects/Log";
 import { Summary } from "./projects/Summary";
-import { ProjectCards, ProjectSettings, type Project } from "./settings/Projects";
+import { ProjectCards } from "./settings/ProjectCards";
+import type { Project } from "./settings/project-model";
+import { ProjectSettings } from "./settings/Projects";
 import "./settings/settings.css";
 import "./projects/projects.css";
 
@@ -40,15 +43,17 @@ export function Projects() {
         paused={status.data?.pausedProjects ?? []}
         current={current?.id}
         startAdding={nav.params.add === "1"}
-        onPick={setPicked}
-        onMade={(id) => {
-          setPicked(id);
-          setTab("settings");
-        }}
+        onPick={(id) => id !== current?.id && leaving(() => setPicked(id))}
+        onMade={(id) =>
+          leaving(() => {
+            setPicked(id);
+            setTab("settings");
+          })
+        }
       />
       {current ? (
         <>
-          <Tabs tabs={TABS} value={tab} onChange={(v) => setTab(v as Tab)} />
+          <Tabs tabs={TABS} value={tab} onChange={(v) => leaving(() => setTab(v as Tab))} label={current.name} />
           {tab === "summary" && <Summary key={current.id} id={current.id} />}
           {tab === "log" && <Log key={current.id} id={current.id} />}
           {tab === "settings" && <ProjectSettings key={current.id} p={current} onRemoved={() => setPicked(null)} />}

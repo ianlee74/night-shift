@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { BUILTINS } from "../src/builtin/index.js";
-import folder from "../src/connectors/folder.js";
+import folder, { FolderFs, folderTools, inside } from "../src/connectors/folder.js";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets } from "../src/core/gateway.js";
 import { Registry } from "../src/core/modules.js";
@@ -55,6 +55,9 @@ async function open(config: Record<string, unknown>, changed?: () => void): Prom
   cleanup.push(() => impl.close?.());
   return impl;
 }
+
+/** A call's input as the gateway hands it over: with only what the tool declares. */
+const declared = (tool: string, input: unknown) => folderTools().find((t) => t.name === tool)!.input!(z).parse(input);
 
 /** Back-dates a file so it counts as settled. */
 function settle(file: string) {
@@ -144,6 +147,83 @@ describe("Folder connector", () => {
     await run(d);
     expect(fs.readFileSync(path.join(dir, "a.md"), "utf8")).toBe("original");
     await expect(f.call("restore", { backup: "../outside", path: "a.md" })).rejects.toThrow(/trash/);
+  });
+
+  it("undoing leaves a file alone when someone has changed it since, and keeps a copy of what it replaces", async () => {
+    const dir = tmp("ns-folder-");
+    const f = await open({ dir, watch: false });
+    const work = { workId: 1 };
+    const text = (rel: string) => (fs.existsSync(path.join(dir, rel)) ? fs.readFileSync(path.join(dir, rel), "utf8") : null);
+    const undo = async (r: any) => {
+      for (const h of [...(Array.isArray(r.undo) ? r.undo : [r.undo])].reverse()) await f.call(h.tool, declared(h.tool, h.input), work);
+    };
+    put(dir, "a.md", "v1");
+    const one = await f.call("append", { path: "a.md", content: "+1" }, work);
+    const two = await f.call("append", { path: "a.md", content: "+2" }, work);
+    // Two changes by the same work undo one after the other; running one again does nothing.
+    await undo(two);
+    await undo(two);
+    expect(text("a.md")).toBe("v1+1");
+    await undo(one);
+    expect(text("a.md")).toBe("v1");
+
+    const again = await f.call("write", { path: "a.md", content: "v2" }, work);
+    put(dir, "a.md", "the owner's");
+    await expect(undo(again)).rejects.toThrow(/a\.md has been changed since/);
+    expect(text("a.md")).toBe("the owner's");
+
+    const made = await f.call("write", { path: "new.md", content: "x" }, work);
+    put(dir, "new.md", "x and more");
+    await expect(undo(made)).rejects.toThrow(/changed since/);
+    expect(text("new.md")).toBe("x and more");
+    fs.rmSync(path.join(dir, "new.md"));
+    await undo(made);
+
+    const gone = await f.call("delete", { path: "a.md" }, work);
+    put(dir, "a.md", "a new one");
+    await expect(undo(gone)).rejects.toThrow(/there again/);
+
+    put(dir, "b.md", "b");
+    const copied = await f.call("copy", { from: "a.md", to: "b.md", overwrite: true }, work);
+    put(dir, "b.md", "edited");
+    await expect(undo(copied)).rejects.toThrow(/changed since/);
+    expect(text("b.md")).toBe("edited");
+
+    // An undo noted before files were checked still works, and what it replaces is kept.
+    const { expect: _, ...old } = (again as any).undo.input;
+    const r = (await f.call("restore", old, work)) as any;
+    expect(text("a.md")).toBe("v1");
+    expect(text(r.undo.input.backup)).toBe("a new one");
+  });
+
+  it("refuses links to nowhere, and on Windows names that mean a device or its own folder", async () => {
+    const dir = tmp("ns-folder-");
+    const outside = path.join(tmp("ns-outside-"), "not-yet");
+    const f = await open({ dir, watch: false });
+    fs.symlinkSync(outside, path.join(dir, "link"), "junction");
+    await expect(f.call("write", { path: "link", content: "x" })).rejects.toThrow(/link/);
+    await expect(f.call("write", { path: "link/a.txt", content: "x" })).rejects.toThrow(/link/);
+    expect(fs.existsSync(outside)).toBe(false);
+    if (process.platform !== "win32") return;
+    for (const p of ["NUL", "a/nul.txt", "Con .md", "com1", "LPT9.tar.gz", "aux/x.txt", "CONOUT$"]) await expect(f.call("write", { path: p, content: "x" }), p).rejects.toThrow(/device/);
+    await expect(f.call("write", { path: ".night-shift. /x", content: "x" })).rejects.toThrow(/Night Shift's own/);
+    // The name it gets is the one it's known by.
+    expect(await f.call("write", { path: "console.md. ", content: "x" })).toMatchObject({ path: "console.md" });
+  });
+
+  it("works on a whole drive or share, whose path ends in a separator", () => {
+    const root = path.parse(process.cwd()).root;
+    expect(inside(root, path.join(root, "a", "b"))).toBe(true);
+    expect(inside(root, root)).toBe(true);
+    expect(new FolderFs(root).abs("no-such-folder-ns/a.txt")).toBe(path.join(root, "no-such-folder-ns", "a.txt"));
+    if (process.platform === "win32") {
+      expect(inside("\\\\srv\\share\\", "\\\\srv\\share\\a.txt")).toBe(true);
+      expect(inside("\\\\srv\\share\\", "\\\\srv\\other\\a.txt")).toBe(false);
+      expect(inside("C:\\", "D:\\a")).toBe(false);
+    }
+    const dir = tmp("ns-folder-");
+    expect(inside(dir, `${dir}-2`)).toBe(false);
+    expect(inside(dir, path.join(dir, "..a"))).toBe(true);
   });
 
   it("offers settled files that match the globs, with a content hash, and skips its own folder", async () => {
@@ -279,6 +359,27 @@ describe("Folder pipeline", () => {
     // The pipeline's own output and moved files don't come back in as work.
     await t.engine.checkNow("docs");
     expect(t.s.listWork({}).length).toBe(1);
+  });
+
+  it("doesn't take in a file it renamed itself", async () => {
+    const t = await app();
+    await t.call("connector.put", { config: { id: "docs-folder", name: "Docs folder", type: "folder", config: { dir: t.dir, settleMs: 0 }, enabled: true } });
+    await t.call("pipeline.put", {
+      config: {
+        id: "docs",
+        name: "Docs",
+        project: "office",
+        triggers: [{ id: "drop", kind: "connector", connector: "docs-folder", query: {}, intervalSec: 60 }],
+        steps: [{ id: "rename", name: "Mark it done", kind: "action", connector: "docs-folder", tool: "rename", input: { path: "{{ref}}", name: "done-{{title}}" } }],
+        edges: [{ from: "drop", to: "rename" }],
+      },
+    });
+    await t.call("pipeline.start", { id: "docs" });
+    put(t.dir, "a.txt", "hello");
+    await t.until(() => fs.existsSync(path.join(t.dir, "done-a.txt")));
+    for (let i = 0; i < 3; i++) await t.engine.checkNow("docs");
+    expect(t.s.listWork({}).length).toBe(1);
+    expect(fs.readdirSync(t.dir).filter((x) => x.endsWith(".txt"))).toEqual(["done-a.txt"]);
   });
 
   it("cancel undoes what the work did: the new file goes to the trash", async () => {

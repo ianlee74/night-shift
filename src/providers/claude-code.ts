@@ -1,18 +1,22 @@
-import { execFile, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { bothForms, gitDenies, gitOnlyShell, noRepoPrograms, privateDenies, rootedPath } from "./agent-access.js";
+import { childEnv, mergeEnv, notPassed, projectEnv, type ChildEnvOptions } from "./child-env.js";
+import { execChild, fitsLine, runAgent, setSpawn, startChild, tempFile } from "./child.js";
+import { billed, perr } from "./http.js";
 import { findClaude, installText, resolveEnv } from "./programs.js";
-import { defineProvider, type Capability, type LimitWindow, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage } from "../sdk/index.js";
+import { defineProvider, type Capability, type LimitWindow, type ModelInfo, type ProviderError, type ProviderRunRequest, type RunEvent, type Usage, type Zod } from "../sdk/index.js";
 import { ANTHROPIC_PRICES_COPY, byVersionDesc, claudeIdOf, readAnthropicPrices, withClaudePrices, type ClaudePrice } from "./price-pages.js";
 
 /**
  * Claude Code as an AI provider: `ask` is `claude -p` with a JSON schema, and `run` is a Claude Code
  * session in the work's folder, streamed as JSON into a transcript.
  *
- * - Subscription mode uses the local sign-in; an `ANTHROPIC_API_KEY` in Night Shift's own
- *   environment is removed from the child's so it can't switch billing.
+ * - Subscription mode uses the local sign-in. The child gets an allow-list of Night Shift's own
+ *   environment (child-env.ts), so a key, token or address there can't switch billing.
  * - API-key mode sets `ANTHROPIC_API_KEY` from this instance's secret, for that child only.
  * - A separate `configDir` (CLAUDE_CONFIG_DIR) is another account's sign-in.
  * - Nothing prompts: `dontAsk` mode denies anything not on the run's allow list.
@@ -69,115 +73,15 @@ export function claudeCodeModels(listed: ClaudeCodeModel[], prices: ClaudePrice[
   return [...pricedAliases, ...priced];
 }
 
-/** How programs are started; tests swap it for a fake Claude Code. */
-type SpawnFn = (file: string, args: string[], opts: SpawnOptions) => ChildProcess;
-let spawnFn: SpawnFn = spawn as SpawnFn;
-export function setSpawn(f: SpawnFn | null): void {
-  spawnFn = f ?? (spawn as SpawnFn);
-}
+export { setSpawn };
 
 export const LIST_TIMEOUT = { ms: 60_000 };
 
-/** How a program run ended, once its transcript is on disk. */
-export interface SpawnOutcome {
-  code: number;
-  stderr: string;
-  aborted: boolean;
-  timedOut: boolean;
-}
-
-/**
- * Starts a Claude Code run and streams it: the prompt on stdin, each stdout line (secrets hidden)
- * into the transcript and to `onLine` as parsed JSON, a closing `nightshift_exit` line, then the
- * temp MCP file removed. Handles abort and the time limit by stopping the process and its children.
- * `onLine` gets a `kill` to stop the run early. Code 127 means the program wasn't found.
- */
-export function spawnRun(
-  file: string,
-  pre: string[],
-  args: string[],
-  req: ProviderRunRequest,
-  env: NodeJS.ProcessEnv,
-  timeoutMs: number,
-  onLine: (ev: any, kill: () => void) => void,
-  mcpFile?: string | null,
-): Promise<SpawnOutcome> {
-  fs.mkdirSync(path.dirname(req.transcriptPath), { recursive: true });
-  const out = fs.createWriteStream(req.transcriptPath, { flags: "a" });
-  const child = spawnFn(file, [...pre, ...args], { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-  const st: SpawnOutcome = { code: -1, stderr: "", aborted: false, timedOut: false };
-  const kill = () => killTree(child.pid, () => child.kill());
-  const onAbort = () => {
-    st.aborted = true;
-    kill();
-  };
-  if (req.signal.aborted) onAbort();
-  req.signal.addEventListener("abort", onAbort, { once: true });
-  const timer = setTimeout(() => {
-    st.timedOut = true;
-    kill();
-  }, timeoutMs);
-
-  let buf = "";
-  child.stdout!.setEncoding("utf8");
-  // Whole lines, so a secret value is never split between two writes.
-  const hide = req.hide?.filter((v) => v.length >= 4) ?? [];
-  const hidden = (s: string) => hide.reduce((a, v) => a.split(v).join("[secret]"), s);
-  const handle = (line: string) => {
-    let ev: any;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      return;
-    }
-    onLine(ev, kill);
-  };
-  child.stdout!.on("data", (chunk: string) => {
-    buf += chunk;
-    let i: number;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const raw = hidden(buf.slice(0, i + 1));
-      buf = buf.slice(i + 1);
-      out.write(raw);
-      const line = raw.trim();
-      if (line) handle(line);
-    }
-  });
-  child.stderr!.setEncoding("utf8");
-  child.stderr!.on("data", (c: string) => {
-    if (st.stderr.length < 8000) st.stderr += c;
-  });
-  child.stdin!.on("error", () => {});
-  child.stdin!.end(req.prompt);
-
-  return new Promise((resolve) => {
-    let finished = false;
-    const done = (code: number) => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      req.signal.removeEventListener("abort", onAbort);
-      if (buf) out.write(hidden(buf) + "\n");
-      if (buf.trim()) handle(hidden(buf).trim());
-      st.stderr = hidden(st.stderr);
-      out.write(JSON.stringify({ type: "nightshift_exit", code, stderr: st.stderr.slice(0, 2000) }) + "\n");
-      if (mcpFile) fs.rmSync(mcpFile, { force: true });
-      st.code = code;
-      // The run is over once its transcript is on disk, so whoever reads it next sees all of it.
-      out.end(() => resolve(st));
-    };
-    child.on("error", (er: NodeJS.ErrnoException) => done(er.code === "ENOENT" ? 127 : 1));
-    child.on("close", (code) => done(code ?? 1));
-  });
-}
-
 /** Writes a run's MCP servers to a private temp file next to its transcript (server env can hold secrets). */
-export function writeMcpFile(req: Pick<ProviderRunRequest, "mcpServers" | "sessionId" | "transcriptPath">): string | null {
+function writeMcpFile(req: Pick<ProviderRunRequest, "mcpServers" | "sessionId" | "transcriptPath">): string | null {
   if (!Object.keys(req.mcpServers).length) return null;
-  const file = path.join(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(req.mcpServers).map(([k, v]) => [k, { type: "stdio", ...v }])) }), { mode: 0o600 });
-  return file;
+  const servers = Object.fromEntries(Object.entries(req.mcpServers).map(([k, v]) => [k, { type: "stdio", ...v }]));
+  return tempFile(path.dirname(req.transcriptPath), `mcp-${req.sessionId}-${process.pid}-${Date.now()}.json`, JSON.stringify({ mcpServers: servers }));
 }
 
 /**
@@ -186,29 +90,21 @@ export function writeMcpFile(req: Pick<ProviderRunRequest, "mcpServers" | "sessi
  * with the same request id whose `response.models` is the list. No user message is sent, so no
  * turn runs and nothing is billed. Throws the child's error text (for `classify`) if it fails.
  */
-export function askModels(file: string, pre: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs = LIST_TIMEOUT.ms): Promise<ClaudeCodeModel[]> {
-  return new Promise((resolve, reject) => {
-    const id = randomUUID();
-    const child = spawnFn(file, [...pre, "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--setting-sources", ""], { cwd, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
-    let buf = "";
-    let settled = false;
-    const finish = (err: Error | null, models?: ClaudeCodeModel[]) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        child.stdin?.end();
-      } catch {}
-      killTree(child.pid, () => child.kill());
-      if (err) reject(err);
-      else resolve(models ?? []);
-    };
-    const timer = setTimeout(() => finish(new Error(`Claude Code didn't list its models within ${Math.round(timeoutMs / 1000)} seconds; update Claude Code if this keeps happening`)), timeoutMs);
-    child.once("error", (err) => finish(err));
-    child.once("close", (code) => finish(new Error(`Claude Code exited (${code}) before it listed its models`)));
-    child.stdin?.on("error", () => {});
-    child.stdout!.setEncoding("utf8");
-    child.stdout!.on("data", (chunk: string) => {
+export async function askModels(file: string, pre: string[], env: NodeJS.ProcessEnv, cwd: string, timeoutMs = LIST_TIMEOUT.ms): Promise<ClaudeCodeModel[]> {
+  const id = randomUUID();
+  let buf = "";
+  let answer!: (r: ClaudeCodeModel[] | Error) => void;
+  const answered = new Promise<ClaudeCodeModel[] | Error>((resolve) => (answer = resolve));
+  const c = startChild({
+    file,
+    args: [...pre, "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--setting-sources", ""],
+    cwd,
+    env,
+    input: JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "initialize" } }) + "\n",
+    // It ends when its input does, so that stays open until it has answered.
+    keepOpen: true,
+    timeoutMs,
+    onStdout: (chunk) => {
       buf += chunk;
       let i: number;
       while ((i = buf.indexOf("\n")) >= 0) {
@@ -221,16 +117,21 @@ export function askModels(file: string, pre: string[], env: NodeJS.ProcessEnv, c
           continue;
         }
         if (m?.type !== "control_response" || m.response?.request_id !== id) continue;
-        if (m.response.subtype === "success") {
-          const models = m.response.response?.models;
-          if (Array.isArray(models)) finish(null, models as ClaudeCodeModel[]);
-          else finish(new Error("Claude Code's answer had no model list; update Claude Code"));
-        } else finish(new Error(String(m.response.error ?? "Claude Code couldn't list its models")));
-        return;
+        const models = m.response.response?.models;
+        if (m.response.subtype !== "success") answer(new Error(String(m.response.error ?? "Claude Code couldn't list its models")));
+        else answer(Array.isArray(models) ? (models as ClaudeCodeModel[]) : new Error("Claude Code's answer had no model list; update Claude Code"));
       }
-    });
-    child.stdin!.write(JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "initialize" } }) + "\n");
+    },
   });
+  const ended = c.done.then((e) => {
+    if (e.code === 127) return Object.assign(new Error("Claude Code wasn't found"), { code: "ENOENT" });
+    if (e.timedOut) return new Error(`Claude Code didn't list its models within ${Math.round(timeoutMs / 1000)} seconds; update Claude Code if this keeps happening`);
+    return new Error(e.error ?? `Claude Code exited (${e.code}) before it listed its models`);
+  });
+  const r = await Promise.race([answered, ended]);
+  c.kill();
+  if (r instanceof Error) throw r;
+  return r;
 }
 
 export const DEFAULT_RUN_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"];
@@ -261,6 +162,9 @@ export function runArgs(req: Pick<ProviderRunRequest, "sessionId" | "addDirs" | 
   return args;
 }
 
+/** Reads of a folder outside the run's own, as a rule. */
+const readRule = (dir: string) => (/^[A-Za-z]:/.test(dir) ? `Read(${dir.replace(/\\/g, "/").replace(/\/+$/, "")}/**)` : `Read(${rootedPath(dir)}/**)`);
+
 /** Makes Claude Code load the CLAUDE.md of `--add-dir` folders, which it does even with no settings files. */
 export const ADDED_CLAUDE_MD = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" };
 
@@ -268,7 +172,104 @@ export const ADDED_CLAUDE_MD = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "
 export const CLAUDE_MD_NOTE =
   "Only the CLAUDE.md at the top of your working folder and of each added folder is loaded for you. Before you work in a subfolder, or in another repo's folder, read any CLAUDE.md in it and in the folders above it, up to the repo's top, and follow it there.";
 
+/** Variables that say which account Claude Code uses, or where its calls go: the account's to set, never a project's. */
+const ACCOUNT_ENV = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|PROFILE|CONFIG_DIR|CUSTOM_HEADERS|(\w+_)?BASE_URL)|CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_(?!POWERSHELL)\w+)$/i;
+
+/** Claude Code's own settings a computer may have as variables; none of them is a key or picks an account. */
+export const CLAUDE_ENV = [
+  "CLAUDE_CODE_GIT_BASH_PATH",
+  "CLAUDE_CODE_SHELL",
+  "CLAUDE_CODE_SHELL_PREFIX",
+  "CLAUDE_CODE_USE_POWERSHELL_TOOL",
+  "CLAUDE_CODE_CERT_STORE",
+  "CLAUDE_CODE_CLIENT_CERT",
+  "CLAUDE_CODE_CLIENT_KEY",
+  "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  "MAX_THINKING_TOKENS",
+  "BASH_DEFAULT_TIMEOUT_MS",
+  "BASH_MAX_TIMEOUT_MS",
+  "BASH_MAX_OUTPUT_LENGTH",
+  "API_TIMEOUT_MS",
+  "MCP_TIMEOUT",
+  "MCP_TOOL_TIMEOUT",
+  "MAX_MCP_OUTPUT_TOKENS",
+  "DISABLE_TELEMETRY",
+  "DISABLE_ERROR_REPORTING",
+  "DISABLE_AUTOUPDATER",
+];
+
+/**
+ * A run's environment: the account's, then the project's variables, then what makes added folders'
+ * CLAUDE.md load. A run whose shell is only git also gets git without the repo's hooks: it can edit
+ * those, so `git commit` would run any code it likes, outside its shell rules.
+ */
+export function agentEnv(account: NodeJS.ProcessEnv, req: Pick<ProviderRunRequest, "env" | "allowedTools">, log: (m: string) => void): Record<string, string> {
+  const e = mergeEnv(account, projectEnv(req.env, ACCOUNT_ENV, log), ADDED_CLAUDE_MD);
+  return gitOnlyShell(req.allowedTools) ? mergeEnv(e, noRepoPrograms(e)) : e;
+}
+
+/**
+ * How a Claude Code agent run is started, whichever account it is on: the arguments, and the temp
+ * files they name (for `runAgent` to remove). The run's own folder is also an added one, which is
+ * what loads its CLAUDE.md without settings files.
+ */
+export function agentCall(req: ProviderRunRequest, resume: boolean, o: { model?: string; maxTurns?: number; home?: string; account?: string }): { args: string[]; files: string[] } {
+  const dirs = [...new Set([req.cwd, ...(req.addDirs ?? [])])];
+  const reads = req.tools.some((t) => /^Read\b/.test(t));
+  const plugins = [...new Set((req.skills ?? []).map((s) => s.pluginDir))];
+  // A skill's own files (its references, its plugin's scripts) are outside the run's folders.
+  const allowedTools = bothForms([...req.allowedTools, ...(reads ? plugins.map(readRule) : [])]);
+  const deniedTools = [
+    ...(req.deniedTools ?? []),
+    ...(req.tools.length ? privateDenies({ home: o.home, account: o.account, given: [...dirs, ...(req.scratchDir ? [req.scratchDir] : [])], userHome: os.homedir() }) : []),
+    ...gitDenies(req.allowedTools),
+  ];
+  const args = runArgs({ ...req, addDirs: dirs, allowedTools, deniedTools }, resume);
+  const files: string[] = [];
+  // Only the run's MCP servers.
+  args.push("--strict-mcp-config");
+  const mcpFile = writeMcpFile(req);
+  if (mcpFile) {
+    files.push(mcpFile);
+    args.push("--mcp-config", mcpFile);
+  }
+  if (o.model) args.push("--model", o.model);
+  if (o.maxTurns) args.push("--max-turns", String(o.maxTurns));
+  const system = [req.system, reads ? CLAUDE_MD_NOTE : ""].filter(Boolean).join("\n\n");
+  if (!fitsLine(system, args)) {
+    const f = tempFile(path.dirname(req.transcriptPath), `system-${req.sessionId}-${process.pid}-${Date.now()}.md`, system);
+    files.push(f);
+    args.push("--append-system-prompt-file", f);
+  } else if (system) args.push("--append-system-prompt", system);
+  return { args, files };
+}
+
+/** Night Shift's home, from an account's own folder in it (`<home>/providers/<id>`). */
+export const homeOf = (dataDir: string | undefined) => (dataDir && path.basename(path.dirname(dataDir)) === "providers" ? path.dirname(path.dirname(dataDir)) : undefined);
+
+/**
+ * The model that did the work, from a result's `modelUsage`, which also lists the helper models
+ * Claude Code used: the one asked for when it's there, else the one that cost the most.
+ */
+export function mainModel(modelUsage: Record<string, any> | undefined, asked?: string): string | undefined {
+  const all = Object.entries(modelUsage ?? {});
+  if (asked && all.some(([id]) => id === asked)) return asked;
+  const weight = (u: any) => [Number(u?.costUSD) || 0, Number(u?.outputTokens) || 0] as const;
+  return all.sort(([, a], [, b]) => weight(b)[0] - weight(a)[0] || weight(b)[1] - weight(a)[1])[0]?.[0];
+}
+
+/** Why a result isn't a finished answer, or null. Claude Code can end early (its step limit) without `is_error`. */
+export function resultProblem(res: any): string | null {
+  if (!res.is_error && (res.subtype === undefined || res.subtype === "success")) return null;
+  if (res.subtype === "error_max_turns") return `it stopped at its limit${res.num_turns ? ` of ${res.num_turns} steps` : ""} before finishing. Raise the account's **Most steps per run**, or give the step less to do`;
+  // Newer Claude Code puts why in `errors` (with no `result`), e.g. on error_during_execution.
+  const why = [res.is_error ? res.result : "", ...(Array.isArray(res.errors) ? res.errors : [])].filter((x) => x != null && x !== "").map(String).join("; ");
+  return why || String(res.subtype ?? "it ended with an error");
+}
+
 interface Cfg {
+  passEnv?: string[];
   command?: string[];
   auth: "subscription" | "api_key";
   configDir?: string;
@@ -318,9 +319,13 @@ export function limitOf(info: any): LimitWindow | null {
 }
 const SIGNED_OUT_TEXT = /not logged in|please run \/login|invalid api key|authentication_error|oauth token/i;
 
-function perr(code: ProviderError["code"], message: string, resetsAt?: string): ProviderError {
-  return Object.assign(new Error(message), { code, resetsAt }) as ProviderError;
-}
+/** The "Also pass these variables" setting, the same on every account that runs a program here. */
+export const passEnvField = (z: Zod) =>
+  z
+    .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*\*?$/, { error: "Letters, digits and _; end with * for every name that starts so" }).describe("A variable's name, or the start of several followed by *."))
+    .optional()
+    .describe("Names of environment variables on this computer to pass on, one per line (a name ending in * covers all that start with it). The program and the commands its agents run already get what Windows, proxies, git and build tools need; anything else is left out. Values stay on this computer.")
+    .meta({ title: "Also pass these variables" });
 
 export default defineProvider({
   kind: "provider",
@@ -373,17 +378,39 @@ export default defineProvider({
         .optional()
         .describe("The most back-and-forth steps an agent run may take before it stops. Leave empty to use Claude Code's own limit.")
         .meta({ title: "Most steps per run" }),
+      passEnv: passEnvField(z),
     }),
   create: (ctx) => {
     const cfg = ctx.config as Cfg;
     /** The program and its leading arguments, looked up on each call so a program installed or updated while the app runs is found. */
     const command = async () => cfg.command ?? findClaude(resolveEnv());
 
-    async function env(): Promise<NodeJS.ProcessEnv> {
+    // This computer's own sign-in folder and token count only for the account with no folder of its own.
+    const envOptions: ChildEnvOptions = {
+      also: [...CLAUDE_ENV, ...(cfg.configDir ? [] : ["CLAUDE_CONFIG_DIR", ...(cfg.auth === "subscription" ? ["CLAUDE_CODE_OAUTH_TOKEN"] : [])])],
+      pass: cfg.passEnv,
+      never: /^ANTHROPIC_API_KEY$/i,
+    };
+    let told = false;
+
+    /** The environment of everything Night Shift runs itself: an allow-list, plus this account's sign-in. */
+    const env = () => {
+      const left = told ? [] : notPassed(/^(ANTHROPIC_|CLAUDE_CODE_USE_)/i, envOptions);
+      told = true;
+      if (left.length) ctx.log(`set on this computer but not passed to Claude Code: ${left.join(", ")}. If this account needs them, add them to its "Also pass these variables".`);
+      return signedIn(childEnv(envOptions));
+    };
+
+    /** For a console window you use yourself (sign in, continue a session): your own environment, less any key that would switch the account. */
+    const ownEnv = () => {
       const e: NodeJS.ProcessEnv = { ...process.env };
       delete e.ANTHROPIC_API_KEY;
       delete e.ELECTRON_RUN_AS_NODE;
       delete e.CLAUDECODE;
+      return signedIn(e);
+    };
+
+    async function signedIn(e: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
       if (cfg.configDir) e.CLAUDE_CONFIG_DIR = cfg.configDir;
       if (cfg.auth === "api_key") {
         const key = await ctx.secret("apiKey");
@@ -402,17 +429,10 @@ export default defineProvider({
       costUsd: r?.total_cost_usd,
       costSource,
     });
-    const modelOf = (r: any): string | undefined => Object.keys(r?.modelUsage ?? {})[0];
 
-    async function exec(args: string[], input: string, timeoutMs: number, e: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
+    async function exec(args: string[], input: string, timeoutMs: number, signal?: AbortSignal) {
       const [file, ...pre] = await command();
-      return new Promise((resolve) => {
-        const child = execFile(file!, [...pre, ...args], { cwd, env: e, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, encoding: "utf8", ...(signal ? { signal } : {}) }, (err, stdout, stderr) => {
-          const x = err as (NodeJS.ErrnoException & { code?: number | string }) | null;
-          resolve({ code: x ? (typeof x.code === "number" ? x.code : x.code === "ENOENT" ? 127 : 1) : 0, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-        });
-        child.stdin?.end(input);
-      });
+      return execChild({ file: file!, args: [...pre, ...args], cwd: neutralDir(), env: await env(), input, timeoutMs, signal });
     }
 
     const neutralDir = () => {
@@ -435,13 +455,14 @@ export default defineProvider({
       sessionScope: () => `claude-code:${cfg.configDir ? path.resolve(cfg.configDir).toLowerCase() : "default"}`,
       eventsOf,
       loadsSkills: true,
+      costSource,
       /**
        * Continues a session by hand: `claude --resume <id>` in a console window of its own, in the
        * work's folder, with this instance's account. The same session, not a fork.
        */
       async openSession(req) {
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.sessionId)) throw new Error("That isn't a session id");
-        const e = await env();
+        const e = await ownEnv();
         const [file, ...pre] = await command();
         await new Promise<void>((resolve, reject) => {
           const child = spawn(file!, [...pre, "--resume", req.sessionId], { cwd: req.cwd, env: e, stdio: "ignore", detached: true, windowsHide: false });
@@ -453,7 +474,7 @@ export default defineProvider({
       ...(cfg.auth === "subscription"
         ? {
             async signIn() {
-              const e = await env();
+              const e = await ownEnv();
               const [file, ...pre] = await command();
               await new Promise<void>((resolve, reject) => {
                 const child = spawn(file!, [...pre, "auth", "login"], { cwd: neutralDir(), env: e, stdio: "ignore", detached: true, windowsHide: false });
@@ -467,39 +488,46 @@ export default defineProvider({
         // Claude Code's validator doesn't know zod's draft 2020-12 "$schema" URI and rejects the
         // whole schema, so drop that key (the schema itself is plain enough for any draft).
         const { $schema: _draft, ...schema } = req.jsonSchema as Record<string, unknown>;
-        const args = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(schema), "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none"];
+        const args = ["-p", "--output-format", "json", "--json-schema", JSON.stringify(schema), "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none"];
         const model = req.model ?? cfg.askModel ?? cfg.model;
         if (model) args.push("--model", model);
-        if (req.system) args.push("--system-prompt", req.system);
-        const r = await exec(args, req.prompt, cfg.timeoutMin * 60_000, await env(), neutralDir(), req.signal);
+        const long = req.system && !fitsLine(req.system, args) ? tempFile(neutralDir(), `system-${randomUUID()}.md`, req.system) : null;
+        if (long) args.push("--system-prompt-file", long);
+        else if (req.system) args.push("--system-prompt", req.system);
+        const r = await exec(args, req.prompt, cfg.timeoutMin * 60_000, req.signal).finally(() => long && fs.rmSync(long, { force: true }));
         if (r.code === 127) throw notFound();
+        if (r.aborted) throw perr("aborted", "The question was stopped.");
+        if (r.timedOut) throw new Error(`The question took longer than ${cfg.timeoutMin} minutes and was stopped`);
         let out: any;
         try {
           out = JSON.parse(r.stdout);
         } catch {
           throw classify(r.stderr) ?? new Error(`Claude Code failed (exit ${r.code}): ${r.stderr.slice(0, 300) || r.stdout.slice(0, 300)}`);
         }
-        if (out.is_error) throw classify(String(out.result ?? ""), out.api_error_status) ?? new Error(`Claude Code: ${String(out.result ?? out.subtype).slice(0, 300)}`);
+        // Whatever comes of it from here, the call was made: a failure says what it used.
+        const failed = (e: Error) => billed(e, usageOf(out), mainModel(out.modelUsage, model));
+        const problem = resultProblem(out);
+        if (problem) throw failed(classify(problem, out.api_error_status) ?? new Error(`Claude Code: ${problem.slice(0, 300)}`));
         let value = out.structured_output;
         if (value === undefined) {
           try {
             value = JSON.parse(out.result);
           } catch {
-            throw new Error("Claude Code returned no structured answer");
+            throw failed(new Error("Claude Code returned no structured answer"));
           }
         }
-        return { value, model: modelOf(out), usage: usageOf(out), sessionId: out.session_id };
+        return { value, model: mainModel(out.modelUsage, model), usage: usageOf(out), sessionId: out.session_id };
       },
 
       async run(req) {
-        const e = { ...(await env()), ...(req.env ?? {}), ...ADDED_CLAUDE_MD };
+        const e = agentEnv(await env(), req, ctx.log);
         const first = await runOnce(req, e, req.resume);
         // A resume of a session that was never written (stopped before its first turn) starts fresh.
         if (req.resume && first.missingSession) {
           ctx.log(`session ${req.sessionId} wasn't found; starting it fresh`);
-          return finish(await runOnce({ ...req, prompt: req.freshPrompt ?? req.prompt }, e, false));
+          return finish(await runOnce({ ...req, prompt: req.freshPrompt ?? req.prompt }, e, false), req.model ?? cfg.model);
         }
-        return finish(first);
+        return finish(first, req.model ?? cfg.model);
       },
 
       // Claude Code also takes full model ids it doesn't list, so the list isn't every id it accepts.
@@ -528,7 +556,7 @@ export default defineProvider({
           const key = await ctx.secret("apiKey");
           return key ? { ok: true, detail: "API key saved" } : { ok: false, detail: "No API key saved" };
         }
-        const r = await exec(["auth", "status", "--json"], "", 30_000, await env(), neutralDir());
+        const r = await exec(["auth", "status", "--json"], "", 30_000);
         if (r.code === 127) return { ok: false, detail: notFound().message };
         try {
           const s = JSON.parse(r.stdout) as { loggedIn?: boolean; authMethod?: string; email?: string };
@@ -539,30 +567,22 @@ export default defineProvider({
       },
     };
 
-    function finish(r: RunOutcome) {
-      if (r.aborted) throw perr("aborted", "The run was stopped.");
-      if (r.limited) throw perr("usage_limit", `Claude Code usage limit reached${r.limited.resetsAt ? ` until ${r.limited.resetsAt}` : ""}.`, r.limited.resetsAt);
-      if (r.timedOut) throw new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`);
+    function finish(r: RunOutcome, asked?: string) {
       const res = r.result;
+      const model = mainModel(res?.modelUsage, asked) ?? r.model;
+      const failed = (e: Error) => (res?.usage || res?.total_cost_usd !== undefined ? billed(e, usageOf(res), model) : e);
+      if (r.aborted) throw failed(perr("aborted", "The run was stopped."));
+      if (r.limited) throw failed(perr("usage_limit", `Claude Code usage limit reached${r.limited.resetsAt ? ` until ${r.limited.resetsAt}` : ""}.`, r.limited.resetsAt));
+      if (r.timedOut) throw failed(new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`));
       if (!res) throw classify(r.stderr) ?? new Error(`Claude Code exited (${r.code}) without a result: ${r.stderr.slice(0, 300)}`);
-      if (res.is_error) {
-        // Newer Claude Code puts why in `errors` (with no `result`), e.g. on error_during_execution.
-        const why = [res.result, ...(Array.isArray(res.errors) ? res.errors : [])].filter((x) => x != null && x !== "").map(String).join("; ");
-        throw classify(why, res.api_error_status) ?? new Error(`Claude Code: ${(why || String(res.subtype)).slice(0, 300)}`);
-      }
-      return { text: String(res.result ?? ""), sessionId: res.session_id ?? r.sessionId, model: modelOf(res) ?? r.model, usage: usageOf(res) };
+      const problem = resultProblem(res);
+      if (problem) throw failed(classify(problem, res.api_error_status) ?? new Error(`Claude Code: ${problem.slice(0, 300)}`));
+      return { text: String(res.result ?? ""), sessionId: res.session_id ?? r.sessionId, model, usage: usageOf(res) };
     }
 
     async function runOnce(req: ProviderRunRequest, e: NodeJS.ProcessEnv, resume: boolean): Promise<RunOutcome> {
-      const args = runArgs({ ...req, addDirs: [...new Set([req.cwd, ...(req.addDirs ?? [])])] }, resume);
-      const mcpFile = writeMcpFile(req);
-      if (mcpFile) args.push("--mcp-config", mcpFile);
-      args.push("--strict-mcp-config");
-      const model = req.model ?? cfg.model;
-      if (model) args.push("--model", model);
-      if (cfg.maxTurns) args.push("--max-turns", String(cfg.maxTurns));
-      const system = [req.system, req.tools.some((t) => /^Read\b/.test(t)) ? CLAUDE_MD_NOTE : ""].filter(Boolean).join("\n\n");
-      if (system) args.push("--append-system-prompt", system);
+      const [file, ...pre] = await command();
+      const { args, files } = agentCall(req, resume, { model: req.model ?? cfg.model, maxTurns: cfg.maxTurns, home: homeOf(ctx.dataDir), account: cfg.configDir });
 
       const st: RunOutcome = { code: -1, stderr: "", result: null, limited: null, aborted: false, timedOut: false, missingSession: false };
       let mcpText = "";
@@ -604,8 +624,7 @@ export default defineProvider({
         }
       }
 
-      const [file, ...pre] = await command();
-      const o = await spawnRun(file!, pre, args, req, e, cfg.timeoutMin * 60_000, onLine, mcpFile);
+      const o = await runAgent({ file: file!, args: [...pre, ...args], req, env: e, timeoutMs: cfg.timeoutMin * 60_000, files, onLine, log: ctx.log });
       st.code = o.code;
       st.stderr = o.stderr + mcpText;
       st.aborted = o.aborted;
@@ -651,14 +670,4 @@ function oneLine(v: unknown) {
   const s = typeof v === "string" ? v : JSON.stringify(v ?? "");
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > 160 ? t.slice(0, 157) + "..." : t;
-}
-
-/** Stops a process and its children (on Windows, the MCP servers Claude Code started). */
-function killTree(pid: number | undefined, fallback: () => void) {
-  if (!pid) return fallback();
-  if (process.platform === "win32") {
-    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, (err) => {
-      if (err) fallback();
-    });
-  } else fallback();
 }

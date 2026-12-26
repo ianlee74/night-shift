@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,7 +81,7 @@ export function resolveHome(dev: boolean, base: string = homeBase()): string {
 }
 
 /**
- * The pipe the CLI talks to. One per user and home: the default home of a build (under its new or
+ * What a pipe's name starts with (`newPipeName` adds the rest). One per user and home: the default home of a build (under its new or
  * its legacy name) gets the plain name, and any other home gets a short hash of its path, so a test
  * or dev instance never answers for the installed app.
  */
@@ -97,7 +97,28 @@ export function pipeName(home: string, dev: boolean): string {
   return process.platform === "win32" ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
 }
 
+/**
+ * The pipe an app that is starting serves: a new name each time, which only the home's `pipe` file tells.
+ * With a name anyone can work out, another account on this PC could make the pipe first and be sent the token.
+ */
+export function newPipeName(home: string, dev: boolean): string {
+  const id = randomBytes(8).toString("hex");
+  const base = pipeName(home, dev);
+  return base.endsWith(".sock") ? base.replace(/\.sock$/, `-${id}.sock`) : `${base}-${id}`;
+}
+
+/** The pipe of the app that uses this home (the last one that did, when none runs). */
+export function currentPipe(home: string, dev: boolean): string {
+  try {
+    const p = fs.readFileSync(files.pipe(home), "utf8").trim();
+    if (p) return p;
+  } catch {}
+  return pipeName(home, dev);
+}
+
 export const files = {
+  /** The name of the pipe the running app serves. */
+  pipe: (home: string) => path.join(home, "pipe"),
   token: (home: string) => path.join(home, "install-token"),
   database: (home: string) => path.join(home, "night-shift.db"),
   logs: (home: string) => path.join(home, "logs"),

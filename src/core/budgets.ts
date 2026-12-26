@@ -90,7 +90,7 @@ export class BudgetBook {
         : b.scope === "provider"
           ? { provider: b.target }
           : b.scope === "project"
-            ? { pipelines: this.store.listConfig("pipeline").filter((p) => p.project === b.target).map((p) => p.id), project: b.target }
+            ? { project: b.target }
             : {};
     const s = this.store.spend({ from, includeEquivalent: b.includeEquivalent, ...scope });
     const share = s.usd / b.limitUsd;

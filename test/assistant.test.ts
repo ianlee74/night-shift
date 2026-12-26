@@ -17,7 +17,7 @@ import { defineProvider, type AskRequest } from "../src/sdk/index.js";
  * commands only, makes one AI call through the engine's AI layer, and reports what was recorded.
  */
 
-const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, fixes: undefined as unknown, design: undefined as unknown, report: undefined as unknown };
+const st = { asks: [] as AskRequest[], answer: "Two items failed.", changes: undefined as unknown, fixes: undefined as unknown, design: undefined as unknown, report: undefined as unknown, hang: false };
 const provider = defineProvider({
   kind: "provider",
   type: "as-ai",
@@ -25,6 +25,7 @@ const provider = defineProvider({
   create: () => ({
     ask: async (req) => {
       st.asks.push(req);
+      if (st.hang) await new Promise((_, no) => req.signal!.addEventListener("abort", () => no(req.signal!.reason), { once: true }));
       if (st.report !== undefined) return { value: st.report, model: "as-model-1", usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.001, costSource: "vendor" as const } };
       return { value: { answer: st.answer, ...(st.changes !== undefined ? { changes: st.changes } : {}), ...(st.fixes !== undefined ? { fixes: st.fixes } : {}), design: st.design ?? "" }, model: "as-model-1", usage: { inputTokens: 1200, outputTokens: 80, costUsd: 0.0042, costSource: "vendor" as const } };
     },
@@ -741,5 +742,23 @@ describe("changes to the pipeline in the editor", () => {
     expect(next.steps[0]).toMatchObject({ x: 300, y: 40 });
     expect(next.steps[1]).toMatchObject({ x: 10, y: 20 });
     expect(next.steps[2].x).toBeGreaterThan(300);
+  });
+});
+
+describe("stopping an answer", () => {
+  it("ends the AI call of that question only, and the next one can be asked", async () => {
+    const s = setup();
+    st.hang = true;
+    try {
+      const waiting = s.run("assistant.ask", { text: "What failed?", turn: "t1" });
+      while (!st.asks.length) await new Promise((r) => setTimeout(r, 5));
+      expect((await s.run("assistant.stop", { turn: "t0" })).result).toEqual({ stopped: false });
+      expect((await s.run("assistant.stop", { turn: "t1" })).result).toEqual({ stopped: true });
+      expect((await waiting).ok).toBe(false);
+    } finally {
+      st.hang = false;
+    }
+    expect((await s.run("assistant.stop", { turn: "t1" })).result).toEqual({ stopped: false });
+    expect((await s.run("assistant.ask", { text: "And now?" })).ok).toBe(true);
   });
 });

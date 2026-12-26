@@ -99,6 +99,20 @@ describe("step describer", () => {
     expect(s.versions().map((v) => v.source)).toEqual(["save", "describe"]);
   });
 
+  it("turned off, it writes none by itself, and still does when you ask", async () => {
+    const s = setup();
+    st.answer = answers(["triage", "Decides if it is a bug."]);
+    const run = (c: string, a: object = {}) => (describeCommands({ engine: s.e, describer: s.d })[c]!.run as (a: unknown, c?: unknown) => unknown)(a);
+    expect(await run("describe.settings")).toEqual({ auto: true });
+    expect(await run("describe.set", { auto: false })).toEqual({ auto: false });
+    s.d.queue("inbox");
+    s.d.sweep();
+    await s.d.idle();
+    expect(st.asks).toHaveLength(0);
+    await run("pipeline.describe", { id: "inbox" });
+    expect(desc(s.e, "triage")).toBe("Decides if it is a bug.");
+  });
+
   it("only asks for the empty steps", async () => {
     const s = setup();
     st.answer = answers(["triage", "A."], ["wait", "B."]);

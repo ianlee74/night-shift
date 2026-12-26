@@ -1,5 +1,5 @@
-import { defineProvider, type ModelInfo } from "../sdk/index.js";
-import { callJson } from "./http.js";
+import { defineProvider, type ModelInfo, type Usage } from "../sdk/index.js";
+import { billed, callJson } from "./http.js";
 import { readTypeSafeModels, TYPESAFE_MODELS_COPY, type TypeSafeModels } from "./price-pages.js";
 
 /**
@@ -176,11 +176,13 @@ export default defineProvider({
         const model = req.model ?? cfg.model;
         if (!model) throw new Error(`${ctx.name} has no model chosen; pick one on the Models page`);
         const r = await api<any>("/v1/systemone", { model, state: req.system ? `${req.system}\n\n${req.prompt}` : req.prompt, questions: p.questions }, req.signal);
+        // Output tokens are free; only input is billed.
+        const usage: Usage = { inputTokens: r?.usage?.input_tokens, outputTokens: r?.usage?.output_tokens, costSource: "price" };
         const value: Record<string, unknown> = {};
         const confidence: Record<string, number> = {};
         for (const name of Object.keys(p.questions)) {
           const a = r?.answers?.[name];
-          if (!a) throw new Error(`${ctx.name} didn't answer "${name}"`);
+          if (!a) throw billed(new Error(`${ctx.name} didn't answer "${name}"`), usage, r?.model ?? model);
           const got = p.read[name]!(a);
           value[name] = got.value;
           if (typeof got.confidence === "number" && Number.isFinite(got.confidence)) confidence[name] = got.confidence;
@@ -189,8 +191,7 @@ export default defineProvider({
           value,
           confidence,
           model: r?.model ?? model,
-          // Output tokens are free; only input is billed.
-          usage: { inputTokens: r?.usage?.input_tokens, outputTokens: r?.usage?.output_tokens, costSource: "price" },
+          usage,
         };
       },
 

@@ -115,7 +115,8 @@ contents; if it fails the issue is still filed without the image.
   (issues and PRs) and `state:any` (open and closed) drop the defaults. The trigger panel builds
   the search as a sentence (`src/renderer/pages/pipeline/GitHubSearch.tsx`, model in
   `src/shared/github-search.ts`: `parseSearch` / `writeSearch` round-trip every condition and keep
-  what they can't show as text). The query's `search` field is marked `widget: "github-search"`.
+  what they can't show as text). A condition with no value yet stays in the designer
+  (`src/renderer/pages/pipeline/search-model.ts`) and is left out of the query. The query's `search` field is marked `widget: "github-search"`.
   `trigger.preview` runs the trigger's poll once without taking anything (Matches now), and
   `connector.read` calls a read tool (the label list comes from `list_labels`). A search naming
   no `repo:`, `org:` or `user:` runs once per project repo; in a project with no repos it must name one. In
@@ -183,8 +184,11 @@ contents; if it fails the issue is still filed without the image.
     `get_pr` gives `autoMerge` (`autoMergeRequest`) and `mergeCommit`.
   - Tools reach only the project's repos (in a project without a boundary, any repo, as above). `merge_pr` merges only when GitHub allows it (checks
     and reviews as the repo requires), the PR isn't a draft and targets the default branch, then
-    deletes its branch; GitHub closes the issues it fixes. `delete_branch` never deletes the
-    default branch.
+    deletes its branch, but not a fork's or one whose head moved after the merge; GitHub closes the issues
+    it fixes. `delete_branch` never deletes the default branch. `merge_pr`, `approve_pr` and
+    `delete_branch` take `sha` (7 characters or more, `src/codehost/commit.ts`): merging and approving
+    fail when the head is another commit (the review is sent with `commit_id`), deleting keeps the branch.
+    `search_issues` refuses `repo:`, `org:` and `user:` and drops results from other repos.
   - Issue types: `list_issue_types` reads `GET /repos/{repo}/issue-types` (enabled types only; a
     404 gives `[]`), which works for a user's repos as well as an organization's. `set_issue_type`
     sends `PATCH /repos/{repo}/issues/{n}` with `{type: "Bug"}` by name, or `{type: null}` to clear
@@ -212,7 +216,7 @@ contents; if it fails the issue is still filed without the image.
 ## Public repos and trust
 
 On a public repo anyone can open, edit or comment on an issue. The connector (`trustGate: true`)
-tells the engine who wrote each item; the engine decides (`trustOf`/`gate` in `src/core/engine.ts`,
+tells the engine who wrote each item; the engine decides (`gate` in `src/core/intake.ts`,
 generic: any connection type with `trustGate` that returns `trust` gets it). Azure DevOps sets
 neither, so nothing changes there. SECURITY.md has the user-facing threat model; the user guide's
 "Public repos and who can write" has the rules in plain words.
@@ -249,7 +253,8 @@ neither, so nothing changes there. SECURITY.md has the user-facing threat model;
   On a public repo, with an origin that isn't itself `untrusted`: `list_comments` and `pr_reviews`
   drop what people who can't write wrote (`{comments, withheld}`, `{reviews, withheld}`), `get_issue`
   and `get_pr` give no body for another issue by such a person, and give the saved text with
-  `editedSinceOk` for the item's own issue edited after the OK. Without an origin nothing is
+  `editedSinceOk` for the item's own issue edited after the OK, unless everyone who edited it since
+  (`editsSince`: body edits and title renames) can write. Without an origin nothing is
   withheld and such text is marked `trusted: false`. Titles in list and search results are not held
   back.
 - **Issue templates** (#137): a template must not auto-apply a label that feeds a build pipeline.
@@ -299,7 +304,8 @@ works in a git worktree (`src/core/git-workspace.ts`):
   `changed_repos`, home last, and only the last says `Closes`. `watch-prs` (a monitor) finds them by branch
   (`workRepos`: home `B`, others `B-<home repo>`, where the project gives `pr` or more), remembers them in the
   step's `prs` state so one that merged still counts, and `nextPr` picks the one to act on: closed, then
-  needing something, then waiting, then the next to merge. `close-prs` closes them and deletes the branches.
+  needing something, then waiting, then the next to merge. `close-prs` closes them and deletes the branches,
+  each only at the head it read, giving the ones it `kept`.
   All go through the gateway as the step, on each repo's own connection, so access and undo hold.
 - **The run** gets read, edit and git status/diff/log/add/commit by default, and is told to
   commit its work and never push. Read grants add connector tools, read only.

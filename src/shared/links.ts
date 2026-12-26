@@ -71,9 +71,17 @@ const REL = String.raw`(?:\.{1,2}[\\/])?${SEG}(?:[\\/]${SEG})*[\\/]?(?::\d+(?::\
 
 const RE = new RegExp(`(${QUOTED})|(${HTTP})|(${FILE_URL})|(${WIN_ABS})|((?<![\\w./\\\\:@-])${REL})`, "g");
 
+/**
+ * A path on another computer (`\\server\share`, `//server/share`) or a Windows device path. Only looking at one
+ * makes Windows sign in to that server as you, so text from outside never becomes a link to it.
+ */
+export function isRemotePath(p: string): boolean {
+  return /^\s*[\\/]{2}/.test(p);
+}
+
 /** Looks like a path on its own (used for a quoted span). */
 function looksLikePath(s: string): boolean {
-  if (!s || /[\n]/.test(s)) return false;
+  if (!s || /[\n]/.test(s) || isRemotePath(s)) return false;
   if (/^[A-Za-z]:[\\/]/.test(s) || /^file:\/\/\//.test(s)) return true;
   if (!/[\\/]/.test(s)) return false;
   if (/\s\/\s|^\s|\s$/.test(s)) return false;
@@ -121,7 +129,7 @@ export function linkify(text: string): Token[] {
         tok = { t: "url", v: inner, image: isImageUrl(inner) };
       } else if (looksLikePath(inner)) {
         const open = /^file:\/\/\//.test(inner) ? fileUrlToPath(inner) : stripLine(inner);
-        tok = { t: "path", v: inner, open, image: isImagePath(open) };
+        if (!isRemotePath(open)) tok = { t: "path", v: inner, open, image: isImagePath(open) };
       }
       if (tok) {
         // Keep the quote marks as plain text around the link.
@@ -155,7 +163,7 @@ export function linkify(text: string): Token[] {
       const open = stripLine(found);
       tok = { t: "path", v: found, open, image: isImagePath(open) };
     }
-    if (!tok) continue;
+    if (!tok || (tok.t === "path" && isRemotePath(tok.open))) continue;
     push(text.slice(last, start));
     out.push(tok);
     last = start + found.length;

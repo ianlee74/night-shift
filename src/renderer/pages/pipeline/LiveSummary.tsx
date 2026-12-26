@@ -12,8 +12,8 @@ export function LiveSummary({ id, s }: { id: string; s: Summary }) {
     { key: "running", n: s.running, label: "running", tone: PILL_TONE.running, tip: "A step is running for it right now", go: work({ chip: "running" }) },
     { key: "waiting", n: s.waiting, label: "waiting", tone: PILL_TONE.ready, tip: "Active, not running and not waiting on you: queued, held, paused or waiting a while", go: work({ chip: "waiting" }) },
     { key: "needs", n: s.needsYou, label: "need you", tone: s.needsYou > 0 ? PILL_TONE.needs_you : undefined, tip: "An Ask me, a failed step, a decision or an approval is waiting for you", go: () => nav.go("needs", { pipeline: id }) },
-    { key: "done", n: s.done24h, label: "done today", tone: "ok", tip: "Finished in the last 24 hours", go: work({ stage: "done" }) },
-    { key: "failed", n: s.failed24h, label: "failed today", bad: s.failed24h > 0, tip: "Finished in the last 24 hours", go: work({ stage: "failed" }) },
+    { key: "done", n: s.done24h, label: "done in 24 hours", tone: "ok", tip: "Finished in the last 24 hours", go: work({ stage: "done", recent: "1" }) },
+    { key: "failed", n: s.failed24h, label: "failed in 24 hours", bad: s.failed24h > 0, tip: "Failed in the last 24 hours", go: work({ stage: "failed", recent: "1" }) },
   ];
   return (
     <div className="pc-sum" data-testid="live-summary">

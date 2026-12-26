@@ -1,5 +1,6 @@
 import { boxes } from "./boxes.js";
 import { boxHeight, snap, W } from "./geometry.js";
+import { BOX_ID, renameInRule } from "./refs.js";
 import { frameIds } from "./selection.js";
 import { freshId, STEP_KINDS, subColor, subsOf, type Edge, type Pipeline, type Step, type Subpipeline, type Trigger } from "./types.js";
 
@@ -18,7 +19,6 @@ export interface Fragment {
   edges: Edge[];
 }
 
-const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const MAX_BOXES = 500;
 const MARGIN = 20;
 
@@ -64,7 +64,7 @@ export function readFragment(text: string): Fragment | null | "bad" {
   if (!all.length || all.length > MAX_BOXES) return "bad";
   const seen = new Set<string>();
   for (const b of all) {
-    if (!isObj(b) || typeof b.id !== "string" || !ID.test(b.id) || seen.has(b.id)) return "bad";
+    if (!isObj(b) || typeof b.id !== "string" || !BOX_ID.test(b.id) || seen.has(b.id)) return "bad";
     seen.add(b.id);
   }
   for (const s of steps as Record<string, unknown>[]) if (typeof s.name !== "string" || !STEP_KINDS.some((k) => k.kind === s.kind)) return "bad";
@@ -80,8 +80,6 @@ export function readFragment(text: string): Fragment | null | "bad" {
     edges: (edges as Edge[]).filter((e) => seen.has(e.from) && seen.has(e.to)),
   };
 }
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Pastes a fragment into a pipeline: new ids where needed, lines and references rewritten, placed clear of the boxes there. */
 export function pasteFragment(target: Pipeline, f: Fragment): { pipeline: Pipeline; ids: string[] } {
@@ -130,14 +128,7 @@ export function pasteFragment(target: Pipeline, f: Fragment): { pipeline: Pipeli
   const rewriteRules = (s: Step): Step => {
     let q = s;
     if (q.session && map.has(q.session)) q = { ...q, session: re(q.session) };
-    if (q.rules)
-      q = {
-        ...q,
-        rules: q.rules.map((r) => ({
-          ...r,
-          if: r.if.replace(/visits\(\s*(['"])([^'"]*)\1/g, (m, quote: string, id: string) => (map.has(id) ? m.replace(new RegExp(`${quote}${escape(id)}${quote}`), `${quote}${re(id)}${quote}`) : m)),
-        })),
-      };
+    if (q.rules) q = { ...q, rules: q.rules.map((r) => ({ ...r, if: renameInRule(r.if ?? "", { visits: map }) })) };
     return q;
   };
 

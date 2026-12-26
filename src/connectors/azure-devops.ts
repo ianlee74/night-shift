@@ -1,8 +1,11 @@
 import { defineConnector, type ConnectorImpl, type ConnectorInstanceCtx, type IntakeItem } from "../sdk/index.js";
+import { escapeHtml, htmlToText as toText } from "./html-text.js";
 import { SharedStore } from "../core/shared-calls.js";
 import { shared as forAll } from "../core/call-signal.js";
 import { baseOf, sharedAzureDevOps, type AzureDevOps } from "../azure-devops/client.js";
 import { planSearch, prStatus, wiqlFor, type PrFacts } from "../azure-devops/search.js";
+import { cant } from "../core/step-errors.js";
+import { atCommit } from "../codehost/commit.js";
 import { linkIssues, listIssueLinks, unlinkIssues, type IssueLink, type LinkHost, type LinkInput } from "../codehost/links.js";
 import { NEEDS, RELATIONS, checkAccess, codeHostForPipeline, codeHostPipelineSchema, codeHostTools, createIssues, type IssueSummary, type PRSummary, type ProjectAccess, type RepoEntry } from "../codehost/tools.js";
 
@@ -81,6 +84,8 @@ export function normaliseConfig(raw: any): AzureDevOpsConfig {
 
 interface WorkItem {
   id: number;
+  /** Counts its changes. */
+  rev: number;
   /** The raw fields, to tell where its body lives. */
   fields: Record<string, unknown>;
   project: string;
@@ -125,17 +130,7 @@ const enc = encodeURIComponent;
 
 /** Azure DevOps' rich text (HTML) as plain text. */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "- ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
+  return toText(html, { bullet: "- ", gap: "" })
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -144,11 +139,7 @@ export function htmlToText(html: string): string {
 export function textToHtml(text: string): string {
   // Rich text already (e.g. an undo putting back an old body like <p>…</p><ul>…</ul>): starts with a tag and ends with a closing one.
   if (/^\s*<[a-z][a-z0-9]*[\s>/]/i.test(text) && /<\/[a-z][a-z0-9]*>\s*$/i.test(text)) return text;
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\r?\n/g, "<br>");
+  return escapeHtml(text);
 }
 
 export function reviewDecisionOf(reviewers: { vote: number; required: boolean }[]): string | null {
@@ -363,6 +354,7 @@ export default defineConnector({
       const project = String(f["System.TeamProject"] ?? "");
       return {
         id: j.id,
+        rev: Number(j.rev) || 0,
         fields: f,
         project,
         type: String(f["System.WorkItemType"] ?? ""),
@@ -425,6 +417,24 @@ export default defineConnector({
       created_at: w.created_at,
     });
     const patchWI = (id: number, ops: { op: string; path: string; value?: unknown }[]) => req("PATCH", `/_apis/wit/workitems/${id}`, ops, { contentType: "application/json-patch+json" }).then(readWI);
+    /**
+     * Changes a work item's tags. They are one field, written whole: the write is refused when the item
+     * changed since it was read (somebody's new tag would be lost), and done again on what it is now.
+     */
+    const editTags = async (id: number, next: (w: WorkItem) => string[]): Promise<WorkItem> => {
+      for (let left = 4; ; left--) {
+        const w = await getWI(id);
+        const tags = next(w);
+        if (tags.length === w.tags.length) return w;
+        try {
+          await patchWI(id, [...(w.rev ? [{ op: "test", path: "/rev", value: w.rev }] : []), { op: "add", path: "/fields/System.Tags", value: tags.join("; ") }]);
+          return w;
+        } catch (e) {
+          const s = (e as { status?: number }).status ?? 0;
+          if (!left || s < 400 || s >= 500 || (await getWI(id)).rev === w.rev) throw e;
+        }
+      }
+    };
     /** A work item's links to other work items of this organization, by their place in its relations (removing one needs it). */
     const relationsOf = async (id: number): Promise<{ rev: number; links: { index: number; relation: string; id: number }[] }> => {
       const j = await req("GET", `/_apis/wit/workitems/${id}?$expand=relations`);
@@ -656,14 +666,17 @@ export default defineConnector({
         if (s.mergeState !== "CLEAN") fails.push(`state=${s.mergeState}`);
         if (p.base !== base) fails.push(`base is ${p.base}`);
       }
-      if (a.sha && !p.head.startsWith(a.sha)) fails.push("new commits since it was approved");
-      if (fails.length) throw new Error(`Can't merge ${prRefOf(r.repo, number)}: ${fails.join(", ")}`);
+      const moved = !atCommit(p.head, a.sha);
+      if (moved) fails.push(`new commits since ${a.sha!.slice(0, 12)} was checked`);
+      // Trying again can't bring the old head back.
+      if (fails.length) throw Object.assign(new Error(`Can't merge ${prRefOf(r.repo, number)}: ${fails.join(", ")}`), moved ? { retry: false } : {});
       const strategy = { merge: "noFastForward", squash: "squash", rebase: "rebase" }[a.method ?? cfg.mergeMethod];
       let done = readPR(
         await req("PATCH", `${repoPath(r.repo)}/pullrequests/${number}`, {
           status: "completed",
           lastMergeSourceCommit: { commitId: p.head },
-          completionOptions: { mergeStrategy: strategy, deleteSourceBranch: true, transitionWorkItems: true, mergeCommitMessage: `Merged PR ${number}: ${p.title}` },
+          // A fork's branch isn't this repo's to delete.
+          completionOptions: { mergeStrategy: strategy, deleteSourceBranch: !p.fromFork, transitionWorkItems: true, mergeCommitMessage: `Merged PR ${number}: ${p.title}` },
         }),
         r.repo,
       );
@@ -780,7 +793,8 @@ export default defineConnector({
           }
           case "find_pr": {
             const r = repoOf(a.repo);
-            const p = (await listPRs(r.repo, "active", a.branch))[0];
+            // A fork's branch may have the same name.
+            const p = (await listPRs(r.repo, "active", a.branch)).find((x) => !x.fromFork);
             return p ? prSummary(p) : null;
           }
           case "list_prs": {
@@ -817,17 +831,18 @@ export default defineConnector({
               if (had) await req("DELETE", `${repoPath(repo)}/pullRequests/${number}/labels/${enc(a.label)}`);
               return { ref: prRefOf(repo, number), removed: had ? a.label : null };
             }
-            const w = await getWI(wiId(a.ref));
-            const has = (l: string) => w.tags.some((x) => x.toLowerCase() === l.toLowerCase());
+            const has = (w: WorkItem, l: string) => w.tags.some((x) => x.toLowerCase() === l.toLowerCase());
             if (tool === "add_labels") {
-              const fresh = labels.filter((l) => !has(l));
-              for (const u of labelUndo(wiRef(w), fresh)) cctx?.willUndo?.(u);
-              const next = [...w.tags, ...fresh];
-              if (next.length !== w.tags.length) await patchWI(w.id, [{ op: "add", path: "/fields/System.Tags", value: next.join("; ") }]);
+              let fresh: string[] = [];
+              const w = await editTags(wiId(a.ref), (w) => {
+                fresh = labels.filter((l) => !has(w, l));
+                for (const u of labelUndo(wiRef(w), fresh)) cctx?.willUndo?.(u);
+                return [...w.tags, ...fresh];
+              });
               return { ref: wiRef(w), added: labels, undo: labelUndo(wiRef(w), fresh) };
             }
-            const had = has(a.label);
-            if (had) await patchWI(w.id, [{ op: "add", path: "/fields/System.Tags", value: w.tags.filter((x) => x.toLowerCase() !== a.label.toLowerCase()).join("; ") }]);
+            let had = false;
+            const w = await editTags(wiId(a.ref), (w) => ((had = has(w, a.label)), w.tags.filter((x) => x.toLowerCase() !== a.label.toLowerCase())));
             return { ref: wiRef(w), removed: had ? a.label : null };
           }
           case "create_label":
@@ -926,6 +941,7 @@ export default defineConnector({
             const refs = await req("GET", `${repoPath(r.repo)}/refs?filter=${enc(`heads/${a.branch}`)}`);
             const hit = ((refs?.value ?? []) as any[]).find((x) => x.name === `refs/heads/${a.branch}`);
             if (!hit) return { repo: r.repo, deleted: a.branch, existed: false };
+            if (!atCommit(String(hit.objectId), a.sha)) return { repo: r.repo, deleted: null, kept: a.branch, head: hit.objectId };
             const res = await req("POST", `${repoPath(r.repo)}/refs`, [{ name: `refs/heads/${a.branch}`, oldObjectId: hit.objectId, newObjectId: "0000000000000000000000000000000000000000" }]);
             const out = (res?.value ?? [])[0];
             if (out && out.success === false) throw new Error(`Azure DevOps didn't delete ${a.branch}: ${out.customMessage ?? out.updateStatus}`);
@@ -951,7 +967,7 @@ export default defineConnector({
             );
           case "create_pr": {
             const r = repoOf(a.repo);
-            const existing = (await listPRs(r.repo, "active", a.head))[0];
+            const existing = (await listPRs(r.repo, "active", a.head)).find((x) => !x.fromFork);
             if (existing) return { ref: prRefOf(r.repo, existing.number), url: existing.url, title: existing.title, number: existing.number, existing: true, created_at: existing.created_at };
             const p = readPR(
               await req("POST", `${repoPath(r.repo)}/pullrequests`, {
@@ -968,11 +984,19 @@ export default defineConnector({
           case "approve_pr": {
             const { repo, number } = prRef(a.ref);
             const p = await getPR(repo, number);
+            const late = () => cant(`Can't approve ${prRefOf(repo, number)}: new commits since ${String(a.sha).slice(0, 12)} was checked`);
+            if (!atCommit(p.head, a.sha)) throw late();
             const who = await viewer();
             if (!who.id) throw new Error("Azure DevOps didn't say who the connector is signed in as, so it can't vote");
-            await req("PUT", `${repoPath(repo)}/pullRequests/${number}/reviewers/${enc(who.id)}`, { vote: 10 });
+            const vote = (n: number) => req("PUT", `${repoPath(repo)}/pullRequests/${number}/reviewers/${enc(who.id)}`, { vote: n });
+            await vote(10);
+            // A vote names no commit, so one that arrived just before it would be approved with the rest: looked at again.
+            if (a.sha && !atCommit((await getPR(repo, number)).head, a.sha)) {
+              await vote(0);
+              throw late();
+            }
             if (a.body) await postComment(prRefOf(repo, number), a.body);
-            return { ref: prRefOf(repo, number), url: p.url, title: p.title, approved: true };
+            return { ref: prRefOf(repo, number), url: p.url, title: p.title, approved: true, sha: p.head };
           }
           case "merge_pr":
             return mergePR(a as { ref: string; sha?: string });
@@ -992,7 +1016,7 @@ export default defineConnector({
             const strategy = { merge: "noFastForward", squash: "squash", rebase: "rebase" }[(a.method ?? cfg.mergeMethod) as AzureDevOpsConfig["mergeMethod"]];
             await req("PATCH", `${repoPath(repo)}/pullrequests/${number}`, {
               autoCompleteSetBy: { id: who.id },
-              completionOptions: { mergeStrategy: strategy, deleteSourceBranch: true, transitionWorkItems: true, mergeCommitMessage: `Merged PR ${number}: ${p.title}` },
+              completionOptions: { mergeStrategy: strategy, deleteSourceBranch: !p.fromFork, transitionWorkItems: true, mergeCommitMessage: `Merged PR ${number}: ${p.title}` },
             });
             return { ref, enabled: true, reason: null };
           }

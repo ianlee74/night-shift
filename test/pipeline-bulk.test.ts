@@ -61,6 +61,6 @@ describe("wiring", () => {
     const src = read("src/renderer/pages/home/PipelineRows.tsx");
     expect(src).toContain("Stop all listed");
     expect(src).toContain("Pause all listed");
-    expect(src).toContain("window.confirm");
+    expect(src).toContain("ConfirmDialog");
   });
 });

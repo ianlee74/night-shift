@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { Empty, Err, Field, Loading, Modal, SchemaForm, Toggle } from "../../components";
+import { ConfirmDialog, ConflictNote, Empty, Err, Field, FormProblems, Loading, SchemaForm, StatusText, Toggle, useFormProblems } from "../../components";
+import { useDraft } from "../../draft";
+import { leaving } from "../../unsaved";
+import { watchesConnector } from "./slack-channels";
 import { unwrap } from "../../../shared/form";
 import { call, cls, copy, useAction, useCall } from "../../lib";
 import { ConnectorIcon } from "./ConnectorIcon";
@@ -39,7 +42,8 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
     setAdding(undefined);
     setView({ kind: "wizard", type: t.name, ...(t.name === "slack" ? { slackMode: "notices" as const } : {}) });
   }, [adding, mods.data, list.data]);
-  if (list.error) return <Err error={list.error} />;
+  // A failed reload never takes the editor, and what was typed in it, off the screen.
+  if (list.error && !list.data) return <Err error={list.error} />;
   if (!list.data) return <Loading />;
   const types = (mods.data?.types ?? []).filter((t) => t.kind === "connector");
   const taken = list.data.map((c) => c.id);
@@ -95,7 +99,7 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
       const ex = view.existing;
       return (
         <SlackWizard
-          existing={ex && { id: ex.id, name: ex.name, config: (ex.config ?? {}) as Record<string, unknown> }}
+          existing={ex && { id: ex.id, name: ex.name, enabled: ex.enabled, config: (ex.config ?? {}) as Record<string, unknown> }}
           startMode={view.slackMode}
           taken={taken}
           onClose={closed}
@@ -111,13 +115,13 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
     <Split
       list={
         <>
-          <button className="primary" onClick={() => setView({ kind: "gallery" })} data-testid="connector-add">
+          <button className="primary" onClick={() => leaving(() => setView({ kind: "gallery" }))} data-testid="connector-add">
             Add connector…
           </button>
           <ul className="pick-list">
             {list.data.map((c) => (
               <li key={c.id}>
-                <button className={cls("pick", "pick-icon", c.id === current?.id && "on", !c.enabled && "off")} onClick={() => setSel(c.id)} data-testid={`connector-${c.id}`}>
+                <button className={cls("pick", "pick-icon", c.id === current?.id && "on", !c.enabled && "off")} onClick={() => c.id !== current?.id && leaving(() => setSel(c.id))} data-testid={`connector-${c.id}`}>
                   <span className="connector-badge">
                     <ConnectorIcon type={c.type} />
                   </span>
@@ -148,7 +152,7 @@ export function ConnectorsTab({ initial, add }: { initial?: string; add?: string
             setSel(null);
             void list.reload();
           }}
-          onWizard={(slackMode) => setView({ kind: "wizard", type: current.type, existing: current, slackMode })}
+          onWizard={(slackMode) => leaving(() => setView({ kind: "wizard", type: current.type, existing: current, slackMode }))}
         />
       ) : (
         <Empty>Choose a connector, or add one. A connector is a place work comes from or goes to: a tracker, a chat, a folder, a web service.</Empty>
@@ -179,18 +183,33 @@ function ConnectorEditor({
   onRemoved(): void;
   onWizard(mode?: "notices" | "full"): void;
 }) {
-  const [v, setV] = useState(c);
+  const edit = useDraft<Connector>(c, { key: `connector:${c.id}`, label: `the settings of ${c.name}` });
+  const { value: v, set: setV, dirty } = edit;
+  const problems = useFormProblems();
   const act = useAction();
+  const save = async () => {
+    const r = await act.attempt(() => call<Connector>("connector.put", { config: v }), "Saved.");
+    if (!r.ok) return;
+    edit.accept(v, r.value);
+    onSaved(r.value.id);
+  };
+  const remove = async () => {
+    const r = await act.attempt(() => call("connector.remove", { id: c.id }));
+    if (r.ok) onRemoved();
+  };
   const test = useAction();
+  // What it starts on this PC, if anything. One that came from a file starts nothing until approved here.
+  const program = useCall<{ line: string; hash: string; approved: boolean } | null>("connector.program", { id: c.id }, ["config.changed"]);
+  const approve = useAction();
+  const waits = !!program.data && !program.data.approved;
   const [tools, setTools] = useState<{ name: string; access: string; description?: string }[] | null>(null);
   const [confirm, setConfirm] = useState(false);
   // Bumped when a secret is saved, so the Slack channel list is read again with the new token.
   const [secretsSaved, setSecretsSaved] = useState(0);
   // Connectors that can carry notices (a `send` write tool) get a button that posts a real test message.
   const [canSend, setCanSend] = useState(false);
-  useEffect(() => setV(c), [c]);
   useEffect(() => {
-    if (!c.enabled) return setCanSend(false);
+    if (!c.enabled || waits) return setCanSend(false);
     let live = true;
     call<{ name: string; access: string }[]>("connector.tools", { id: c.id })
       .then((ts) => live && setCanSend(ts.some((t) => t.name === "send" && t.access === "write")))
@@ -198,8 +217,7 @@ function ConnectorEditor({
     return () => {
       live = false;
     };
-  }, [c.id, c.enabled]);
-  const dirty = JSON.stringify(v) !== JSON.stringify(c);
+  }, [c.id, c.enabled, waits]);
   const schema = type?.schema ? unwrap(type.schema) : null;
   const config = (c.config ?? {}) as Record<string, unknown>;
   const set = Object.keys(schema?.properties ?? {}).filter((k) => config[k] !== undefined && config[k] !== "" && brief(config[k]) !== "");
@@ -252,14 +270,24 @@ function ConnectorEditor({
               Send a test message
             </button>
           )}
-          {test.done && (
-            <span className={test.done.startsWith("Works") ? "ok-text" : "bad"} data-testid="connector-test-result">
-              {test.done}
-            </span>
-          )}
+          <StatusText text={test.done} stay className={test.done?.startsWith("Works") ? "ok-text" : "bad"} testId="connector-test-result" />
         </div>
         <Err error={test.error} />
       </section>
+
+      {program.data && !program.data.approved && (
+        <section className="card" data-testid="connector-approve">
+          <h3>Approve what this starts</h3>
+          <p>This connection came from a file and starts a program on your PC, with full access to it as you. Nothing has started yet. Approve it only if you know what it does.</p>
+          <pre className="mono small" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{program.data.line}</pre>
+          <div className="row">
+            <button className="primary" disabled={approve.busy} onClick={() => void approve.run(() => call("connector.approve-program", { id: c.id, hash: program.data!.hash })).then(() => program.reload())} data-testid="connector-approve-button">
+              Approve this program
+            </button>
+          </div>
+          <Err error={approve.error} />
+        </section>
+      )}
 
       {c.type === "slack" && <SlackSetup id={c.id} onWizard={onWizard} />}
 
@@ -275,21 +303,24 @@ function ConnectorEditor({
           </Field>
           <Toggle on={v.enabled} onChange={(on) => setV({ ...v, enabled: on })} label="Enabled" />
           <span className="grow" />
-          <button className="primary" disabled={!dirty || act.busy} onClick={() => void act.run(() => call<Connector>("connector.put", { config: v }), "Saved.").then((r) => r && onSaved(r.id))}>
+          <button className="primary" disabled={!dirty || edit.conflict || problems.list.length > 0 || act.busy} title={problems.list[0]} onClick={() => void save()}>
             Save
           </button>
         </div>
-        <Err error={act.error} />
-        {act.done && !dirty && <p className="ok-text small">{act.done}</p>}
+        <Err error={confirm ? null : act.error} />
+        <ConflictNote what={c.name} draft={edit} />
+        <StatusText text={dirty ? null : act.done} />
         <SlackChannels connector={c.id} type={c.type} reload={secretsSaved}>
           <AdoWorkItemTypes connector={c.id} type={c.type} saved reload={secretsSaved}>
-            <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV({ ...v, config })} />
+            <FormProblems.Provider value={problems.report}>
+              <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV((x) => ({ ...x, config }))} />
+            </FormProblems.Provider>
           </AdoWorkItemTypes>
         </SlackChannels>
 
         {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} when={type.secretWhen} config={v.config} schema={type.schema} onSaved={() => setSecretsSaved((n) => n + 1)} />}
         <div className="row" style={{ marginTop: 12 }}>
-          <button onClick={() => void test.run(() => call<typeof tools>("connector.tools", { id: c.id })).then((r) => r && setTools(r))}>Show tools</button>
+          <button onClick={() => void test.attempt(() => call<typeof tools>("connector.tools", { id: c.id })).then((r) => r.ok && setTools(r.value))}>Show tools</button>
         </div>
         {tools && (
           <table className="list">
@@ -316,16 +347,9 @@ function ConnectorEditor({
       </details>
 
       {confirm && (
-        <Modal title={`Remove ${c.name}?`} onClose={() => setConfirm(false)}>
+        <ConfirmDialog title={`Remove ${c.name}?`} confirm="Remove" keep="Keep it" busy={act.busy} error={act.error} onConfirm={() => void remove()} onClose={() => setConfirm(false)}>
           <p>Pipelines that use it will stop working until you choose another connector. Its secrets stay saved until you delete them.</p>
-          <div className="row">
-            <span className="grow" />
-            <button onClick={() => setConfirm(false)}>Keep it</button>
-            <button className="primary" onClick={() => void act.run(() => call("connector.remove", { id: c.id })).then((r) => (setConfirm(false), r && onRemoved()))}>
-              Remove
-            </button>
-          </div>
-        </Modal>
+        </ConfirmDialog>
       )}
     </div>
   );
@@ -337,13 +361,13 @@ function ConnectorEditor({
  * updates. A connector a pipeline already watches starts on the full steps.
  */
 function SlackSetup({ id, onWizard }: { id: string; onWizard(mode: "notices" | "full"): void }) {
-  const pipelines = useCall<{ intake?: { connector: string }[] }[]>("pipeline.list", {}, []);
-  const watched = !!pipelines.data?.some((p) => p.intake?.some((x) => x.connector === id));
+  const pipelines = useCall<{ triggers?: { connector?: string }[] }[]>("pipeline.list", {}, ["config.changed"]);
+  const watched = watchesConnector(pipelines.data ?? [], id);
   const [picked, setMode] = useState<"notices" | "full" | null>(null);
   const mode = picked ?? (watched ? "full" : "notices");
   const [name, setName] = useState("Night Shift");
   const [search, setSearch] = useState(false);
-  const m = useCall<unknown>("slack.manifest", { name, search, mode }, []);
+  const m = useCall<unknown>("slack.manifest", { name, search, mode }, [], 0, { keep: true });
   const [copied, setCopied] = useState(false);
   const text = m.data ? JSON.stringify(m.data, null, 2) : "";
   return (

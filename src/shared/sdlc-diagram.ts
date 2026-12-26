@@ -90,7 +90,7 @@ const COLUMNS: Column[] = [
       {
         title: "Watch the PRs every minute",
         body: ["Updates the branch; AI fixes conflicts", "and checks, three tries each"],
-        steps: ["settle", "watch", "update", "conflict-tries", "resolve", "push-fix", "open-more", "diagnose", "check-tries", "fix-checks", "ready"],
+        steps: ["settle", "watch", "update", "conflict-tries", "resolve", "push-fix", "open-more", "diagnose", "flaky-tries", "check-tries", "fix-checks", "ready"],
       },
       { title: "Merge when checks pass", body: ["When all can; the issue's repo last.", "Held by", HOLDS], steps: ["labels", "review-wait", "auto-merge", "merge"] },
       { title: "PR merged, issue closed", body: [REMOVED], steps: ["unstage"] },

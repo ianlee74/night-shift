@@ -273,9 +273,9 @@ export function runsList(e: Engine, f: RunsFilter = {}): RunsList {
   }
   if (typeof f.project === "string" && f.project) {
     const ids = projectPipelines(e, f.project);
-    const own = "(c.pipeline IS NULL AND c.project = ?)";
-    where.push(ids.length ? `(c.pipeline IN (${ids.map(() => "?").join(",")}) OR ${own})` : own);
-    args.push(...ids, f.project);
+    // The project it was in at the time; a call from before that was kept goes by the pipeline.
+    where.push(ids.length ? `(c.project = ? OR (c.project IS NULL AND c.pipeline IN (${ids.map(() => "?").join(",")})))` : "c.project = ?");
+    args.push(f.project, ...ids);
   }
   if (f.outcome === "ok") where.push("c.ok = 1");
   else if (f.outcome === "error") where.push("c.ok = 0");
@@ -375,7 +375,7 @@ export function usageSummary(e: Engine, a: UsageArgs): UsageSummary {
     (s.db
       .prepare("SELECT at, project, pipeline, worker, model, task, provider, CASE WHEN failover_from IS NULL THEN 'normal routing' ELSE 'failover for ' || failover_from END AS failover, cost_usd, cost_source, input_tokens, output_tokens, cache_read, cache_write FROM ai_calls WHERE at >= ? AND at < ? ORDER BY at")
       .all(f, t) as unknown as UsageRow[])
-      .map((r) => ({ ...r, project: (r.pipeline ? pipelineProject.get(r.pipeline) : r.project) ?? null }))
+      .map((r) => ({ ...r, project: r.project ?? (r.pipeline ? pipelineProject.get(r.pipeline) : null) ?? null }))
       .filter((r) => !only || r.project === a.project)
       // Shown by name; a project since removed counts as none.
       .map((r) => ({ ...r, project: (r.project && projectNames.get(r.project)) || null }));
@@ -772,7 +772,7 @@ export function projectSummary(e: Engine, project: string, from = 0, to = e.now(
   let costUsd = 0;
   let aiCalls = 0;
   for (const c of calls) {
-    if ((c.pipeline ? pipelineProject.get(c.pipeline) : c.project) !== project) continue;
+    if ((c.project ?? (c.pipeline ? pipelineProject.get(c.pipeline) : null)) !== project) continue;
     aiCalls++;
     costUsd += c.cost_usd ?? 0;
     if (c.pipeline && by.has(c.pipeline)) by.get(c.pipeline)!.cost += c.cost_usd ?? 0;

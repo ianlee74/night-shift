@@ -1,8 +1,9 @@
 import { useContext, useMemo, useState, type ReactNode } from "react";
-import { Err, Field, SettingChoices, Suggestions, type JsonSchema, type SettingChoiceSet } from "../../components";
+import { ConfirmDialog, Err, Field, SettingChoices, StatusText, Suggestions, type JsonSchema, type SettingChoiceSet } from "../../components";
 import { applies } from "../../../shared/form";
 import { freeId, slug } from "../../../shared/ids";
 import { call, useAction, useCall } from "../../lib";
+import { clearUnsaved, useUnsaved } from "../../unsaved";
 import { slackChannelOffers, type SlackChannel } from "./slack-channels";
 
 /** Pieces the settings tabs share: installed module types and write-only secrets. */
@@ -35,6 +36,10 @@ export interface FolderModule {
   trusted: boolean;
   loaded: boolean;
   provides: string[];
+  /** You trusted it, but it provides a connector or provider, which runs inside the app: that needs its own OK. */
+  needsFull?: boolean;
+  /** The contents it is running now, when they're not the ones in the folder (it was changed since you trusted it). */
+  running?: string;
   /** What its package.json asks for (nightShift.permissions). */
   permissions?: { network: string[]; read: string[]; write: string[] };
   /** "sandboxed": functions only, run apart from the app. "full": a connector or provider, run inside it. */
@@ -107,6 +112,23 @@ export function Secrets({
 function SecretRow({ scope, id, name, set, onDone }: { scope: Scope; id: string; name: string; set: boolean; onDone(): void }) {
   const [value, setValue] = useState("");
   const act = useAction();
+  const [deleting, setDeleting] = useState(false);
+  // A typed secret exists only in the box until it's saved.
+  useUnsaved(`secret:${scope}:${id}:${name}`, value !== "", `a new value for the secret ${name}`);
+  const save = async () => {
+    const r = await act.attempt(() => call("secret.set", { scope, id, name, value }), "Saved.");
+    // A failed save keeps what was typed: it can't be read back from anywhere.
+    if (!r.ok) return;
+    clearUnsaved(`secret:${scope}:${id}:${name}`);
+    setValue("");
+    onDone();
+  };
+  const remove = async () => {
+    const r = await act.attempt(() => call("secret.delete", { scope, id, name }));
+    if (!r.ok) return;
+    setDeleting(false);
+    onDone();
+  };
   return (
     <div className="row">
       <span className="mono" style={{ minWidth: 120 }}>
@@ -116,19 +138,20 @@ function SecretRow({ scope, id, name, set, onDone }: { scope: Scope; id: string;
       <input type="password" autoComplete="off" aria-label={`New value for ${name}`} placeholder={set ? "Replace…" : "Value"} value={value} onChange={(e) => setValue(e.target.value)} />
       <button
         disabled={!value || act.busy}
-        onClick={() =>
-          void act.run(() => call("secret.set", { scope, id, name, value }), "Saved.").then((r) => {
-            setValue("");
-            if (r) onDone();
-          })
-        }
+        onClick={() => void save()}
       >
         Save
       </button>
       {set && (
-        <button className="ghost" disabled={act.busy} onClick={() => void act.run(() => call("secret.delete", { scope, id, name })).then((r) => r && onDone())}>
-          Delete
+        <button className="ghost" disabled={act.busy} onClick={() => setDeleting(true)}>
+          Delete…
         </button>
+      )}
+      <StatusText text={act.done} />
+      {deleting && (
+        <ConfirmDialog title={`Delete the secret ${name}?`} confirm="Delete" busy={act.busy} error={act.error} onConfirm={() => void remove()} onClose={() => setDeleting(false)} testId="secret-delete">
+          <p>It's deleted at once and can't be shown or brought back. What uses it stops working until you save a new value.</p>
+        </ConfirmDialog>
       )}
       <Err error={act.error} />
     </div>
@@ -158,7 +181,7 @@ export type { SlackChannel };
  */
 export function SlackChannels({ connector, type, reload = 0, status = false, children }: { connector: string | null; type?: string; reload?: number; status?: boolean; children: ReactNode }) {
   const on = !!connector && type === "slack";
-  const list = useCall<SlackChannel[]>(on ? "slack.channels" : null, { id: connector, reload }, ["config.changed"]);
+  const list = useCall<SlackChannel[]>(on ? "slack.channels" : null, { id: connector, reload }, ["config.changed"], undefined, { keep: connector ?? "" });
   const outer = useContext(Suggestions);
   const value = useMemo(() => (on && list.data ? { ...outer, slackChannel: slackChannelOffers(list.data) } : outer), [on, list.data, outer]);
   let note: ReactNode = null;
@@ -189,7 +212,7 @@ interface AdoTypes {
  */
 export function AdoWorkItemTypes({ connector, type, saved, reload = 0, children }: { connector: string | null; type?: string; saved: boolean; reload?: number; children: ReactNode }) {
   const on = !!connector && type === "azure-devops";
-  const list = useCall<AdoTypes>(on && saved ? "azure-devops.work-item-types" : null, { id: connector, reload }, ["config.changed"]);
+  const list = useCall<AdoTypes>(on && saved ? "azure-devops.work-item-types" : null, { id: connector, reload }, ["config.changed"], undefined, { keep: connector ?? "" });
   const outer = useContext(SettingChoices);
   const failed = list.error;
   const d = list.data;

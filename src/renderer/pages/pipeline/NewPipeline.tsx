@@ -5,7 +5,9 @@ import { AssistantIcon, BlankIcon, CopyIcon, ImportIcon, SampleIcon } from "../.
 import { projectAvatarFace } from "../../project-avatar";
 import { StepBody, StepRail, WizardNav, WizardShell } from "../settings/wizard/Frame";
 import { ImportFields, useImport } from "./FileTab";
-import { projectFor, slugId, useProjectChoice, type ProjectChoice } from "./parts";
+import { readDrawing } from "./drawable";
+import { createEmpty, dropAnswers, leaveAnswers, leftAnswers, likelyId, oneAtATime, type WizardAnswers } from "./new-draft";
+import { projectFor, useProjectChoice, type ProjectChoice } from "./parts";
 import { arranged, drawable, Preview } from "./preview";
 import { allAnswered, answersFor, asked, autofill, joinAnswers, planPages, questionKey, setOwn, setShared, splitAnswers, usersOf, type CartAnswers } from "./sample-cart";
 import type { LatestInfo } from "./sample-update";
@@ -22,7 +24,8 @@ export { drawable } from "./preview";
  * Pipelines → New pipeline: a full-width wizard. First the project it goes in, then how to start.
  * From samples: Choose (put any number in the cart), Set up (their questions, each asked once) and
  * Review. Otherwise: Details and Review. Nothing is written until the last button, so closing it at
- * any point leaves nothing behind. Everything it makes arrives stopped.
+ * any point makes nothing; the answers are kept, and offered when it is opened again. Everything it
+ * makes arrives stopped.
  */
 
 type Start = "assistant" | "example" | "empty" | "copy" | "import";
@@ -184,6 +187,9 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
   const [page, setPage] = useState(0);
   /** The last dry run of example.add for each sample, and the answers it was for. */
   const [dry, setDry] = useState<Record<string, { key: string; r: SampleAdded }>>({});
+  /** Dry runs that failed, by the answers they were for. Try again asks once more. */
+  const [dryFailed, setDryFailed] = useState<Record<string, string>>({});
+  const [dryAgain, setDryAgain] = useState(0);
   const [made, setMade] = useState<string[]>([]);
   const cartSamples = useMemo(() => (examples.data ?? []).filter((s) => cart.includes(s.id)), [examples.data, cart]);
   const pages = useMemo(() => planPages(cartSamples), [cartSamples]);
@@ -225,17 +231,53 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
     const timer = setTimeout(() => {
       for (const { s, key } of todo)
         call<SampleAdded>("example.add", { id: s.id, answers: answersFor(s, answers), project: "id" in choice! ? choice.id : choice, dryRun: true })
-          .then((r) => live && setDry((d) => ({ ...d, [s.id]: { key, r } })))
-          .catch(() => {});
+          .then((r) => live && (setDry((d) => ({ ...d, [s.id]: { key, r } })), setDryFailed(({ [key]: _, ...rest }) => rest)))
+          .catch((e: Error) => live && setDryFailed((f) => ({ ...f, [key]: `${s.title}: ${e.message}` })));
     }, 300);
     return () => {
       live = false;
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantedKey]);
+  }, [wantedKey, dryAgain]);
   const dryNow: Record<string, SampleAdded | null> = Object.fromEntries(cartSamples.map((s) => [s.id, dryOf(s)]));
   const ready = (s: SampleInfo) => allAnswered(s, answers) && !!dryOf(s) && Object.keys(dryOf(s)!.answerErrors).length === 0;
+
+  // ── answers kept when it's closed early ──
+  const finished = useRef(false);
+  /** It made what it was for: there's nothing to come back to. */
+  const finish = () => {
+    finished.current = true;
+    dropAnswers();
+  };
+  const now = useRef<WizardAnswers | null>(null);
+  now.current = { at, page, start, project: { id: into.id, name: into.name, fresh }, brief, name, from, copyName, yaml: imp.yaml, cart, answers, split };
+  useEffect(
+    () => () => {
+      // New from latest starts from the old pipeline's answers, which are still there.
+      if (!finished.current && !latest) leaveAnswers(now.current!);
+    },
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const [before, setBefore] = useState(() => (latest ? null : leftAnswers()));
+  const goOn = (a: WizardAnswers) => {
+    setBefore(null);
+    setStart(a.start);
+    setFresh(a.project.fresh);
+    into.setId(a.project.id);
+    into.setName(a.project.name);
+    setBrief(a.brief);
+    setName(a.name);
+    setFrom(a.from);
+    setCopyName(a.copyName);
+    if (a.yaml) imp.edit(a.yaml);
+    setCart(a.cart);
+    setAnswers(a.answers);
+    setSplit(a.split);
+    setPage(a.page);
+    // A file has to be checked again, so not past where that's done.
+    setAt(a.start === "import" ? Math.min(a.at, 2) : a.at);
+  };
 
   // ── copy ──
   const copyInto = choice && "id" in choice ? choice.id : "";
@@ -246,17 +288,18 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
     let live = true;
     const timer = setTimeout(() => {
       call<CopyDry>("pipeline.copy", { id: from, project: copyInto, ...(copyName.trim() ? { name: copyName.trim() } : {}), dryRun: true })
-        .then((r) => live && setCopyDry({ key: copyKey, r }))
-        .catch(() => {});
+        .then((r) => live && (setCopyDry({ key: copyKey, r }), setDryFailed(({ [copyKey]: _, ...rest }) => rest)))
+        .catch((e: Error) => live && setDryFailed((f) => ({ ...f, [copyKey]: e.message })));
     }, 300);
     return () => {
       live = false;
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [copyKey]);
+  }, [copyKey, dryAgain]);
   const copyDryNow = copyDry && copyDry.key === copyKey ? copyDry.r : null;
   const source = all.data?.find((p) => p.id === from);
+  const unchecked = [...wanted.map((w) => w.key), copyKey].flatMap((k) => (k && dryFailed[k] ? [dryFailed[k]!] : []));
   const projectName = (id?: string) => into.projects.find((x) => x.id === id)?.name ?? id ?? "no project";
   const groupsByProject = useMemo(() => {
     const by = new Map<string, Pipeline[]>();
@@ -267,11 +310,11 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
 
   const preview = useMemo(() => {
     if (start === "copy") return copyDryNow ? arranged(copyDryNow.pipeline) : source ? arranged(source) : null;
-    if (start === "import") return imp.yaml.trim() ? drawable(imp.yaml) : null;
     return null;
-  }, [start, source, imp.yaml, copyDryNow]);
+  }, [start, source, copyDryNow]);
+  const drawing = useMemo(() => (start === "import" && imp.yaml.trim() ? readDrawing(imp.yaml) : null), [start, imp.yaml]);
   const previewProblems: Problem[] = start === "copy" ? (copyDryNow?.problems ?? []) : [];
-  const emptyNote = start === "empty" ? "Add a trigger to start." : start === "import" && imp.yaml.trim() ? "This file can't be drawn here; checking it lists what it would make." : "Pick a starting point to see what it makes.";
+  const emptyNote = start === "empty" ? "Add a trigger to start." : drawing?.problem ? drawing.problem : "Pick a starting point to see what it makes.";
 
   const finalName = start === "empty" ? name.trim() || "New pipeline" : start === "copy" ? copyName.trim() || (source ? source.name : "") : "";
   const sameProject = !!source && !!choice && "id" in choice && source.project === choice.id;
@@ -284,11 +327,7 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
     return id;
   };
   const makeEmpty = async () => {
-    const id = slugId(name);
-    const project = await target();
-    const p: Pipeline = { id, name: name.trim() || "New pipeline", running: false, triggers: [], steps: [], edges: [], retries: [60, 600], project };
-    await call("pipeline.put", { config: p });
-    return id;
+    return createEmpty(call, name, await target());
   };
   /** Adds the cart's samples one after another; what's made leaves the cart, so a retry adds only the rest. */
   const makeSamples = async () => {
@@ -306,6 +345,7 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
   const makeCopy = async () => {
     const project = await target();
     const r = await call<{ id: string; name: string; problems: Problem[] }>("pipeline.copy", { id: from, project, ...(copyName.trim() ? { name: copyName.trim() } : {}) });
+    finish();
     onClose();
     nav.go("pipelines", { id: r.id, mode: "edit" });
     if (source && source.project !== project) {
@@ -326,25 +366,30 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
       });
     }
   };
-  const create = () => {
-    if (start === "import") return void imp.make();
-    if (start === "copy") return void act.run(makeCopy);
-    void act.run(start === "example" ? makeSamples : makeEmpty).then((id) => {
+  const only = useRef(oneAtATime()).current;
+  const create = () =>
+    void only(async () => {
+      if (start === "import") return void ((await imp.make()) && finish());
+      if (start === "copy") return void (await act.run(makeCopy));
+      const id = await act.run(start === "example" ? makeSamples : makeEmpty);
       if (!id) return;
+      finish();
       // New from latest: the old pipeline is never touched, but if it still runs the result offers to stop it.
       if (latest?.running) return setStopOld({ id, stopped: false });
       onClose();
       onOpen(id);
     });
-  };
   /** The Assistant designs in the project being looked at, so that becomes the chosen one first. */
   const openAssistant = () =>
-    void act.run(async () => {
-      const id = await projectFor(choice!);
-      if (scope.id !== id) scope.set(id); // the Assistant designs in the project being looked at
-      onClose();
-      designInAssistant(brief.trim() || undefined);
-    });
+    void only(() =>
+      act.run(async () => {
+        const id = await projectFor(choice!);
+        if (scope.id !== id) scope.set(id); // the Assistant designs in the project being looked at
+        finish();
+        onClose();
+        designInAssistant(brief.trim() || undefined);
+      }),
+    );
 
   // Where Next goes, and what it's called, at each step.
   const here = (pages[page]?.samples ?? []).map((id) => cartSamples.find((s) => s.id === id)).filter((s): s is SampleInfo => !!s);
@@ -377,15 +422,16 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
   const error = act.error;
 
   // Esc closes, Enter does what the main button does (but not inside a text box, where it's a new line or a choice).
-  const keys = useRef({ close: onClose, next });
-  keys.current = { close: onClose, next };
+  const keys = useRef({ close: onClose, next, busy });
+  keys.current = { close: onClose, next, busy };
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       // A dialog over the wizard (a sample's Documentation) has the keys to itself.
       if (document.querySelector(".overlay .modal")) return;
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") return keys.current.close();
       const t = e.target as HTMLElement;
-      if (e.key === "Enter" && !["TEXTAREA", "SELECT", "BUTTON", "A"].includes(t.tagName) && (t as HTMLInputElement).type !== "search" && !keys.current.next.disabled) keys.current.next.go();
+      if (e.key === "Enter" && !e.repeat && !keys.current.busy && !["TEXTAREA", "SELECT", "BUTTON", "A"].includes(t.tagName) && (t as HTMLInputElement).type !== "search" && !keys.current.next.disabled) keys.current.next.go();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -422,7 +468,7 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
         );
       case "empty":
         return (
-          <Field label="Name" help={<span className="mono">id: {slugId(name)}</span>}>
+          <Field label="Name" help={<span className="mono">id: {likelyId(name, (all.data ?? []).map((p) => p.id))}</span>}>
             <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="New pipeline" data-testid="new-name" />
           </Field>
         );
@@ -570,7 +616,7 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
             </>
           )}
         </dl>
-        {start === "import" && <ImportFields s={imp} intro={false} onMade={(id) => (onClose(), onOpen(id))} />}
+        {start === "import" && <ImportFields s={imp} intro={false} onMade={(id) => (finish(), onClose(), onOpen(id))} />}
       </>
     );
 
@@ -657,10 +703,29 @@ export function NewPipeline({ onClose, onOpen, latest }: { onClose(): void; onOp
                 New from latest: version {latest.to} of {latest.title}, beside {latest.name}.
               </p>
             )}
+            {before && step === "project" && (
+              <div className="np-left row" role="status" data-testid="new-left">
+                <span className="grow">You closed New pipeline before it was finished. Your answers are still here.</span>
+                <button onClick={() => goOn(before)} data-testid="new-left-continue">
+                  Continue where I left off
+                </button>
+                <button className="ghost" onClick={() => (dropAnswers(), setBefore(null))}>
+                  Start over
+                </button>
+              </div>
+            )}
             {body}
+            {unchecked.length > 0 && (
+              <div data-testid="new-unchecked">
+                <Err error={`Couldn't check it: ${unchecked.join("; ")}`} />
+                <button className="small" onClick={() => setDryAgain((n) => n + 1)}>
+                  Try again
+                </button>
+              </div>
+            )}
             <Err error={error} />
           </div>
-          {sideBySide && <Preview pipeline={preview} empty={emptyNote} problems={previewProblems} />}
+          {sideBySide && <Preview pipeline={drawing ? drawing.pipeline : preview} empty={emptyNote} problems={drawing?.pipeline && drawing.problem ? [{ level: "warning", message: drawing.problem }] : previewProblems} />}
         </div>
       </StepBody>
       <WizardNav onBack={back} onNext={next.go} nextLabel={next.label} nextDisabled={next.disabled} busy={busy} busyLabel={start === "import" && step === "details" ? "Checking…" : "Working…"}>

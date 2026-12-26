@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import { STEP_KINDS, SUB_TOOL, TOOL_GROUPS, TRIGGER_TOOL, type StepKind } from "./types";
 
 /** What a tool drags: a step kind, "trigger" or "subpipeline". */
@@ -15,11 +15,16 @@ function loadCollapsed(): boolean {
 
 /**
  * The Add panel on the left of the canvas in Edit: every kind with its help text. Click to add, or
- * drag onto the canvas to drop it where you want it. It folds to a strip of glyphs.
+ * drag onto the canvas to drop it where you want it. It folds to a strip of glyphs, and starts folded
+ * on a narrow page (`narrow`), where opening it is for now and doesn't change what's remembered.
  */
-export function ToolPanel({ onAdd, onArrange, canArrange, arrangeTip }: { onAdd(kind: StepKind | "trigger" | "subpipeline"): void; onArrange(): void; canArrange: boolean; arrangeTip: string }) {
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
+export function ToolPanel({ onAdd, onArrange, canArrange, arrangeTip, narrow }: { onAdd(kind: StepKind | "trigger" | "subpipeline"): void; onArrange(): void; canArrange: boolean; arrangeTip: string; narrow?: boolean }) {
+  const [folded, setCollapsed] = useState(loadCollapsed);
+  const [openNow, setOpenNow] = useState(false);
+  useEffect(() => setOpenNow(false), [narrow]);
+  const collapsed = narrow ? !openNow : folded;
   const toggle = () => {
+    if (narrow) return setOpenNow(!openNow);
     const next = !collapsed;
     setCollapsed(next);
     try {

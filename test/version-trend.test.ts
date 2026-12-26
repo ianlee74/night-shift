@@ -56,7 +56,7 @@ const cfg = (extra: Record<string, unknown> = {}) => ({
 let n = 0;
 function add(s: ReturnType<typeof setup>, version: number, o: { cost?: number; ms?: number; stage?: string; ref?: string } = {}) {
   const ref = o.ref ?? `r${++n}`;
-  const id = s.e.runs.createItem({ pipeline: "inbox", version, trigger: "t", connector: "c", ref, title: "x", fields: {}, first: [] });
+  const id = s.e.runs.createItem({ pipeline: "inbox", version, trigger: "t", connector: "c", ref, title: "x", fields: {}, first: [], test: ref.startsWith("test-") });
   s.db.prepare("UPDATE work SET stage = ? WHERE id = ?").run(o.stage ?? "done", id);
   s.db.prepare("INSERT INTO step_runs (work_id, pipeline, step, kind, attempt, graph_version, started_at, ended_at, status, cost_usd) VALUES (?, 'inbox', 'triage', 'decision', 1, ?, 1000, ?, 'ok', 0)").run(id, version, 1000 + (o.ms ?? 2000));
   s.db.prepare("INSERT INTO ai_calls (at, kind, provider, ok, cost_usd, work_id) VALUES (0, 'ask', 'ai', 1, ?, ?)").run(o.cost ?? 0.1, id);

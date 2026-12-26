@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
-import { run } from "../github/exec.js";
+import { git as ownGit } from "../github/exec.js";
 import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
 import type { ProjectBackup, ProjectConfig } from "./config.js";
 import type { PipelineConfig } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { exportable } from "./samples.js";
+import { refuseSecrets } from "./secret-scan.js";
 import type { Store } from "./store.js";
 import { FILE_FORMAT } from "./template-upgrade.js";
 
@@ -28,14 +29,18 @@ export const connectorsOf = (p: PipelineConfig) =>
     ].filter((x): x is string => !!x),
   );
 
-/** A pipeline with the connections and presets it uses, as an Export document. `saved` is every secret name there is. */
-export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved: string[], p: PipelineConfig, version?: string) {
+/**
+ * A pipeline with the connections and presets it uses, as an Export document. `saved` is every secret name there is.
+ * Refused (`ExportRefused`) when a value in it looks like a key or token.
+ */
+export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved: string[], p: PipelineConfig, version?: string, done = "exported") {
   const connectors = [...connectorsOf(p)].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
   const secrets: { scope: string; id: string; name: string }[] = [];
   for (const c of connectors)
     for (const name of new Set([...(registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
       secrets.push({ scope: "connector", id: c.id, name });
   const presets = [...new Set(p.steps.map((st) => st.preset?.id).filter((x): x is string => !!x))].map((id) => s.getConfig("preset", id)).filter((x) => !!x);
+  refuseSecrets({ connections: Object.fromEntries(connectors.map((c) => [c.id, c.config])), presets, pipeline: p }, p.name, done);
   const doc = { nightShift: FILE_FORMAT, connectors, presets, pipelines: [{ ...exportable(p), running: false }], secrets, ...(version ? { versions: { [p.id]: version } } : {}) };
   return { doc, yaml: stringifyYaml(doc), secrets };
 }
@@ -82,8 +87,9 @@ export function backupFiles(i: BackupInput): Map<string, string> {
 export async function projectFiles(d: { store: Store; registry: Registry; secrets: { list(): Promise<string[]> }; budgets: () => { scope: string; target?: string }[] }, project: ProjectConfig) {
   const saved = (await d.secrets.list()).slice().sort();
   const pipelines = new Map<string, string>();
-  for (const p of d.store.listConfig("pipeline")) if (p.project === project.id) pipelines.set(p.id, exportDoc(d.store, d.registry, saved, p).yaml);
+  for (const p of d.store.listConfig("pipeline")) if (p.project === project.id) pipelines.set(p.id, exportDoc(d.store, d.registry, saved, p, undefined, "backed up").yaml);
   const prefix = `project:${project.id}:`;
+  refuseSecrets({ project }, project.name, "backed up");
   return backupFiles({
     project,
     pipelines,
@@ -122,7 +128,7 @@ export const backupWorktree = (home: string, p: Pick<ProjectConfig, "id">, repo:
 class Fail extends Error {}
 
 async function git(dir: string, args: string[], opts: { input?: string; timeoutMs?: number; config?: string[] } = {}) {
-  const r = await run("git", ["-C", dir, ...(opts.config ?? []).flatMap((c) => ["-c", c]), ...args], { input: opts.input, timeoutMs: opts.timeoutMs ?? 180_000 });
+  const r = await ownGit(["-C", dir, ...(opts.config ?? []).flatMap((c) => ["-c", c]), ...args], { input: opts.input, timeoutMs: opts.timeoutMs ?? 180_000 });
   return { ...r, text: r.stdout.trim(), err: r.stderr.trim().slice(0, 400) };
 }
 

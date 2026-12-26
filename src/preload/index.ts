@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("nightShift", {
   },
   /** The title bar's buttons: "minimize", "maximize" (toggles), "close", or "state" to ask. */
   window: (op: "minimize" | "maximize" | "close" | "state") => ipcRenderer.invoke("ns:window", op),
+  /** What the window holds that isn't saved, as it names it: closing and updating ask about it first. */
+  unsaved: (labels: string[]) => ipcRenderer.invoke("ns:unsaved", labels),
   /** Updates: "state" asks where the update stands (title bar), "install" updates now, "check" checks the feed now (Settings),
    *  "update-now" checks and, when a newer version is found, installs it (Settings → About). */
   update: (op: "state" | "install" | "check" | "update-now") => ipcRenderer.invoke("ns:update", op),

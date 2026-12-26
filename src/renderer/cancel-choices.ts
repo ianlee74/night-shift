@@ -1,6 +1,9 @@
 /** The one question a Cancel asks, in Work's Cancel dialog and the Assistant's cancel card. */
 export const CANCEL_QUESTION = "Should Night Shift pick it up again later?";
 
+/** The button that closes the dialog without cancelling: a failed item isn't running. */
+export const keepLabel = (stage: string) => (stage === "failed" ? "Leave it as it is" : "Keep running");
+
 /** One answer to {@link CANCEL_QUESTION}. `id` is the work.cancel flag it sets (retry: true or never: true). */
 export interface CancelChoice {
   id: "retry" | "never";

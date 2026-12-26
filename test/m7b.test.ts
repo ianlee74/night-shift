@@ -55,7 +55,7 @@ describe("OpenAI provider", () => {
     const r = await p.ask({ prompt: "hi", system: "be brief", jsonSchema: schema, model: "m-1" });
     expect(r.value).toEqual({ ok: true });
     expect(r.model).toBe("m-1-2026");
-    expect(r.usage).toMatchObject({ inputTokens: 12, outputTokens: 3, cacheReadTokens: 2 });
+    expect(r.usage).toMatchObject({ inputTokens: 10, outputTokens: 3, cacheReadTokens: 2 });
     const body = f.seen[0]!.body;
     expect(f.seen[0]!.auth).toBe("Bearer sk-test");
     expect(body.model).toBe("m-1");

@@ -1,6 +1,7 @@
 import { defineConnector, type IntakeItem, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
 import { callSignal } from "../core/call-signal.js";
+import { slackMentions, slackText, type SlackMentions } from "./slack-text.js";
 
 /**
  * Slack connector: one workspace, through a Slack app the owner creates from `slackManifest()`.
@@ -21,8 +22,10 @@ import { callSignal } from "../core/call-signal.js";
  *   keeps the first message as `threadText`, `user` is whoever asked, and a thread with replies
  *   adds `conversation` (its messages so far, the bot's marked), so a follow-up can be answered in
  *   context: the bot asks, a person answers, and the answer is a new request.
- *   Socket Mode events are buffered and the engine is told to poll soon; polls also read recent
- *   channel history, so nothing depends on the socket alone.
+ *   Socket Mode events are kept in a log and the engine is told to poll soon; polls also read recent
+ *   channel history, so nothing depends on the socket alone. Several pipelines share one connection,
+ *   so an event is only noted when it arrives: each poll picks what its own query asks for, and
+ *   takes nothing out of the log (the engine knows what it has already taken).
  *   A query says what starts work: every message in `channels`, messages that @mention the bot
  *   (`mentions`), messages in `channels` that don't (`notMentioned`: neither the message nor its
  *   thread's first message mentions the bot), messages that get a `reaction`, and `dms`.
@@ -36,6 +39,7 @@ interface Cfg {
   socketMode: boolean;
   lookbackHours: number;
   notifyChannel?: string;
+  mentions?: SlackMentions;
 }
 
 export interface SlackQuery {
@@ -46,6 +50,23 @@ export interface SlackQuery {
   dms?: boolean;
   allowedUsers?: string[];
 }
+
+/** A message or a reaction heard over Socket Mode. `thread` is its thread's first message, once known. */
+interface Heard {
+  at: number;
+  channel: string;
+  ts: string;
+  thread?: string;
+  msg?: Msg;
+  reaction?: { name: string; user: string };
+}
+
+/** Events kept at most; the oldest go first. */
+const HEARD_MAX = 10_000;
+/** Pages of 200 messages a check reads from one channel at most. */
+const HISTORY_PAGES = 10;
+/** What Slack answers about a thread that no later check will find either. */
+const GONE = new Set(["thread_not_found", "message_not_found", "channel_not_found", "not_in_channel", "is_archived"]);
 
 interface Msg {
   ts: string;
@@ -288,6 +309,7 @@ export default defineConnector({
         .optional()
         .describe("Optional. An action that calls send can name its own channel; this one is used when it doesn't, and by Send test message.")
         .meta({ title: "Default notices channel", suggest: "slackChannel" }),
+      mentions: slackMentions(z),
     }),
   intakeQuery: (z) =>
     z
@@ -334,8 +356,11 @@ export default defineConnector({
   create(ctx) {
     const cfg = ctx.config as Cfg;
     const base = (cfg.baseUrl ?? "https://slack.com/api").replace(/\/+$/, "");
-    /** Threads Socket Mode events pointed at, read on the next poll. */
-    const buffer: { channel: string; ts: string; reactor?: string }[] = [];
+    /** What Socket Mode events said, by message (or reaction), kept as long as checks look back. */
+    const heard = new Map<string, Heard>();
+    /** Goes up with every event, so a read that one arrived during isn't kept. */
+    let events = 0;
+    const say = (text: string) => slackText(text, cfg.mentions);
     let me: { userId: string; botId?: string } | undefined;
     let ws: WebSocket | undefined;
     let closed = false;
@@ -473,19 +498,34 @@ export default defineConnector({
 
     /** Threads read on earlier polls, kept until their latest reply changes. */
     const threads = new Map<string, { latest: string; msgs: Msg[] }>();
+    async function readThread(channel: string, ts: string): Promise<Msg[]> {
+      const before = events;
+      const msgs = await threadMessages(channel, ts);
+      if (events === before) threads.set(threadRef(channel, ts), { latest: msgs[0]?.latest_reply ?? "", msgs });
+      return msgs;
+    }
     async function threadOf(channel: string, root: Msg): Promise<Msg[]> {
       if (!root.latest_reply) return [root];
-      const ref = threadRef(channel, root.ts);
-      const hit = threads.get(ref);
+      const hit = threads.get(threadRef(channel, root.ts));
       // The root comes fresh from history (a reaction may have been added since).
       if (hit && hit.latest === root.latest_reply) return [root, ...hit.msgs.slice(1)];
-      const msgs = await threadMessages(channel, root.ts);
-      threads.set(ref, { latest: root.latest_reply, msgs });
-      return msgs;
+      return readThread(channel, root.ts);
+    }
+
+    /** First messages of threads that events were about. */
+    const roots = new Map<string, Msg>();
+    async function firstMessage(channel: string, ts: string): Promise<Msg | undefined> {
+      const ref = threadRef(channel, ts);
+      const known = roots.get(ref) ?? threads.get(ref)?.msgs[0];
+      if (known) return known;
+      const m = await rootOf(channel, ts);
+      if (m) roots.set(ref, m);
+      return m;
     }
 
     // ── Socket Mode ──
-    let query: SlackQuery = {};
+    /** What recent checks asked for, so only an event one of them could want brings the next check forward. */
+    const asked = new Map<string, { q: SlackQuery; at: number }>();
     let opening: Promise<void> | null = null;
     /** Opens the socket; a call while one is already opening waits for that one. */
     function connect(): Promise<void> {
@@ -503,6 +543,8 @@ export default defineConnector({
         s.onopen = () => {
           socketState = "connected";
           retryMs = 1000;
+          // Replies may have come while nothing was listening.
+          threads.clear();
         };
         s.onclose = () => {
           if (ws === s) ws = undefined;
@@ -524,36 +566,91 @@ export default defineConnector({
       }
     }
 
+    /** Notes the event, then tells Slack it arrived: Slack sends an event again only when it isn't told. */
     async function onEnvelope(s: WebSocket, raw: string) {
       const env = JSON.parse(raw);
+      const e = env.type === "events_api" ? note(env.payload?.event ?? {}) : undefined;
       if (env.envelope_id) s.send(JSON.stringify({ envelope_id: env.envelope_id }));
       if (env.type === "disconnect") return s.close();
-      if (env.type !== "events_api") return;
-      await whoAmI();
-      const e = env.payload?.event ?? {};
-      if (e.type === "reaction_added" && e.item?.type === "message") {
-        if (!query.reaction || e.reaction !== query.reaction) return;
-        const root = await rootOf(e.item.channel, e.item.ts);
-        if (!root) return;
-        const thread = root.thread_ts ?? root.ts;
-        const top = thread === root.ts ? root : await rootOf(e.item.channel, thread);
-        if (top && qualifies(query, e.item.channel, top, e.user)) push({ channel: e.item.channel, ts: top.ts, reactor: e.user });
-        return;
-      }
-      if (e.type !== "message" && e.type !== "app_mention") return;
-      const m = e as Msg & { channel: string };
-      if (isNoise(m) || ownMessage(m)) return;
-      const thread = m.thread_ts ?? m.ts;
-      const root = thread === m.ts ? m : await rootOf(m.channel, thread);
-      if (!root) return;
-      // A reply joins its thread's item when the thread itself started work, or when the reply
-      // itself would (an @mention part way down a thread starts work on the whole thread).
-      if (qualifies(query, m.channel, root) || (thread !== m.ts && qualifies(query, m.channel, m, undefined, root))) push({ channel: m.channel, ts: root.ts });
+      if (e && [...asked.values()].some((a) => mightWant(a.q, e))) ctx.changed?.();
     }
 
-    function push(t: { channel: string; ts: string; reactor?: string }) {
-      buffer.push(t);
-      ctx.changed?.();
+    function note(e: any): Heard | undefined {
+      const at = Date.now();
+      let h: Heard;
+      if (e.type === "reaction_added" && e.item?.type === "message") h = { at, channel: String(e.item.channel), ts: String(e.item.ts), reaction: { name: String(e.reaction), user: String(e.user) } };
+      else if ((e.type === "message" || e.type === "app_mention") && e.channel && e.ts) h = { at, channel: String(e.channel), ts: String(e.ts), thread: String(e.thread_ts ?? e.ts), msg: e as Msg };
+      else return undefined;
+      events++;
+      if (h.thread) threads.delete(threadRef(h.channel, h.thread));
+      // The bot's own messages only change their thread, and edits and the like start nothing.
+      if (h.msg && (isNoise(h.msg) || ownMessage(h.msg))) return undefined;
+      const key = `${threadRef(h.channel, h.ts)}${h.reaction ? `:${h.reaction.name}:${h.reaction.user}` : ""}`;
+      if (!heard.has(key)) heard.set(key, h);
+      if (heard.size > HEARD_MAX) {
+        const oldest = heard.keys().next().value!;
+        heard.delete(oldest);
+        if (events % 1000 === 0) ctx.log(`more than ${HEARD_MAX} live messages in ${cfg.lookbackHours} hours; the oldest are no longer kept`);
+      }
+      return h;
+    }
+
+    /** Whether an event could start work under the query, as far as can be told without asking Slack. */
+    function mightWant(q: SlackQuery, h: Heard): boolean {
+      if (h.reaction) return h.reaction.name === q.reaction && h.reaction.user !== me?.userId && (!q.allowedUsers?.length || q.allowedUsers.includes(h.reaction.user));
+      const m = h.msg!;
+      if (h.thread === h.ts) return qualifies(q, h.channel, m);
+      const root = roots.get(threadRef(h.channel, h.thread!));
+      if (root) return qualifies(q, h.channel, root) || qualifies(q, h.channel, m, undefined, root);
+      return !!(q.mentions || q.reaction || (h.channel.startsWith("D") ? q.dms : q.channels?.includes(h.channel)));
+    }
+
+    /**
+     * The threads the noted events make work of under the query, with who added its trigger emoji.
+     * An event whose thread can't be read now stays noted for the next check, unless it's gone.
+     */
+    async function fromEvents(q: SlackQuery, take: (channel: string, read: () => Promise<Msg[]>, reactor?: string) => Promise<void>) {
+      const old = Date.now() - cfg.lookbackHours * 3600_000;
+      const found = new Map<string, { channel: string; thread: string; reactor?: string; newest: Heard }>();
+      for (const [key, h] of [...heard]) {
+        if (h.at < old) heard.delete(key);
+        else if (mightWant(q, h))
+          try {
+            h.thread ??= (await rootOf(h.channel, h.ts))?.thread_ts ?? h.ts;
+            // A reply joins its thread's item when the thread itself started work, or when the reply
+            // itself would (an @mention part way down a thread starts work on the whole thread).
+            const root = h.thread === h.ts && h.msg ? h.msg : await firstMessage(h.channel, h.thread);
+            if (!root) continue;
+            if (!(h.reaction ? qualifies(q, h.channel, root, h.reaction.user) : qualifies(q, h.channel, root) || (h.thread !== h.ts && qualifies(q, h.channel, h.msg!, undefined, root)))) continue;
+            const ref = threadRef(h.channel, h.thread);
+            found.set(ref, { channel: h.channel, thread: h.thread, reactor: found.get(ref)?.reactor ?? h.reaction?.user, newest: h });
+          } catch (e) {
+            unread(key, h.channel, e);
+          }
+      }
+      for (const f of found.values())
+        await take(
+          f.channel,
+          async () => {
+            const known = threads.get(threadRef(f.channel, f.thread));
+            if (known) return known.msgs;
+            const msgs = await readThread(f.channel, f.thread).catch((e) => {
+              for (const [key, h] of heard) if (e instanceof SlackError && GONE.has(e.code) && h.channel === f.channel && h.thread === f.thread) heard.delete(key);
+              throw e;
+            });
+            // Slack can take a moment to give a message it has just announced.
+            if (f.newest.msg && Date.now() - f.newest.at < 60_000 && !msgs.some((m) => m.ts === f.newest.ts)) threads.delete(threadRef(f.channel, f.thread));
+            return msgs;
+          },
+          f.reactor,
+        );
+      for (const ref of roots.keys()) if (roots.size > HEARD_MAX) roots.delete(ref);
+    }
+
+    function unread(key: string | undefined, channel: string, e: unknown) {
+      const gone = e instanceof SlackError && GONE.has(e.code);
+      if (gone && key) heard.delete(key);
+      ctx.log(`couldn't read a thread in ${channel}: ${(e as Error).message}${key && !gone ? " (trying again at the next check)" : ""}`);
     }
 
     // ── Tools ──
@@ -668,17 +765,19 @@ export default defineConnector({
             return (r.messages?.matches ?? []).map((m: any) => ({ channel: m.channel?.id, ts: m.ts, user: m.user, text: m.text, permalink: m.permalink }));
           }
           case "reply_in_thread": {
-            const r = await api("chat.postMessage", { channel: i.channel, thread_ts: i.threadTs, text: i.text, unfurl_links: false });
+            const r = await api("chat.postMessage", { channel: i.channel, thread_ts: i.threadTs, text: say(i.text), unfurl_links: false });
+            events++;
+            threads.delete(threadRef(i.channel, i.threadTs));
             return { ref: threadRef(i.channel, i.threadTs), ts: r.ts, channel: i.channel };
           }
           case "send": {
             const channel: string | undefined = i.channel || (cfg.notifyChannel && (await channelId(cfg.notifyChannel)));
             if (!channel) throw new Error(`Choose a Slack channel for this notice (${ctx.name} has no default notices channel)`);
-            const r = await api("chat.postMessage", { channel, text: i.title ? `*${i.title}*\n${i.text}` : i.text, unfurl_links: false }).catch((e) => postFailed(e, channel));
+            const r = await api("chat.postMessage", { channel, text: say(i.title ? `*${i.title}*\n${i.text}` : i.text), unfurl_links: false }).catch((e) => postFailed(e, channel));
             return { ref: threadRef(r.channel ?? channel, r.ts), ts: r.ts };
           }
           case "post_message": {
-            const r = await api("chat.postMessage", { channel: i.channel, text: i.text, unfurl_links: false }).catch((e) => postFailed(e, i.channel));
+            const r = await api("chat.postMessage", { channel: i.channel, text: say(i.text), unfurl_links: false }).catch((e) => postFailed(e, i.channel));
             return { ref: threadRef(r.channel ?? i.channel, r.ts), ts: r.ts, channel: r.channel ?? i.channel };
           }
           case "add_reaction":
@@ -705,12 +804,15 @@ export default defineConnector({
       },
       intake: {
         live: () => socketState === "connected",
-        // Mentions outside the watched channels are heard once, over the socket.
-        onePass: () => !!ws || buffer.length > 0,
+        // Mentions outside the watched channels are heard once, over the socket, and forgotten in a restart.
+        onePass: () => !!ws || heard.size > 0,
         async poll(q, cursor) {
           const wanted = (q ?? {}) as SlackQuery;
           // Named channels (#builds) become IDs, which is what messages and events carry.
-          query = { ...wanted, channels: wanted.channels && (await Promise.all(wanted.channels.map(channelId))) };
+          const query: SlackQuery = { ...wanted, channels: wanted.channels && (await Promise.all(wanted.channels.map(channelId))) };
+          asked.delete(JSON.stringify(query));
+          asked.set(JSON.stringify(query), { q: query, at: Date.now() });
+          for (const [k, a] of asked) if (Date.now() - a.at > 24 * 3600_000 || asked.size > 200) asked.delete(k);
           await whoAmI();
           void connect();
           const found = new Map<string, IntakeItem>();
@@ -724,23 +826,24 @@ export default defineConnector({
               const it = fromThread(query, channel, await read(), reactor);
               if (it) add(it);
             } catch (e) {
-              ctx.log(`couldn't read a thread in ${channel}: ${(e as Error).message}`);
+              unread(undefined, channel, e);
             }
           };
-          const events = new Map<string, { channel: string; ts: string; reactor?: string }>();
-          for (const t of buffer.splice(0)) events.set(threadRef(t.channel, t.ts), { ...events.get(threadRef(t.channel, t.ts)), ...t });
-          for (const t of events.values())
-            await take(t.channel, async () => {
-              const msgs = await threadMessages(t.channel, t.ts);
-              if (msgs[0]?.latest_reply) threads.set(threadRef(t.channel, t.ts), { latest: msgs[0].latest_reply, msgs });
-              return msgs;
-            }, t.reactor);
+          await fromEvents(query, take);
 
           // History catches what the socket missed (and is the whole intake without Socket Mode).
           const oldest = String(Math.floor(Date.now() / 1000 - cfg.lookbackHours * 3600));
           for (const channel of query.channels ?? []) {
-            const r = await api("conversations.history", { channel, oldest, limit: 200 });
-            for (const m of (r.messages as Msg[]) ?? []) if (qualifies(query, channel, m)) await take(channel, () => threadOf(channel, m));
+            let next: string | undefined;
+            for (let page = 1; ; page++) {
+              const r = await api("conversations.history", { channel, oldest, limit: 200, cursor: next });
+              for (const m of (r.messages as Msg[]) ?? []) if (qualifies(query, channel, m)) await take(channel, () => threadOf(channel, m));
+              next = r.response_metadata?.next_cursor || undefined;
+              if (!next) break;
+              if (page < HISTORY_PAGES) continue;
+              ctx.log(`${channel} has more than ${HISTORY_PAGES * 200} messages in the last ${cfg.lookbackHours} hours; the older ones weren't checked. A shorter Look back reads them all.`);
+              break;
+            }
           }
           for (const ref of threads.keys()) if (!after(parseRef(ref).ts, oldest)) threads.delete(ref);
           const items = [...found.values()].sort((a, b) => String(a.version).localeCompare(String(b.version)));

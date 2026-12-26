@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Answer, Link, WorkResult, WorkView } from "../sdk/index.js";
 import { CONFIG_KINDS, type ConfigKind } from "./config.js";
+import { createOwnWrites } from "./own-writes.js";
+import { ProgramTrust, approveExisting } from "./program-trust.js";
 import { migrateTemplates } from "./template-upgrade.js";
+import { maskOf, type Mask } from "../shared/mask.js";
 
 /**
  * The work store. One SQLite file, opened by the engine host only. Every stage change is one
@@ -257,6 +260,31 @@ export const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   `
   ALTER TABLE graph_versions ADD COLUMN sample_base TEXT;
   `,
+  // 21: the programs connections may start, approved by the owner. Those already set up count as approved.
+  approveExisting,
+  // 22: running inside the app (a module with a connector or provider) is its own approval, stored as
+  // full:<hash>. Trusting a module used to cover both.
+  `
+  INSERT OR IGNORE INTO module_trust (name, hash, approved_at) SELECT name, 'full:' || hash, approved_at FROM module_trust;
+  `,
+  // 23: what Night Shift wrote and for whom, for the trust gate; it was read from the logs, which are cleared.
+  createOwnWrites,
+  // 24: test items are marked, not told by their ref (a file may be called test-plan.md). Indexes for the
+  // lookups made after every step and every check, which read whole tables.
+  `
+  ALTER TABLE work ADD COLUMN test INTEGER NOT NULL DEFAULT 0;
+  UPDATE work SET test = 1 WHERE title LIKE '[test] %' AND origin_ref GLOB 'test-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]';
+  CREATE INDEX work_pipeline ON work (pipeline, stage);
+  CREATE INDEX work_origin ON work (origin_connector, origin_ref);
+  CREATE INDEX needs_status ON needs (status);
+  CREATE INDEX ai_calls_step ON ai_calls (step_run);
+  CREATE INDEX ai_calls_work ON ai_calls (work_id);
+  CREATE INDEX tool_calls_step ON tool_calls (step_run);
+  CREATE INDEX step_runs_branch ON step_runs (branch_id);
+  CREATE INDEX ai_logs_at ON ai_logs (at);
+  UPDATE ai_calls SET project = (SELECT json_extract(c.data, '$.project') FROM config c WHERE c.kind = 'pipeline' AND c.id = ai_calls.pipeline)
+    WHERE pipeline IS NOT NULL AND project IS NULL;
+  `,
 ];
 
 /** Complete polls in a row an item must be missing from before it counts as having left the search. */
@@ -277,6 +305,8 @@ export function migrate(db: DatabaseSync): number {
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   const row = db.prepare("SELECT value FROM meta WHERE key = 'schema'").get() as { value: string } | undefined;
   let v = row ? Number(row.value) : 0;
+  // Written by a newer version, whose tables this one doesn't know: using it could lose what they hold.
+  if (v > MIGRATIONS.length) throw new Error(`This Night Shift is older than its data (data version ${v}, this app knows ${MIGRATIONS.length}). Install the latest version; nothing was changed.`);
   while (v < MIGRATIONS.length) {
     tx(db, () => {
       const m = MIGRATIONS[v]!;
@@ -317,17 +347,21 @@ export function tx<T>(db: DatabaseSync, fn: () => T): T {
 
 const j = (v: unknown) => (v === undefined ? null : JSON.stringify(v));
 
-/** Replaces any known secret value in a logged value with [secret]. */
-export function scrub(v: unknown): unknown {
-  if (!Store.secretValues.size) return v;
-  if (typeof v === "string") {
-    let s = v;
-    for (const x of Store.secretValues) if (x.length >= 6 && s.includes(x)) s = s.split(x).join("[secret]");
-    return s;
-  }
-  if (Array.isArray(v)) return v.map(scrub);
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]));
-  return v;
+let masked: { size: number; of: Set<string>; mask: Mask } | null = null;
+
+/** Replaces any known secret value in a logged value with [secret], in each form it may be written in (see mask.ts). */
+export function scrub<T>(v: T): T {
+  const known = Store.secretValues;
+  if (!known.size) return v;
+  if (masked?.of !== known || masked.size !== known.size) masked = { size: known.size, of: known, mask: maskOf([...known].filter((x) => x.length >= 6)) };
+  const { mask } = masked;
+  const go = (x: unknown): unknown => {
+    if (typeof x === "string") return mask.text(x);
+    if (Array.isArray(x)) return x.map(go);
+    if (x && typeof x === "object" && !(x instanceof Date)) return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, go(y)]));
+    return x;
+  };
+  return go(v) as T;
 }
 const p = <T>(s: unknown, fallback: T): T => (typeof s === "string" ? (JSON.parse(s) as T) : fallback);
 
@@ -344,6 +378,8 @@ export interface WorkRow {
   pipeline: string;
   origin_connector: string;
   origin_ref: string;
+  /** 1 for an item made with Run a test item. */
+  test: number;
   origin_url: string | null;
   origin_data: string | null;
   title: string;
@@ -653,7 +689,7 @@ export class Store {
   }
 
   event(workId: number, kind: string, text: string, data?: unknown) {
-    this.db.prepare("INSERT INTO timeline (work_id, at, kind, text, data) VALUES (?, ?, ?, ?, ?)").run(workId, this.now(), kind, text, j(data));
+    this.db.prepare("INSERT INTO timeline (work_id, at, kind, text, data) VALUES (?, ?, ?, ?, ?)").run(workId, this.now(), kind, scrub(text), j(scrub(data)));
   }
   timeline(workId: number) {
     return (this.db.prepare("SELECT at, kind, text, data FROM timeline WHERE work_id = ? ORDER BY id").all(workId) as any[]).map((r) => ({
@@ -727,20 +763,20 @@ export class Store {
 
   /** How many of a pipeline's items are being worked on (test items aside). */
   itemsInProgress(pipeline: string): number {
-    return (this.db.prepare("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND slot = 1 AND origin_ref NOT LIKE 'test-%'").get(pipeline) as { n: number }).n;
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM work WHERE pipeline = ? AND slot = 1 AND test = 0").get(pipeline) as { n: number }).n;
   }
   /** How many of a pipeline's items could go on but are waiting for a place (test items aside). */
   itemsWaiting(pipeline: string): number {
     return (
       this.db
-        .prepare("SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.slot = 0 AND w.origin_ref NOT LIKE 'test-%' AND EXISTS (SELECT 1 FROM branches b WHERE b.work_id = w.id AND b.status = 'ready')")
+        .prepare("SELECT COUNT(*) AS n FROM work w WHERE w.pipeline = ? AND w.slot = 0 AND w.test = 0 AND EXISTS (SELECT 1 FROM branches b WHERE b.work_id = w.id AND b.status = 'ready')")
         .get(pipeline) as { n: number }
     ).n;
   }
   /** Titles of the items a trigger made since `sinceMs`, newest first (test items left out). */
   recentTitles(pipeline: string, trigger: string, sinceMs: number, limit: number): string[] {
     const rows = this.db
-      .prepare("SELECT title FROM work WHERE pipeline = ? AND trigger = ? AND created_at >= ? AND origin_ref NOT LIKE 'test-%' ORDER BY id DESC LIMIT ?")
+      .prepare("SELECT title FROM work WHERE pipeline = ? AND trigger = ? AND created_at >= ? AND test = 0 ORDER BY id DESC LIMIT ?")
       .all(pipeline, trigger, sinceMs, limit) as { title: string }[];
     return rows.map((r) => r.title);
   }
@@ -755,12 +791,13 @@ export class Store {
     return this.tx(() => {
       const r = this.db
         .prepare("INSERT INTO needs (work_id, stage, worker, question, choices, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
-        .run(workId, stage, worker, question, j(choices), this.now());
+        .run(workId, stage, worker, String(scrub(question)), j(choices), this.now());
       const id = Number(r.lastInsertRowid);
       actions.forEach((a, i) =>
+        // Its input stays as it is: it's what runs when you approve.
         this.db
           .prepare("INSERT INTO actions (needs_id, idx, connector, tool, input, summary, link, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')")
-          .run(id, i, a.connector, a.tool, JSON.stringify(a.input ?? {}), a.summary, j(a.link)),
+          .run(id, i, a.connector, a.tool, JSON.stringify(a.input ?? {}), String(scrub(a.summary)), j(a.link)),
       );
       return id;
     });
@@ -820,7 +857,7 @@ export class Store {
   // ── intake bookkeeping ──
   /** Whether another pipeline has made an item from this source item (test items aside). */
   takenElsewhere(pipeline: string, connector: string, ref: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM work WHERE origin_connector = ? AND origin_ref = ? AND pipeline != ? AND origin_ref NOT LIKE 'test-%' LIMIT 1").get(connector, ref, pipeline);
+    return !!this.db.prepare("SELECT 1 FROM work WHERE origin_connector = ? AND origin_ref = ? AND pipeline != ? AND test = 0 LIMIT 1").get(connector, ref, pipeline);
   }
   seen(pipeline: string, connector: string, ref: string) {
     return this.db.prepare("SELECT version, work_id, trigger, left_at, blocked_by, blocked_checked FROM seen WHERE pipeline = ? AND connector = ? AND ref = ?").get(pipeline, connector, ref) as
@@ -972,7 +1009,8 @@ export class Store {
     const res = this.db
       .prepare(
         `INSERT INTO ai_calls (at, kind, provider, model, task, reason, pipeline, worker, stage, work_id, session_id, input_tokens, output_tokens, cache_read, cache_write, images, duration_ms, cost_usd, cost_source, ok, error, failover_from, prompts, project, step_run, graph_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           COALESCE(?, (SELECT json_extract(c.data, '$.project') FROM config c WHERE c.kind = 'pipeline' AND c.id = ?)), ?,
            COALESCE((SELECT r.graph_version FROM step_runs r WHERE r.id = ?), (SELECT w.graph_version FROM work w WHERE w.id = ?)))`,
       )
       .run(
@@ -996,10 +1034,11 @@ export class Store {
         u.costUsd ?? null,
         u.costSource ?? (u.costUsd === undefined ? "unknown" : "vendor"),
         r.ok ? 1 : 0,
-        r.error ?? null,
+        r.error === undefined ? null : (scrub(r.error) as string),
         r.failoverFrom ?? null,
         r.prompts && Object.keys(r.prompts).length ? JSON.stringify(r.prompts) : null,
         r.pipeline ? null : (r.project ?? null),
+        r.pipeline ?? null,
         r.stepRun ?? null,
         r.stepRun ?? null,
         r.workId ?? null,
@@ -1022,17 +1061,12 @@ export class Store {
    * Billed spend since `from`: vendor-reported or priced cost, plus API-equivalent cost when asked.
    * `unknown` counts calls whose cost isn't known.
    */
-  spend(f: { from: number; pipeline?: string; pipelines?: string[]; project?: string; provider?: string; workId?: number; includeEquivalent?: boolean; failoverFrom?: string }): { usd: number; unknown: number } {
+  spend(f: { from: number; pipeline?: string; project?: string; provider?: string; workId?: number; includeEquivalent?: boolean; failoverFrom?: string }): { usd: number; unknown: number } {
     const where = ["at >= ?"];
     const args: (string | number)[] = [f.from];
     if (f.pipeline) (where.push("pipeline = ?"), args.push(f.pipeline));
-    // Several pipelines (a project's). None at all matches nothing.
-    // With `project`: also the calls with no pipeline that were made for that project.
-    if (f.pipelines) {
-      const own = f.project ? "(pipeline IS NULL AND project = ?)" : "0";
-      where.push(f.pipelines.length ? `(pipeline IN (${f.pipelines.map(() => "?").join(",")}) OR ${own})` : own);
-      args.push(...f.pipelines, ...(f.project ? [f.project] : []));
-    }
+    // The project it was in at the time: a pipeline that moves leaves its past spend behind.
+    if (f.project) (where.push("project = ?"), args.push(f.project));
     if (f.provider) (where.push("provider = ?"), args.push(f.provider));
     if (f.workId !== undefined) (where.push("work_id = ?"), args.push(f.workId));
     if (f.failoverFrom) (where.push("failover_from = ?"), args.push(f.failoverFrom));
@@ -1047,11 +1081,22 @@ export class Store {
     return this.db.prepare("SELECT * FROM ai_calls WHERE work_id = ? ORDER BY id").all(workId);
   }
 
+  // ── what may run on this PC ──
+  /** The programs connections may start (see program-trust.ts). */
+  get programs() {
+    return (this.programTrust ??= new ProgramTrust(this.db, () => this.now()));
+  }
+  private programTrust?: ProgramTrust;
+
   // ── module trust ──
   trusted(name: string, hash: string) {
     return !!this.db.prepare("SELECT 1 FROM module_trust WHERE name = ? AND hash = ?").get(name, hash);
   }
   trust(name: string, hash: string) {
     this.db.prepare("INSERT OR IGNORE INTO module_trust (name, hash, approved_at) VALUES (?, ?, ?)").run(name, hash, this.now());
+  }
+  /** Ends every approval of a module, whatever its contents were. */
+  untrust(name: string) {
+    this.db.prepare("DELETE FROM module_trust WHERE name = ?").run(name);
   }
 }

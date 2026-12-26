@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import GUIDE from "../../../docs/USER-GUIDE.md?raw";
 import { cls, useNav } from "../lib";
 import { headings, Markdown, plain, slug } from "../Markdown";
@@ -26,22 +26,41 @@ export function sections(src: string): Section[] {
   return out.filter((s) => s.text.trim());
 }
 
+/** One section, parsed and drawn once: typing in the search only shows or hides it. */
+const SectionText = memo(function SectionText({ text, hidden, onAnchor }: { text: string; hidden: boolean; onAnchor(id: string): void }) {
+  return (
+    <div hidden={hidden}>
+      <Markdown text={text} onAnchor={onAnchor} />
+    </div>
+  );
+});
+
 export function Help() {
   const nav = useNav();
   const [q, setQ] = useState("");
+  // The box keeps up with typing while the sections catch up.
+  const search = useDeferredValue(q);
   const body = useRef<HTMLDivElement>(null);
-  const all = useMemo(() => sections(GUIDE), []);
+  const all = useMemo(() => sections(GUIDE).map((s) => ({ ...s, lower: s.text.toLowerCase() })), []);
   const toc = useMemo(() => headings(GUIDE).filter((h) => h.level === 2 || h.level === 3), []);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = words.length ? all.filter((s) => words.every((w) => s.text.toLowerCase().includes(w))) : all;
-  const text = shown.map((s) => s.text).join("\n");
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length ? all.filter((s) => words.every((w) => s.lower.includes(w))) : all;
+  const visible = new Set(shown.map((s) => s.id));
   const [current, setCurrent] = useState<string | null>(null);
 
-  const jump = (id: string) => {
-    if (words.length && !document.getElementById(id)) setQ("");
+  const jump = useCallback((id: string) => {
+    // In a section the search hides: the search goes, and it's scrolled to once it shows.
+    if (!document.getElementById(id)?.offsetParent) setQ("");
     setCurrent(id);
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" }));
-  };
+    setTo({ id });
+  }, []);
+  const [to, setTo] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    const el = to && document.getElementById(to.id);
+    if (!el || !el.offsetParent) return;
+    el.scrollIntoView({ block: "start" });
+    setTo(null);
+  }, [to, search]);
 
   useEffect(() => {
     if (nav.params.section) jump(nav.params.section);
@@ -75,11 +94,12 @@ export function Help() {
         </p>
       </aside>
       <div className="help-body" ref={body}>
-        {shown.length ? (
-          <Markdown text={text} onAnchor={jump} />
-        ) : (
+        {all.map((s) => (
+          <SectionText key={s.id} text={s.text} hidden={!visible.has(s.id)} onAnchor={jump} />
+        ))}
+        {!shown.length && (
           <p className="dim" data-testid="help-none">
-            Nothing in the guide mentions “{q}”. Try fewer words, or ask the Assistant.
+            Nothing in the guide mentions “{search}”. Try fewer words, or ask the Assistant.
           </p>
         )}
       </div>

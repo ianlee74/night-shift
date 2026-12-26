@@ -3,7 +3,7 @@ import type { UsageSummary } from "../../../shared/ui";
 import { Err, Loading } from "../../components";
 import { csv, download, money, tokens, useCall, useProject } from "../../lib";
 import { ProviderChart, ProviderTable, providerCsv } from "./ProviderReport";
-import { DAY, RangeBar, Stat, isoDay, rangeOf, type Range, type RangeState } from "./shared";
+import { RangeBar, Stat, isoDay, lastTwoWeeks, rangeOf, type Range, type RangeState } from "./shared";
 import "./spend.css";
 
 /**
@@ -13,7 +13,7 @@ import "./spend.css";
  */
 export function Providers({ start }: { start?: RangeState }) {
   const [range, setRange] = useState<Range>(start?.range ?? "7d");
-  const [custom, setCustom] = useState(() => start?.custom ?? { from: isoDay(Date.now() - 13 * DAY), to: isoDay(Date.now()) });
+  const [custom, setCustom] = useState(() => start?.custom ?? lastTwoWeeks(Date.now()));
   const [compare, setCompare] = useState(start?.compare ?? true);
   // The range is fixed when it's chosen, so live reloads keep the same window.
   const [now, setNow] = useState(() => start?.now ?? Date.now());

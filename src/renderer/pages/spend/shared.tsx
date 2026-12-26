@@ -1,14 +1,15 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Empty, Toggle, TrendArrow } from "../../components";
 import { trendOf } from "../../../shared/trend";
-import { cls } from "../../lib";
+import { cls, useCall } from "../../lib";
 import { ProjectTag } from "../home/ProjectNote";
-import { chartWidth, labelStep } from "./chart-size";
+import { axis, chartWidth, labelStep } from "./chart-size";
+import type { Range } from "./range";
 import "./spend.css";
 
 /** What Spend's Summary, AI providers and API usage tabs share: the range bar, a figure tile and the stacked chart. */
 
-export type Range = "today" | "7d" | "30d" | "month" | "custom";
+export { isoDay, lastTwoWeeks, rangeOf, type Range } from "./range";
 export const RANGES: { id: Range; label: string }[] = [
   { id: "today", label: "Today" },
   { id: "7d", label: "7 days" },
@@ -16,7 +17,6 @@ export const RANGES: { id: Range; label: string }[] = [
   { id: "month", label: "This month" },
   { id: "custom", label: "Custom" },
 ];
-export const DAY = 86_400_000;
 
 /** What a tab's range bar is set to, so another tab can open on the same window. */
 export interface RangeState {
@@ -27,31 +27,11 @@ export interface RangeState {
   now: number;
 }
 
-const startOfDay = (t: number) => {
-  const d = new Date(t);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-export const isoDay = (t: number) => {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-const parseDay = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y!, (m ?? 1) - 1, d ?? 1).getTime();
-};
-
-export function rangeOf(r: Range, custom: { from: string; to: string }, now: number) {
-  if (r === "today") return { from: startOfDay(now), to: now };
-  if (r === "7d") return { from: startOfDay(now) - 6 * DAY, to: now };
-  if (r === "30d") return { from: startOfDay(now) - 29 * DAY, to: now };
-  if (r === "month") {
-    const d = new Date(now);
-    return { from: new Date(d.getFullYear(), d.getMonth(), 1).getTime(), to: now };
-  }
-  const from = parseDay(custom.from);
-  const to = parseDay(custom.to) + DAY; // the end day is included
-  return { from, to: Math.max(from + 1, to) };
+/** Names pipelines by their id; one that's gone keeps its id. */
+export function usePipelineNames(): (id: string | null | undefined) => string {
+  const list = useCall<{ id: string; name: string }[]>("pipeline.list", {}, ["config.changed", "app.ready"]);
+  const names = useMemo(() => new Map((list.data ?? []).map((p) => [p.id, p.name])), [list.data]);
+  return (id) => (id ? (names.get(id) ?? id) : "");
 }
 
 /** The range chips, Custom dates, Compare to previous, Refresh and Export CSV. */
@@ -121,7 +101,8 @@ export function Stat({ label, value, cur, prev, note, lowerIsBetter }: { label: 
   let tone: "good" | "bad" | null = null;
   const t = trendOf(cur, prev, { lowerIsBetter });
   if (t) {
-    tone = t.tone;
+    // Nothing to compare with is neither better nor worse.
+    tone = t.pct === null ? null : t.tone;
     if (t.dir === "flat") delta = "no change";
     else if (t.pct === null) delta = "new";
     else delta = `${t.dir === "up" ? "▲" : "▼"} ${Math.abs(t.pct).toFixed(Math.abs(t.pct) < 10 ? 1 : 0)}% vs previous`;
@@ -154,13 +135,6 @@ export function CellTrend({ cur, prev, compared, lowerIsBetter, fmt, testId }: {
 
 const color = (k: string, i: number) => (k === "other" ? "var(--series-other)" : `var(--series-${(i % 6) + 1})`);
 
-function niceMax(v: number) {
-  if (v <= 0) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
-  return 10 * p;
-}
-
 export interface ChartSeries {
   bucket: "hour" | "day";
   keys: string[];
@@ -168,14 +142,16 @@ export interface ChartSeries {
 }
 
 /**
- * Stacked bars per bucket (inline SVG), with a hover readout and a legend. `pipelines`: the keys are
- * pipelines, so the legend names each one's project. `format` writes a value (`digits`: decimals for
+ * Stacked bars per bucket (inline SVG), with a hover readout and a legend, or the same figures as a
+ * table (Show as table), which the keyboard and a screen reader can go through. `pipelines`: the keys
+ * are pipelines, so they are named, with each one's project. `whole`: the values are counts. `format` writes a value (`digits`: decimals for
  * the axis). `labelOf` names a key in the legend and readout. It is drawn at the width it has, so
  * the text keeps its size in a narrow card.
  */
 export function Chart({
   s,
   pipelines,
+  whole,
   format,
   aria,
   empty,
@@ -184,6 +160,7 @@ export function Chart({
 }: {
   s: ChartSeries;
   pipelines?: boolean;
+  whole?: boolean;
   format: (v: number, digits?: number) => string;
   aria: string;
   empty: string;
@@ -191,6 +168,8 @@ export function Chart({
   tipExtra?: (p: ChartSeries["points"][number]) => ReactNode;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [table, setTable] = useState(false);
+  const pipelineName = usePipelineNames();
   // The wrapper is only there once there is something to draw, so it's kept in state to be measured then.
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [measured, setMeasured] = useState(0);
@@ -210,16 +189,60 @@ export function Chart({
   const T = 8;
   const n = s.points.length;
   const totals = s.points.map((p) => s.keys.reduce((a, k) => a + (p.values[k] ?? 0), 0));
-  const max = niceMax(Math.max(0, ...totals));
+  const { ticks, top: max, digits } = axis(Math.max(0, ...totals), whole);
   if (!n || totals.every((x) => x === 0)) return <Empty>{empty}</Empty>;
-  const name = labelOf ?? ((k: string) => k);
+  const name = labelOf ?? ((k: string) => (pipelines && k !== "other" ? pipelineName(k) : k));
   const bw = (W - L - 4) / n;
   const barW = Math.max(1, Math.min(36, bw - 3));
   const y = (v: number) => T + (H - T - B) * (1 - v / max);
   const fmtX = (t: number) => (s.bucket === "hour" ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric" }) : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
   const labelEvery = labelStep(n, W);
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
   const h = hover !== null ? s.points[hover] : null;
+  const longX = (t: number) => (s.bucket === "hour" ? new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric" }) : new Date(t).toLocaleDateString());
+  const swap = (
+    <button className="link small" aria-pressed={table} onClick={() => setTable(!table)} data-testid="chart-as-table">
+      {table ? "Show as chart" : "Show as table"}
+    </button>
+  );
+  if (table)
+    return (
+      <div ref={setBox}>
+        <div className="chart-table" tabIndex={0} role="region" aria-label={aria}>
+          <table className="list spend-table">
+            <thead>
+              <tr>
+                <th scope="col">{s.bucket === "hour" ? "Hour" : "Day"}</th>
+                <th scope="col" className="num">
+                  Total
+                </th>
+                {s.keys.map((k) => (
+                  <th key={k} scope="col" className="num">
+                    {name(k) || "(none)"}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {s.points.map((p, i) => (
+                <tr key={p.start}>
+                  <th scope="row">{longX(p.start)}</th>
+                  <td className="num">
+                    {format(totals[i]!)}
+                    {tipExtra?.(p)}
+                  </td>
+                  {s.keys.map((k) => (
+                    <td key={k} className="num">
+                      {p.values[k] ? format(p.values[k]) : ""}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {swap}
+      </div>
+    );
   return (
     <div ref={setBox}>
       <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={aria} onMouseLeave={() => setHover(null)}>
@@ -227,7 +250,7 @@ export function Chart({
           <g key={v}>
             <line className={v === 0 ? "baseline" : "gridline"} x1={L} x2={W} y1={y(v)} y2={y(v)} />
             <text x={L - 6} y={y(v) + 4} textAnchor="end">
-              {format(v, Math.min(4, Math.max(0, Math.ceil(-Math.log10(max / 4)))))}
+              {format(v, digits)}
             </text>
           </g>
         ))}
@@ -260,9 +283,7 @@ export function Chart({
       <div className="chart-tip" aria-live="polite">
         {h ? (
           <>
-            <b>
-              {s.bucket === "hour" ? new Date(h.start).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric" }) : new Date(h.start).toLocaleDateString()}
-            </b>
+            <b>{longX(h.start)}</b>
             {": "}
             {format(totals[hover!]!)} ·{" "}
             {s.keys
@@ -284,6 +305,7 @@ export function Chart({
           </span>
         ))}
       </div>
+      {swap}
     </div>
   );
 }
