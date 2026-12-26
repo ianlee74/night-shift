@@ -18,7 +18,7 @@ import { fileFormatProblem, upgradeFile } from "../core/template-upgrade.js";
 import { checkRequirements, setupRequirements } from "./requirements-check.js";
 import { RETENTION_KEY, retentionDays, transcriptDisk } from "../core/retention.js";
 import { scrub, type WorkRow } from "../core/store.js";
-import { secretName } from "../core/gateway.js";
+import { connectorDir, secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, setupOf, worktreeRoot } from "../core/projects.js";
 import { git } from "../github/exec.js";
 import { addWorktree, removeFolder, removeWorktree, safeBranch } from "../github/worktrees.js";
@@ -821,6 +821,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
           for (const n of await e.secrets.list()) if (n.startsWith(secretName("project", id, ""))) await e.secrets.delete(n);
         }
         const removed = s.deleteConfig(kind, id);
+        if (kind === "connector" && removed) {
+          await e.gateway.reset(id);
+          fs.rmSync(connectorDir(d.home, id), { recursive: true, force: true });
+        }
         if (kind === "project" && removed) {
           s.deleteProjectLog(id);
           s.deleteProjectIcon(id);

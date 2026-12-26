@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { defineConnector, type IntakeItem, type ToolDef } from "../sdk/index.js";
 import { retryAfter } from "./http.js";
 import { callSignal } from "../core/call-signal.js";
@@ -22,7 +24,8 @@ import { slackMentions, slackText, type SlackMentions } from "./slack-text.js";
  *   keeps the first message as `threadText`, `user` is whoever asked, and a thread with replies
  *   adds `conversation` (its messages so far, the bot's marked), so a follow-up can be answered in
  *   context: the bot asks, a person answers, and the answer is a new request.
- *   Socket Mode events are kept in a log and the engine is told to poll soon; polls also read recent
+ *   Socket Mode events are kept in a log (and in a file, before Slack is told they arrived, so a
+ *   restart loses none) and the engine is told to poll soon; polls also read recent
  *   channel history, so nothing depends on the socket alone. Several pipelines share one connection,
  *   so an event is only noted when it arrives: each poll picks what its own query asks for, and
  *   takes nothing out of the log (the engine knows what it has already taken).
@@ -358,6 +361,10 @@ export default defineConnector({
     const base = (cfg.baseUrl ?? "https://slack.com/api").replace(/\/+$/, "");
     /** What Socket Mode events said, by message (or reaction), kept as long as checks look back. */
     const heard = new Map<string, Heard>();
+    const file = ctx.dataDir && cfg.socketMode ? path.join(ctx.dataDir, "events.jsonl") : undefined;
+    /** Lines in the file, and when it was last written whole. */
+    let kept = { lines: 0, at: Date.now() };
+    if (file) load(file);
     /** Goes up with every event, so a read that one arrived during isn't kept. */
     let events = 0;
     const say = (text: string) => slackText(text, cfg.mentions);
@@ -575,6 +582,45 @@ export default defineConnector({
       if (e && [...asked.values()].some((a) => mightWant(a.q, e))) ctx.changed?.();
     }
 
+    /** Events an earlier run heard. A line that can't be read (cut off by a crash) is left out. */
+    function load(f: string) {
+      let text = "";
+      try {
+        text = fs.readFileSync(f, "utf8");
+      } catch {
+        return;
+      }
+      for (const l of text.split("\n"))
+        try {
+          const [key, h] = JSON.parse(l) as [string, Heard];
+          if (h.at >= Date.now() - cfg.lookbackHours * 3600_000) heard.set(key, h);
+        } catch {}
+      rewrite(f);
+    }
+
+    /** Leaves only what is still looked back at in the file. */
+    function rewrite(f: string) {
+      try {
+        fs.writeFileSync(`${f}.new`, [...heard].map((x) => `${JSON.stringify(x)}\n`).join(""));
+        fs.renameSync(`${f}.new`, f);
+        kept = { lines: heard.size, at: Date.now() };
+      } catch (e) {
+        ctx.log(`couldn't tidy the kept live messages: ${(e as Error).message}`);
+      }
+    }
+
+    /** Keeps an event some check may want. Without a check yet, any may. */
+    function keep(key: string, h: Heard) {
+      if (!file || (asked.size && ![...asked.values()].some((a) => mightWant(a.q, h)))) return;
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, `${JSON.stringify([key, h])}\n`);
+        if (++kept.lines > HEARD_MAX || Date.now() - kept.at > 24 * 3600_000) rewrite(file);
+      } catch (e) {
+        ctx.log(`couldn't keep a live message for after a restart: ${(e as Error).message}`);
+      }
+    }
+
     function note(e: any): Heard | undefined {
       const at = Date.now();
       let h: Heard;
@@ -586,7 +632,10 @@ export default defineConnector({
       // The bot's own messages only change their thread, and edits and the like start nothing.
       if (h.msg && (isNoise(h.msg) || ownMessage(h.msg))) return undefined;
       const key = `${threadRef(h.channel, h.ts)}${h.reaction ? `:${h.reaction.name}:${h.reaction.user}` : ""}`;
-      if (!heard.has(key)) heard.set(key, h);
+      if (!heard.has(key)) {
+        heard.set(key, h);
+        keep(key, h);
+      }
       if (heard.size > HEARD_MAX) {
         const oldest = heard.keys().next().value!;
         heard.delete(oldest);

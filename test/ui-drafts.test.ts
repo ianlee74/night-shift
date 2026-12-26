@@ -43,6 +43,20 @@ describe("the unsaved list", () => {
     expect(leaveQuestion()).toBeNull();
   });
 
+  it("asks about one thing only, when only that would close", async () => {
+    setUnsaved("project:x", "the project Website");
+    const go = vi.fn();
+    leaving(go, "variable:x");
+    expect(go).toHaveBeenCalledOnce();
+    await expect(confirmLeave("variable:x")).resolves.toBe(true);
+    setUnsaved("variable:x", "the variable TOKEN, not added yet");
+    leaving(go, "variable:x");
+    expect(leaveQuestion()?.labels).toEqual(["the variable TOKEN, not added yet"]);
+    leaveQuestion()!.answer(false);
+    await Promise.resolve();
+    expect(go).toHaveBeenCalledOnce();
+  });
+
   it("tells its watchers only of changes", () => {
     const seen: string[][] = [];
     const off = watchUnsaved(() => seen.push(unsavedLabels()));

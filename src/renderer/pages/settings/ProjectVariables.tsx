@@ -7,6 +7,9 @@ import { type Project, CONFIG } from "./project-model";
 
 /** The project's variables and secrets. */
 
+/** The unsaved entry of a variable that is typed but not added: it goes when this panel closes. */
+export const variableKey = (project: string) => `variable:${project}`;
+
 export function Variables(props: { p: Project; ws: Workspace; set(w: Partial<Workspace>): void }) {
   const env = props.ws.env;
   const secrets = useCall<string[]>("secret.list", { scope: "project", id: props.p.id }, CONFIG);
@@ -15,7 +18,7 @@ export function Variables(props: { p: Project; ws: Workspace; set(w: Partial<Wor
   const [value, setValue] = useState("");
   const [secret, setSecret] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
-  useUnsaved(`variable:${props.p.id}`, value !== "", key ? `the variable ${key}, not added yet` : "a variable that isn't added yet");
+  useUnsaved(variableKey(props.p.id), value !== "", key ? `the variable ${key}, not added yet` : "a variable that isn't added yet");
   const prefix = `project:${props.p.id}:`;
   const ok = /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
   const add = async () => {

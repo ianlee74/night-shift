@@ -3,10 +3,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addOlder, takeNewest, type Paged } from "../src/renderer/pages/newest-list.js";
+import { fieldsOf, priceOf } from "../src/renderer/pages/settings/price-fields.js";
 import { axis } from "../src/renderer/pages/spend/chart-size.js";
 import { dayStart, lastTwoWeeks, rangeOf } from "../src/renderer/pages/spend/range.js";
 import { allLoaded, chipCount, stageOfChip } from "../src/renderer/pages/work/chips.js";
 import { columnsFor, leadColumns } from "../src/renderer/pages/work/columns.js";
+import { notSaved, type LiveStep } from "../src/renderer/pages/work/live-steps.js";
 import { keepLabel } from "../src/renderer/cancel-choices.js";
 
 const list = (from: number, to: number, more: boolean): Paged<{ id: number }> => ({ rows: Array.from({ length: from - to + 1 }, (_, i) => ({ id: from - i })), more });
@@ -132,5 +134,53 @@ describe("names and labels", () => {
   it("draws the Assistant's conversation without the box's text, so typing doesn't redraw it", () => {
     expect(read("assistant/EntryView.tsx")).toContain("EntryView = memo(");
     expect(read("assistant/Assistant.tsx")).not.toMatch(/setText/);
+  });
+});
+
+describe("a running item's steps", () => {
+  const step = (text: string, session = "a"): LiveStep => ({ type: "text", text, session });
+  const texts = (xs: LiveStep[]) => xs.map((s) => s.text);
+
+  it("shows only what the transcript doesn't have yet", () => {
+    const live = ["2", "3", "4"].map((t) => step(t));
+    const saved = (...t: string[]) => [{ session: "a", steps: t.map((x) => ({ type: "text", text: x })) }];
+    expect(notSaved(live, saved("1", "2", "3", "4"))).toEqual([]);
+    // The file was a step behind: that step isn't lost.
+    expect(texts(notSaved(live, saved("1", "2", "3")))).toEqual(["4"]);
+    expect(texts(notSaved(live, saved("1")))).toEqual(["2", "3", "4"]);
+    expect(texts(notSaved(live, []))).toEqual(["2", "3", "4"]);
+    // The same step twice in a row, saved once so far.
+    expect(texts(notSaved([step("x"), step("x")], saved("x")))).toEqual(["x"]);
+  });
+  it("tells sessions apart, and follows a run that moved to another account", () => {
+    const live = [step("1"), step("1", "b"), step("2"), step("2", "b")];
+    expect(notSaved(live, [{ session: "a", steps: [step("1"), step("2")] }])).toEqual([live[1], live[3]]);
+    const moved = [step("1"), step("2"), step("3")];
+    expect(texts(notSaved(moved, [{ session: "a", steps: [step("1")] }, { session: "new", steps: [step("2")] }]))).toEqual(["3"]);
+  });
+});
+
+describe("a model's price boxes", () => {
+  it("show what was saved, so nothing is left unsaved after a save", () => {
+    const typed = { ...fieldsOf({ input: 3 }), input: "3.0", output: "15.50" };
+    const saved = priceOf(typed)!;
+    expect(saved).toEqual({ input: 3, output: 15.5 });
+    expect(fieldsOf(saved)).toMatchObject({ input: "3", output: "15.5", image: "" });
+    expect(priceOf(fieldsOf({ input: 1, longContext: { above: 200000, input: 2 } }))).toEqual({ input: 1, longContext: { above: 200000, input: 2 } });
+    expect(priceOf(fieldsOf(undefined))).toBeNull();
+  });
+});
+
+describe("Spend's filters", () => {
+  it("are there before the calls are, so a change of filter doesn't take them away", async () => {
+    const CALLS: string = "../src/renderer/pages/spend/Calls.tsx";
+    const { Calls } = await import(CALLS);
+    const html = renderToStaticMarkup(createElement(Calls));
+    for (const label of ["Pipeline", "Step", "Model", "Outcome"]) expect(html).toContain(`<label>${label}<select>`);
+    expect(html).not.toContain("Nothing is running");
+    expect(html).not.toContain("No AI calls match");
+  });
+  it("keep the last figures up, so Stack by and By stay on the page", () => {
+    for (const f of ["Summary", "ApiUsage"]) expect(readFileSync(`src/renderer/pages/spend/${f}.tsx`, "utf8")).toMatch(/useCall<.*\{ keep: project\.id \?\? "all projects" \}/);
   });
 });

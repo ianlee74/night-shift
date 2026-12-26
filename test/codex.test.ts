@@ -10,7 +10,7 @@ import { Registry } from "../src/core/modules.js";
 import { dispatch } from "../src/host/commands.js";
 import { engineCommands } from "../src/host/engine-commands.js";
 import { startPipeServer } from "../src/host/pipe.js";
-import codex, { defaultCommand, dropOptionalNulls, eventsOf, hasOpenMap, resetOf, strictSchema, toml } from "../src/providers/codex.js";
+import codex, { defaultCommand, dropOptionalNulls, eventsOf, hasOpenMap, resetOf, strictSchema, toml, windowsSandbox } from "../src/providers/codex.js";
 import { defineConnector } from "../src/sdk/index.js";
 import { pipeName } from "../src/shared/home.js";
 
@@ -183,6 +183,14 @@ describe("Codex provider", () => {
     expect(r.listed).toEqual(["vault__secret_word"]);
     expect(r.results[0]).toContain("pineapple");
     expect(r.sandbox).toBe("workspace-write");
+    // Without it, Codex on Windows refuses every command.
+    if (process.platform === "win32") {
+      const { args, temp } = t.invocations().at(-1)! as Inv & { temp: string };
+      expect(args.join(" ")).toMatch(/windows\.sandbox="(elevated|unelevated|mxc)"/);
+      // Its own Temp folder, gone when the run ends: the sandbox first goes through all of Temp.
+      expect(path.basename(temp)).toMatch(/^ns-codex-/);
+      expect(fs.existsSync(temp)).toBe(false);
+    }
     expect(t.engine.bridges.size).toBe(0);
     const calls = t.engine.runs.toolCalls({ workId: id }) as { connector: string; tool: string }[];
     expect(calls.map((c) => `${c.connector}/${c.tool}`)).toEqual(["vault/secret_word"]);
@@ -348,6 +356,17 @@ describe("Codex helpers", () => {
     fs.writeFileSync(path.join(onPath, "codex.exe"), "");
     expect(await defaultCommand({ PATH: onPath, LOCALAPPDATA: local })).toEqual([path.join(onPath, "codex.exe")]);
     expect(await defaultCommand({ PATH: "" })).toEqual(["codex.exe"]);
+  });
+
+  it("takes the Windows sandbox the account chose, or the one that needs no set-up", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ns-codex-home-"));
+    dirs.push(dir);
+    const of = (text: string) => (fs.writeFileSync(path.join(dir, "config.toml"), text), windowsSandbox(dir));
+    expect(windowsSandbox(path.join(dir, "none"))).toBe("unelevated");
+    expect(of('model = "x"\r\n[windows]\r\nsandbox = "elevated"\r\n')).toBe("elevated");
+    expect(of('windows.sandbox = "mxc" # mine\n')).toBe("mxc");
+    expect(of('sandbox = "elevated"\n[windows]\n# sandbox = "mxc"\n[other]\nsandbox = "mxc"\n')).toBe("unelevated");
+    expect(of('[windows]\nsandbox = "off"\n')).toBe("unelevated");
   });
 
   it("quotes TOML strings", () => {

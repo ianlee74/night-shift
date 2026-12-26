@@ -1,19 +1,18 @@
 import { useEffect, useState } from "react";
 import { Markdown } from "../Markdown";
 import { ALLOWED_LABELS, newIssueUrl, REPORT_REPO, reportBody, reportLabels, reportMissing, type ReportContext } from "../../shared/report";
-import type { Entry } from "./entries";
+import type { ReportEntry } from "./report-draft";
 import { exec } from "./exec";
 
 /**
  * The issue report: what will be posted, exactly (the body is shown as it is posted), and the
  * buttons. Nothing is filed except by File issue; Ctrl+Enter does not file it.
  */
-export function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Extract<Entry, { kind: "report-draft" }>; shot?: string; details: ReportContext; busy: boolean; onPatch(p: Partial<Extract<Entry, { kind: "report-draft" }>>): void; onFiled(f: NonNullable<Extract<Entry, { kind: "report-draft" }>["filed"]>): void }) {
+export function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: ReportEntry; shot?: string; details: ReportContext; busy: boolean; onPatch(p: Partial<ReportEntry>): void; onFiled(f: NonNullable<ReportEntry["filed"]>): void }) {
   const d = e.draft;
   const [ctx, setCtx] = useState<ReportContext>({});
-  const [withDetails, setWithDetails] = useState(true);
   const [conns, setConns] = useState<{ id: string; name: string }[]>([]);
-  const [conn, setConn] = useState("");
+  const [lastConn, setLastConn] = useState("");
   const [editing, setEditing] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,6 +21,9 @@ export function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Ex
   const [full, setFull] = useState<string | null>(null);
   const [showFull, setShowFull] = useState(false);
   const useShot = !!shot && d.includeShot;
+  // What the owner chose is on the entry, since the AI's next reply makes a new card.
+  const withDetails = !e.noDetails;
+  const conn = conns.some((c) => c.id === e.connection) ? e.connection! : lastConn;
 
   useEffect(() => {
     if (!e.ready || e.filed) return;
@@ -33,7 +35,7 @@ export function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Ex
         const gh = all.filter((c) => c.type === "github" && c.enabled);
         setConns(gh);
         const last = await exec<{ connector: string }>("assistant.report-context").then((c) => c.connector, () => "");
-        setConn((cur) => cur || (gh.some((c) => c.id === last) ? last : (gh[0]?.id ?? "")));
+        setLastConn(gh.some((c) => c.id === last) ? last : (gh[0]?.id ?? ""));
       })
       .catch(() => {});
   }, [e.ready, e.filed]);
@@ -144,7 +146,7 @@ export function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Ex
           Labels: {labels.length ? labels.join(", ") : "none"} (only the ones the repo has are set) · Type: {d.kind === "bug" ? "Bug" : d.kind === "feature" ? "Feature" : "none"}
         </div>
         <label className="row small">
-          <input type="checkbox" checked={withDetails} onChange={(ev) => setWithDetails(ev.target.checked)} /> Include app details{shown.version || shown.os || shown.page ? ` (${[shown.version && `Night Shift ${shown.version}`, shown.os, shown.page && `${shown.page} page`, shown.open].filter(Boolean).join("; ")})` : ""}
+          <input type="checkbox" checked={withDetails} onChange={(ev) => onPatch({ noDetails: !ev.target.checked })} /> Include app details{shown.version || shown.os || shown.page ? ` (${[shown.version && `Night Shift ${shown.version}`, shown.os, shown.page && `${shown.page} page`, shown.open].filter(Boolean).join("; ")})` : ""}
         </label>
         {shot ? (
           <div className="as-field">
@@ -161,7 +163,7 @@ export function ReportCard({ e, shot, details, busy, onPatch, onFiled }: { e: Ex
         {conns.length > 1 ? (
           <label className="as-field">
             <span className="small dim">Connection</span>
-            <select value={conn} onChange={(ev) => setConn(ev.target.value)} data-testid="assistant-report-connection">
+            <select value={conn} onChange={(ev) => onPatch({ connection: ev.target.value })} data-testid="assistant-report-connection">
               {conns.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

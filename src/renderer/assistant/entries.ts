@@ -1,5 +1,5 @@
 import type { PageId, Params } from "../lib";
-import type { ReportDraft } from "../../shared/report";
+import type { ReportEntry } from "./report-draft";
 import type { ResearchInfo } from "./ResearchSummary";
 import type { CancelChoice } from "../cancel-choices";
 import type { Turn } from "./turn";
@@ -214,8 +214,8 @@ export type Entry = { id: number } & (
   | { kind: "report"; on: boolean; shot?: string; shotNote?: string }
   /** The report's AI reply. */
   | { kind: "reporter"; text: string }
-  /** The report as drafted so far; with `ready` it shows the whole card with File issue. `body` is the owner's own edit. */
-  | { kind: "report-draft"; draft: ReportDraft; ready: boolean; body?: string; edited?: boolean; filed?: { ref: string; url: string; shot?: string; shotError?: string } }
+  /** The report as drafted so far. */
+  | Omit<ReportEntry, "id">
   /** The designer's draft as last checked, and what was imported from it. */
   | { kind: "draft"; chat: string; draft: Draft; imported?: { pipelines: string[]; secrets: DraftSummary["secrets"]; project?: string } }
 );

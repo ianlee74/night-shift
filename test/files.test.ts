@@ -83,6 +83,10 @@ describe("loadImage", () => {
     await expect(loadImage([], { url: "https://x.test/a.png" }, { fetch: (async () => reply("no", "text/plain", 404)) as typeof fetch })).rejects.toThrow(/404/);
   });
 
+  it("doesn't load one from this computer or its network", async () => {
+    for (const url of ["http://127.0.0.1:9/a.png", "http://localhost:9/a.png", "http://192.168.1.1/a.png", "http://intranet/a.png"]) await expect(loadImage([], { url })).rejects.toThrow(/your own network.*Open in browser/);
+  });
+
   it("gives up after the timeout", async () => {
     const hang = ((_u: string, init: RequestInit) => new Promise((_res, rej) => init.signal!.addEventListener("abort", () => rej(new Error("aborted"))))) as unknown as typeof fetch;
     await expect(loadImage([], { url: "https://x.test/a.png" }, { fetch: hang, timeoutMs: 20 })).rejects.toThrow(/too long/);

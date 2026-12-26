@@ -7,6 +7,8 @@ import type { Columns } from "./columns";
 /** What one row of the ledger shows, already written out, so a row is drawn again only when something on it changed. */
 export interface LedgerRowProps extends Columns {
   id: number;
+  /** Which row of the whole list it is, when only some are drawn. */
+  rowIndex?: number;
   title: string;
   type: string | null;
   reason: string | null;
@@ -35,7 +37,7 @@ export interface LedgerRowProps extends Columns {
 
 export const LedgerRow = memo(function LedgerRow(p: LedgerRowProps) {
   return (
-    <tr className={cls(p.selected && "sel", p.current && "cur")} onClick={() => p.onOpen(p.id)} data-testid={`work-row-${p.id}`}>
+    <tr className={cls(p.selected && "sel", p.current && "cur")} onClick={() => p.onOpen(p.id)} onFocus={() => p.onCursor(p.id)} aria-rowindex={p.rowIndex} data-line="item" data-testid={`work-row-${p.id}`}>
       <td className="mono dim">{p.id}</td>
       {p.ref && (
         <td className="mono wk-ref" title={p.refFull} data-testid={`work-ref-${p.id}`}>
@@ -56,7 +58,6 @@ export const LedgerRow = memo(function LedgerRow(p: LedgerRowProps) {
           tabIndex={p.current ? 0 : -1}
           aria-current={p.selected ? "true" : undefined}
           title={p.reason ?? undefined}
-          onFocus={() => p.onCursor(p.id)}
           onClick={(e) => {
             e.stopPropagation();
             p.onOpen(p.id);

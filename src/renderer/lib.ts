@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { reloader } from "./reloader";
+import { dropChange, takeChange } from "./waiting-change";
+
+export { fingerprint } from "./waiting-change";
 
 /**
  * Small helpers shared by the pages: calling the engine, live-reloading data on push topics,
@@ -23,14 +26,15 @@ export const LIVE = ["work.changed", "branch.changed", "needs.changed", "config.
  * never two at once). Other arguments load again; until their answer is in, `data` is null rather
  * than the last arguments' answer. With `keep` that one stays on screen instead: for lists that
  * grow or are searched as you type. A string keeps it only while the string stays the same: say what
- * the list is about, and only its length may change. `every` adds a slow timer for figures that age without events.
+ * the list is about, and only its length may change. `dataArgs` are the arguments `data` answers, which
+ * with `keep` can be earlier ones. `every` adds a slow timer for figures that age without events.
  */
-export function useCall<T>(cmd: string | null, args?: unknown, topics: string[] = LIVE, every = 0, { keep = false }: { keep?: boolean | string } = {}) {
+export function useCall<T, A = unknown>(cmd: string | null, args?: A, topics: string[] = LIVE, every = 0, { keep = false }: { keep?: boolean | string } = {}) {
   const key = JSON.stringify(args ?? null);
   const forArgs = `${cmd} ${key}`;
-  const [held, setHeld] = useState<{ of: string; kept: boolean | string; data: T | null }>({ of: forArgs, kept: keep, data: null });
+  const [held, setHeld] = useState<{ of: string; args: A | undefined; kept: boolean | string; data: T | null }>({ of: forArgs, args, kept: keep, data: null });
   const data = held.of === forArgs || (keep !== false && held.kept === keep) ? held.data : null;
-  const setData = useCallback((v: T | null) => setHeld({ of: forArgs, kept: keep, data: v }), [forArgs, keep]);
+  const setData = useCallback((v: T | null) => setHeld({ of: forArgs, args, kept: keep, data: v }), [forArgs, keep]); // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
@@ -59,7 +63,7 @@ export function useCall<T>(cmd: string | null, args?: unknown, topics: string[] 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, topics.join(",")]);
-  return { data, error, loading, reload: load, setData };
+  return { data, dataArgs: data === null ? args : held.args, error, loading, reload: load, setData };
 }
 
 /** How an action went: its answer, or why it failed. */
@@ -140,7 +144,7 @@ export function useViewing(v: Viewing | null) {
  */
 export interface PipelineEditor {
   pipeline: string;
-  /** The pipeline as it is in the editor. */
+  /** The pipeline as it is in the editor; null until it has loaded. */
   current(): unknown;
   /** Whether it has unsaved changes. */
   dirty(): boolean;
@@ -148,13 +152,7 @@ export interface PipelineEditor {
   apply(config: unknown): void;
 }
 let openEditor: PipelineEditor | null = null;
-/** A change waiting for its pipeline's canvas to open. */
-let waiting: { pipeline: string; config: unknown } | null = null;
 export const pipelineEditor = () => openEditor;
-/** Leaves a change for the pipeline's canvas to take when it opens. */
-export function offerChange(pipeline: string, config: unknown) {
-  waiting = { pipeline, config };
-}
 /**
  * Pipelines → New pipeline → Describe it to the Assistant: opens the Assistant in a new conversation
  * (or the open one, if it's still empty) designing a pipeline, ready to type. The shell opens the
@@ -207,29 +205,23 @@ export function researchInAssistant(id: number) {
   runInAssistant(`/research ${id}`);
 }
 
-/** The canvas registers itself while it's open, and takes a change left for it. */
+/** The canvas registers itself while it's open, and takes a change left for it once the pipeline is loaded. */
 export function useEditorHandle(h: PipelineEditor) {
   const ref = useRef(h);
   ref.current = h;
   useEffect(() => {
     const me: PipelineEditor = { pipeline: h.pipeline, current: () => ref.current.current(), dirty: () => ref.current.dirty(), apply: (c) => ref.current.apply(c) };
     openEditor = me;
-    if (waiting?.pipeline === h.pipeline) {
-      const c = waiting.config;
-      waiting = null;
-      me.apply(c);
-    }
     return () => {
       if (openEditor === me) openEditor = null;
+      // Unless the same canvas is opened again in the same moment (React does that in development).
+      setTimeout(() => openEditor?.pipeline !== h.pipeline && dropChange(h.pipeline));
     };
   }, [h.pipeline]);
-}
-/** A short fingerprint of a pipeline config, to tell whether it changed since a change was offered. */
-export function fingerprint(v: unknown): string {
-  const s = JSON.stringify(v ?? null);
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return `${s.length.toString(36)}-${(h >>> 0).toString(36)}`;
+  const loaded = !!h.current();
+  useEffect(() => {
+    if (loaded) takeChange(h.pipeline, ref.current.current(), (c) => ref.current.apply(c));
+  }, [h.pipeline, loaded]);
 }
 
 // ── formatting ──

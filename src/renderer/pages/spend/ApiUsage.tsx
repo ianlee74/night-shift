@@ -26,10 +26,13 @@ export function ApiUsage() {
   const { from, to } = useMemo(() => rangeOf(range, custom, now), [range, custom, now]);
   const project = useProject();
   const args = { from, to, by, stack, compare: compare ? "previous" : null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined };
-  const u = useCall<ApiUsageData>("api.usage", args, ["config.changed", "app.ready"]);
+  // The figures before a change of range, Stack by or By stay up until the new ones are in.
+  const u = useCall<ApiUsageData, typeof args>("api.usage", args, ["config.changed", "app.ready"], 0, { keep: project.id ?? "all projects" });
+  const shown = u.dataArgs ?? args;
+  const old = JSON.stringify(shown) !== JSON.stringify(args);
 
   const exportCsv = () => {
-    if (!u.data) return;
+    if (!u.data || old) return;
     const d = u.data;
     const rows: (string | number | null)[][] = [[by, "label", "api_calls", "failed", "reads", "writes", "avg_ms", "p90_ms"]];
     for (const b of d.breakdown) rows.push([b.key, b.label, b.calls, b.failed, b.reads, b.writes, Math.round(b.avgMs), Math.round(b.p90Ms)]);
@@ -41,14 +44,16 @@ export function ApiUsage() {
 
   return (
     <div className="stack spend">
-      <RangeBar range={range} setRange={setRange} custom={custom} setCustom={setCustom} compare={compare} setCompare={setCompare} refresh={() => setNow(Date.now())} onExport={exportCsv} canExport={!!u.data} />
+      <RangeBar range={range} setRange={setRange} custom={custom} setCustom={setCustom} compare={compare} setCompare={setCompare} refresh={() => setNow(Date.now())} onExport={exportCsv} canExport={!!u.data && !old} />
       <Err error={u.error} />
-      {!u.data ? <Loading /> : <Body d={u.data} stack={stack} setStack={setStack} by={by} setBy={setBy} />}
+      {u.error && old && u.data && <p className="small dim">These are the figures from before that change.</p>}
+      {!u.data ? <Loading /> : <Body d={u.data} of={shown} stack={stack} setStack={setStack} by={by} setBy={setBy} />}
     </div>
   );
 }
 
-function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "connection" | "pipeline"; setStack(v: "connection" | "pipeline"): void; by: ApiBy; setBy(v: ApiBy): void }) {
+/** `of`: what the figures are by, which until new ones are in can differ from what is picked. */
+function Body({ d, of, stack, setStack, by, setBy }: { d: ApiUsageData; of: { stack: "connection" | "pipeline"; by: ApiBy }; stack: "connection" | "pipeline"; setStack(v: "connection" | "pipeline"): void; by: ApiBy; setBy(v: ApiBy): void }) {
   // Spend by project is offered once there are projects to compare (not while showing just one).
   const scope = useProject();
   const projects = scope.projects.length > 0 && (!scope.id || by === "project");
@@ -80,7 +85,7 @@ function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "conn
             </select>
           </label>
         </div>
-        <Chart s={d.series} pipelines={stack === "pipeline"} whole format={count} aria="API calls over time" empty="No API calls in this range." tipExtra={(p) => (p.failed ? ` · ${p.failed} failed` : null)} />
+        <Chart s={d.series} pipelines={of.stack === "pipeline"} whole format={count} aria="API calls over time" empty="No API calls in this range." tipExtra={(p) => (p.failed ? ` · ${p.failed} failed` : null)} />
       </section>
 
       <section className="card">
@@ -104,7 +109,7 @@ function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "conn
           <table className="list spend-table" data-testid="api-breakdown">
             <thead>
               <tr>
-                <th>{by}</th>
+                <th>{of.by}</th>
                 <th className="num">API calls</th>
                 <th className="num">Failed</th>
                 <th className="num">Reads</th>
@@ -118,7 +123,7 @@ function Body({ d, stack, setStack, by, setBy }: { d: ApiUsageData; stack: "conn
                 <tr key={b.key}>
                   <td className="key">
                     {b.label || <span className="dim">(none)</span>}
-                    {by === "pipeline" && <ProjectTag pipeline={b.key} />}
+                    {of.by === "pipeline" && <ProjectTag pipeline={b.key} />}
                   </td>
                   <td className="num">
                     {b.calls}

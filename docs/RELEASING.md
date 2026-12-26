@@ -86,15 +86,24 @@ tests), to keep it out of a release on its own. Labels can be changed until the 
 | Publish (`publish.yml`) | When Release now finishes on `main` | Commits the version, creates the release, starts Pages, submits to winget. Never cancelled. |
 | Release (`release.yml`) | Run workflow only | Manual `dry-run`, `unsigned` and `test-feed` builds. |
 
-Build installer, on `windows-latest`, in the `release` environment:
+Build installer, on `windows-latest`, in two jobs. **prepare** runs what packages bring (their install
+scripts) and the tests, and can't sign. **build** is in the `release` environment and is the only job
+that can ask for the signing identity (`id-token: write`), so it installs with `--ignore-scripts`.
+
+In prepare:
 
 1. `npm ci`; for a candidate or test-feed build, `npm run release:check -- X.Y.Z` (plain version)
    and `npm version X.Y.Z --no-git-tag-version`, so the app, the installer name and `latest.yml`
    carry it.
 2. **Check signing is set up** (signed runs only): fails with a plain message if a repository
    variable is missing.
-3. Typecheck, tests, `npm run installer:programs`, `electron-vite build`.
-4. On a signed run, `azure/login` (OIDC), then `electron-builder --win --publish never` with the
+3. Typecheck, tests, `electron-vite build`. The built app goes to the next job as the artifact
+   `night-shift-app-<version>`, kept for a day.
+
+In build:
+
+4. `npm ci --ignore-scripts`, the version again, the built app, `npm run installer:programs`. On a
+   signed run, `azure/login` (OIDC), then `electron-builder --win --publish never` with the
    signing overrides and `forceCodeSigning=true`, so a build that can't sign fails. On an unsigned
    run, the same build without them.
 5. `npm run installer:check`: no vendor SDK or program, and `resources/app-update.yml` has the feed
