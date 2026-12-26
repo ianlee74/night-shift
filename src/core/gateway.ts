@@ -1,3 +1,4 @@
+import path from "node:path";
 import { z } from "zod";
 import type { Access, CallCtx, CallOrigin, ConnectorHandle, ConnectorImpl, ToolDef, UndoHint } from "../sdk/index.js";
 import type { ConnectorConfig } from "./config.js";
@@ -78,6 +79,9 @@ export interface Principal {
   pipeline?: string;
 }
 
+/** The folder a connection keeps its own files in. */
+export const connectorDir = (home: string, id: string) => path.join(home, "connectors", encodeURIComponent(id).replaceAll(".", "%2E"));
+
 const stopped = () => Object.assign(new Error("Stopped"), { code: "aborted" });
 
 /** Waits for a read only until the step is stopped, whether or not the connector listens to the signal. */
@@ -116,6 +120,8 @@ export class Gateway {
     private readonly onChanged: (id: string) => void = () => {},
     /** What a pipeline uses of a connector (its `uses` setting). None: the connector as it is. */
     private readonly useOf: (pipeline: string, connector: string) => unknown = () => undefined,
+    /** Night Shift's own folder, for connectors that keep something on disk. */
+    private readonly home?: string,
   ) {}
 
   /** Told about every tool call, for the run's log. */
@@ -242,6 +248,8 @@ ${pipeline}` : id);
       log: (m) => this.log(`[${c.id}] ${m}`),
       z,
       changed: () => this.onChanged(c.id),
+      // Only the connection itself: a copy narrowed for a pipeline would write the same files.
+      ...(this.home && use === undefined ? { dataDir: connectorDir(this.home, c.id) } : {}),
       shared: this.shared.for(c.id),
     });
   }

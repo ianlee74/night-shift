@@ -488,7 +488,8 @@ Everything waiting for you, across pipelines:
   (programs, scripts, shortcuts and so on) is only shown in File Explorer, never opened or run.
   A link to an image (png, jpg, gif, webp, bmp, ico, or a GitHub attachment) also has a **View**
   button that shows the image in a pop-up, with **Open** and **Show in folder** for a file, or
-  **Open in browser** for a link. Close it with Esc or ✕. A step that asks multiple-choice
+  **Open in browser** for a link. An image on this computer or your own network isn't loaded from a
+  link; use **Open in browser** for it. Close the pop-up with Esc or ✕. A step that asks multiple-choice
   questions shows each as option buttons, plus **Other…** for your own answer; when the step
   says to, it goes on by itself once every question is answered, after a 5 second countdown you
   can stop with **Wait** (it pauses while you type, and starts over while the card isn't in view). The output buttons stay, for going on early
@@ -590,7 +591,8 @@ The starting points:
   **Choose** has a list down the left with a **Search samples** box, by team (**Everyone**,
   **Support**, **Operations**, **Software Development**, then **Advanced** with **Ask the bot**).
   Samples that work together are shown as a **group** (marked **Group**) with its samples under
-  it: **SDLC: issue to merged PR** holds the SDLC set. Click one to see its page on the right:
+  it: **SDLC: issue to merged PR** holds the SDLC set. With the keyboard, Up and Down move in the
+  list, Home and End jump, Enter or Space picks, and Tab leaves it. Click one to see its page on the right:
   - a sample's page has what it does, a **Needs:** line of chips (**An AI provider**, **A Slack
     connection**, **A folder**, **A repo with its local checkout** and so on; ✓ when you have it,
     ○ when you don't), **What it does, step by step** and **Requirements**. **Add to cart** puts
@@ -1436,7 +1438,8 @@ Mode) is connected, and a folder with **Watch for changes** on while its watch i
 saved trigger on one of those, the inspector leaves out **Check every** and the canvas shows no
 countdown, since new work is taken in within seconds. Night Shift still makes a quiet catch-up
 check at the saved interval (5 minutes unless set otherwise, e.g. in the pipeline file), in case
-something was missed. Until the connection is first used, or while live updates are off or
+something was missed. What Slack announced just before Night Shift closed is kept and taken in at the
+next start; what is posted while it's closed is found only in the channels a trigger watches. Until the connection is first used, or while live updates are off or
 reconnecting, the trigger is checked on its interval like any other and both are shown.
 
 **Shared checks.** When several triggers on one connection (in the same pipeline, another pipeline
@@ -2262,7 +2265,9 @@ git workspace (or a worktree the project required) in the item, never forcing. I
 as **Open pull requests** or an action calling `create_pr` with `head: "{{branch}}"`. Cancelling the item deletes a branch the
 push created. Pushing uses this PC's own git credentials, so the commits are yours.
 Your repo's own git hooks don't run when Night Shift itself commits, merges or pushes, or in an AI step
-whose only shell commands are git ones, since an agent may have changed them. Have checks you rely on (tests, linting) run in the repo's CI, or as shell commands
+whose only shell commands are git ones, since an agent may have changed them. Such a step run by Claude Code
+also can't read files outside the repo through git (`git diff /dev/null <file>`, `git commit -F <file>`) or change
+the `.git` folder. Have checks you rely on (tests, linting) run in the repo's CI, or as shell commands
 of the agent. Files kept with Git LFS are uploaded all the same.
 When the branch has no commits its base doesn't have (you chose **Go on with no change**, or a
 worktree the project required changed nothing), there's nothing to push or open a pull request
@@ -3139,8 +3144,11 @@ boundary); job choices and chains stay global.
     `OPENAI_API_KEY` and `CODEX_API_KEY` are never passed, and a project's variables can't set them.
   - Codex can read any file you can, whatever the project's boundary says: its sandbox limits only
     changes.
-  - Your own Codex settings file (`config.toml`) isn't used: runs get only Night Shift's
-    connections and never stop to ask. The sign-in is kept in the account folder's `auth.json`.
+  - Your own Codex settings file (`config.toml`) isn't used, except for one line on Windows: the
+    sandbox you chose there (`sandbox` under `[windows]`), without which Codex refuses every
+    command. With none chosen, runs use Codex's `unelevated` sandbox, which needs no
+    administrator set-up. Each run there also gets a Temp folder of its own, removed when it
+    ends (unless the project sets `TEMP`). Runs get only Night Shift's connections and never stop to ask. The sign-in is kept in the account folder's `auth.json`.
   - A `web-search` connection's provider-native backend (Claude Code's own web tools) does
     nothing on Codex; use its Brave or Tavily backend for Codex runs.
   - No plugin skills yet: a step with **Skills it may use** skips Codex.
@@ -3485,7 +3493,8 @@ tiles; pick a tile to change it in the panel beside them:
     **Value**; letters, digits and `_`, not starting with a digit). Tick **Secret: saved encrypted
     now, never shown again** for a key or password: it is saved at once (not on **Save**), kept
     with your other secrets, and only its name is shown ("•••• secret"). Removing a secret asks first,
-    then deletes it at once too. Other variables are saved with **Save**. A secret's value is replaced
+    then deletes it at once too. Other variables are saved with **Save**. One you typed
+    but haven't added yet is asked about before another part of the project opens. A secret's value is replaced
     with `[secret]` in setup output and agent transcripts, also where it's escaped, encoded or
     split over lines; values under 4 characters aren't.
   - **Shell commands**: Claude Code Bash rules (for example `npm test:*`) agents may run as well
@@ -3764,7 +3773,7 @@ alters (settings, outputs or lines) are outlined amber, and a line under the dia
 removes ("Removes: Notify"). Steps named in a button's problems are outlined red. The diagram is
 display only; click it, or its **Enlarge** button (⤢), to see it full size, and press Esc to close
 it. Clicking a change button puts that change on the canvas in **Edit** mode, opening the
-pipeline if you've moved away. It is **not saved**: a line above the canvas says so. Check it, then
+pipeline if you've moved away (and asking first about unsaved work on the page you're on). It is **not saved**: a line above the canvas says so. Check it, then
 click **Save** to keep it or **Discard** to drop it. A button that would leave errors says how many
 problems; they show on the canvas as usual.
 
@@ -3950,6 +3959,7 @@ the bug icon in the title bar or `/report`, and include the error text.
   thumbnail to see it full size) and **Include app details**. App details are the Night Shift version,
   your operating system, the name of the page and whether a pipeline or work item was open, never its
   name or contents. The **Connection** picker appears when you have several GitHub connections.
+  What you type, pick or untick here stays when the AI answers again.
   Anything that looks like a key or token is replaced with `[secret]`, but names you type are not
   hidden: the repo is public, so anyone can read what's posted, including the screenshot.
 - **File issue** posts it using your GitHub connection, then shows **Filed ianlee74/night-shift#N**
@@ -4238,7 +4248,10 @@ ns pipeline focus --clear        # lift an --only focus
 - **Secrets** are encrypted by Windows, never shown again, never sent to the window or written
   into pipeline files. Once Night Shift has read or saved one, it is replaced with `[secret]`
   wherever it logs: steps, errors, tool and AI calls, questions and the timeline (values of 6 or
-  more characters). What earlier versions logged isn't changed. A project's secret
+  more characters). After the update that added this, Night Shift goes through its older logs and
+  transcripts once, in the background, and replaces the secrets that are saved then. It can't find
+  one you had already changed or deleted, and it doesn't change the database copies in `update-backups` (the 10 newest are kept, so old ones go
+  as you update). This can't be undone. A project's secret
   variables are replaced with `[secret]` in setup output and agent transcripts too.
 - **Project backups** copy a project's settings and pipelines into a Git repo you choose
   (**Projects → Settings → Backup**). Secret values are never written, but variables, connection

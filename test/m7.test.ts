@@ -26,8 +26,8 @@ afterEach(async () => {
   cleanup = [];
 });
 
-async function open(type: ConnectorType, config: unknown, secrets: Record<string, string>, changed?: () => void): Promise<ConnectorImpl> {
-  const impl = await type.create({ id: "c", name: "C", config: type.configSchema!(z).parse(config), secret: async (n) => secrets[n], log: () => {}, z, ...(changed ? { changed } : {}) });
+async function open(type: ConnectorType, config: unknown, secrets: Record<string, string>, changed?: () => void, dataDir?: string): Promise<ConnectorImpl> {
+  const impl = await type.create({ id: "c", name: "C", config: type.configSchema!(z).parse(config), secret: async (n) => secrets[n], log: () => {}, z, ...(changed ? { changed } : {}), ...(dataDir ? { dataDir } : {}) });
   cleanup.push(() => impl.close?.());
   return impl;
 }
@@ -464,6 +464,29 @@ describe("Slack connector", () => {
     expect(items.map((i) => i.ref).sort()).toEqual([`C3:${m.ts}`, `D1:${dm.ts}`].sort());
     expect(sl.st.acks).toEqual(["e1", "e2", "e3"]);
     expect(await c.status!()).toMatchObject({ ok: true, detail: expect.stringContaining("Socket Mode connected") });
+  });
+
+  it("still has the events it heard before a restart, and keeps only what a check may want", async () => {
+    const sl = fakeSlack();
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ns-slack-")), "c");
+    cleanup.push(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+    const start = async () => open(slack, { baseUrl: await sl.url }, { botToken: "xoxb-1", appToken: "xapp-1" }, () => {}, dir);
+    const first = await start();
+    await first.intake!.poll({ mentions: true }, null);
+    await until(() => !!sl.st.sock);
+    const m = sl.say("C3", { user: "U1", text: "<@UBOT> deploy status?" });
+    const other = sl.say("C3", { user: "U1", text: "lunch?" });
+    for (const [id, x] of [["e1", m], ["e2", other]] as const) sl.st.sock!.send(JSON.stringify({ envelope_id: id, type: "events_api", payload: { event: { type: "message", channel: "C3", ...x } } }));
+    await until(() => sl.st.acks.length === 2);
+    // Told Slack it arrived, then stopped before any check took it.
+    await first.close!();
+    const file = path.join(dir, "events.jsonl");
+    expect(fs.readFileSync(file, "utf8")).toContain("deploy status");
+    expect(fs.readFileSync(file, "utf8")).not.toContain("lunch");
+    fs.appendFileSync(file, `${JSON.stringify(["C3:1.1", { at: 1, channel: "C3", ts: "1.1", thread: "1.1", msg: { ts: "1.1", user: "U1", text: "<@UBOT> long ago" } }])}\n["cut of`);
+    const again = await start();
+    expect((await again.intake!.poll({ mentions: true }, null)).items.map((i) => i.ref)).toEqual([`C3:${m.ts}`]);
+    expect(fs.readFileSync(file, "utf8")).not.toMatch(/long ago|cut of/);
   });
 
   /** A connection hearing events live, and a way to send it one. */

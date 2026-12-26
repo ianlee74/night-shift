@@ -102,8 +102,9 @@ export function useDesign({
         const chat = await t.until(designChat(mine));
         const was = (await t.until(exec<{ chat: DesignChat }>("design.show", { id: chat }))).chat;
         const before = was.messages.length;
-        await exec("design.say", { id: chat, text: msg });
+        // Before it's sent, so Stop reaches the designer from the first moment.
         setReplying(chat);
+        await exec("design.say", { id: chat, text: msg });
         const c = await designReply(mine, chat);
         const said = c.messages.slice(before).filter((m) => m.who !== "you");
         const reply = said.filter((m) => m.who === "ai").map((m) => m.text).join("\n\n");

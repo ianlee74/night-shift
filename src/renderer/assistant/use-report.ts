@@ -3,6 +3,7 @@ import { PAGES, type PageId, type Viewing } from "../lib";
 import type { ReportContext, ReportDraft } from "../../shared/report";
 import type { Conversation, Entry, Session, SkillList } from "./entries";
 import { exec } from "./exec";
+import { openReport, withReply, type ReportEntry } from "./report-draft";
 import type { Turn } from "./turn";
 
 /** Reporting an issue in the conversation: the screenshot, and the draft the AI keeps up to date. */
@@ -50,7 +51,7 @@ export function useReport({
       return i < 0 ? xs : xs.map((x, j) => (j === i ? ({ ...x, shot: got.shot, shotNote: got.shotNote } as Entry) : x));
     });
   };
-  const patchReport = (id: number, patch: Partial<Extract<Entry, { kind: "report-draft" }>>) => change(session.current, (xs) => xs.map((x) => (x.id === id && x.kind === "report-draft" ? { ...x, ...patch } : x)));
+  const patchReport = (id: number, patch: Partial<ReportEntry>) => change(session.current, (xs) => xs.map((x) => (x.id === id && x.kind === "report-draft" ? { ...x, ...patch } : x)));
 
   /** Turns the open conversation into an issue report (/report): the screenshot first, before anything changes. */
   const startReport = async (first: string) => {
@@ -71,7 +72,7 @@ export function useReport({
       const list = await loadSkills().catch(() => skills);
       if (list && list.providers === 0) return addTo(mine, { kind: "no-provider" });
       try {
-        const old = [...mine.entries].reverse().find((x): x is Extract<Entry, { kind: "report-draft" }> => x.kind === "report-draft" && !x.filed);
+        const old = openReport(mine.entries);
         await t.until(Promise.resolve());
         const r = await t.until(
           exec<{ text: string; draft: ReportDraft; ready: boolean }>("assistant.report-draft", {
@@ -84,12 +85,8 @@ export function useReport({
         );
         mine.history = [...mine.history, { who: "you", text: msg }, { who: "ai", text: r.text }];
         addTo(mine, { kind: "reporter", text: r.text });
-        const includeShot = old?.draft.includeShot ?? true;
         const id = nextId(mine);
-        change(mine, (xs) => {
-          const keep = old?.edited ? { body: old.body, edited: true } : {};
-          return [...xs.filter((x) => x !== old && !(x.kind === "report-draft" && !x.filed)), { id, kind: "report-draft", draft: { ...r.draft, includeShot }, ready: r.ready, ...keep } as Entry];
-        });
+        change(mine, (xs) => withReply(xs, id, old, r));
       } catch (e) {
         failed(t, e);
       }

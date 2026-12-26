@@ -158,9 +158,20 @@ describe("workflows", () => {
     const w = workflow(".github/workflows/build.yml");
     expect(Object.keys(w.on)).toEqual(["workflow_call"]);
     const job = w.jobs.build;
+    const first = w.jobs.prepare;
     expect(job.environment).toBe("release");
-    expect(w.permissions).toEqual({ contents: "read", "id-token": "write" });
-    const s: Step[] = job.steps;
+    // Install scripts and tests run where nothing can be signed; the job that signs runs neither.
+    expect(w.permissions).toEqual({ contents: "read" });
+    expect(first.permissions).toEqual({ contents: "read" });
+    expect(first.environment).toBeUndefined();
+    expect(job.needs).toBe("prepare");
+    expect(job.permissions).toEqual({ contents: "read", "id-token": "write" });
+    expect((first.steps as Step[]).some((x) => x.run === "npm ci")).toBe(true);
+    expect((job.steps as Step[]).map((x) => x.run ?? "").filter((r) => /npm (ci|install|test)|vitest/.test(r))).toEqual(["npm ci --ignore-scripts"]);
+    const s: Step[] = [...first.steps, ...job.steps];
+    const given = (first.steps as any[]).find((x) => x.uses?.startsWith("actions/upload-artifact@"));
+    const taken = (job.steps as any[]).find((x) => x.uses?.startsWith("actions/download-artifact@"));
+    expect(taken.with).toEqual({ name: given.with.name, path: given.with.path });
     const node = s.find((x) => x.uses?.startsWith("actions/setup-node@")) as any;
     expect(node.with.cache).toBeUndefined();
     const at = (re: RegExp) => s.findIndex((x) => re.test(x.run ?? ""));
@@ -173,7 +184,7 @@ describe("workflows", () => {
     expect(build.run).toContain("azureSignOptions.publisherName");
     expect(build.run).toContain('if [ "$SIGNED" = "true" ]');
     // dry-run always signs, unsigned never; a candidate and test-feed sign once any SIGN_* variable is set
-    const signed = job.env.SIGNED as string;
+    const signed = w.env.SIGNED as string;
     expect(signed).toContain("inputs.target == 'dry-run'");
     expect(signed).toContain("inputs.target != 'unsigned'");
     for (const v of ["SIGN_ENDPOINT", "SIGN_ACCOUNT", "SIGN_PROFILE", "SIGN_PUBLISHER"]) expect(signed).toContain(`vars.${v} != ''`);
@@ -181,7 +192,7 @@ describe("workflows", () => {
       expect(s.find((x) => x.name === name)?.if, name).toBe("env.SIGNED == 'true'");
     }
     expect(at(/release:smoke/)).toBeGreaterThan(at(/electron-builder/));
-    const upload = s.find((x) => x.uses?.startsWith("actions/upload-artifact@")) as any;
+    const upload = (job.steps as any[]).find((x) => x.uses?.startsWith("actions/upload-artifact@"));
     expect(upload.with.name).toBe("night-shift-installer-${{ inputs.version || github.sha }}");
     expect(JSON.stringify(w)).not.toMatch(/gh release|GH_TOKEN|secrets\./);
   });

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ConfirmDialog, ConflictNote, Err, StatusText } from "../../components";
 import { useDraft } from "../../draft";
-import { clearUnsaved } from "../../unsaved";
+import { clearUnsaved, leaving } from "../../unsaved";
 import { widened } from "./widening";
 import { call, fileToBase64, imageToIconPng, useAction, useCall, useNav, useProject } from "../../lib";
 import { projectInitials } from "../../../shared/nav";
@@ -12,6 +12,7 @@ import { BackupBlock } from "./ProjectBackup";
 import { Boundary } from "./ProjectBoundary";
 import { Panel } from "./ProjectPanel";
 import { StepPreview } from "./ProjectPreview";
+import { variableKey } from "./ProjectVariables";
 
 export { seedWorkspace };
 
@@ -42,6 +43,8 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
   const edit = useDraft<Project>(p, { key: `project:${p.id}`, label: `the settings of the project ${p.name}` });
   const { value: draft, set: setDraft, dirty } = edit;
   const [pick, setPick] = useState<Pick>(p.workspace?.repos[0] ? { kind: "repo", key: repoKey(p.workspace.repos[0]) } : { kind: "worktrees" });
+  /** Shows another pick's panel. A variable typed but not added goes with its panel, so it asks about that first. */
+  const show = (to: Pick) => (to.kind === "variables" ? setPick(to) : leaving(() => setPick(to), variableKey(p.id)));
   const [removing, setRemoving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const iconInput = useRef<HTMLInputElement>(null);
@@ -188,13 +191,13 @@ function ProjectEditor(props: { p: Project; pipelines: { id: string; name: strin
       ) : (
         <div className="pj-body">
           <div className="pj-main">
-            <Boundary ws={ws} connectors={props.connectors} accounts={props.accounts} isHost={isHost} worktrees={worktrees.data ?? []} pick={pick} onPick={setPick} set={set} />
-            <button className="link small" onClick={() => setDraft({ ...draft, workspace: undefined })}>
+            <Boundary ws={ws} connectors={props.connectors} accounts={props.accounts} isHost={isHost} worktrees={worktrees.data ?? []} pick={pick} onPick={show} set={set} />
+            <button className="link small" onClick={() => leaving(() => setDraft((d) => ({ ...d, workspace: undefined })), variableKey(p.id))}>
               Take the boundary away
             </button>
           </div>
           <aside className="pj-side" aria-label="Selected">
-            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} accounts={props.accounts} isHost={isHost} worktrees={worktrees.data ?? []} onPick={setPick} />
+            <Panel pick={pick} p={draft} ws={ws} set={set} byId={byId} accounts={props.accounts} isHost={isHost} worktrees={worktrees.data ?? []} onPick={show} />
             <StepPreview p={p} repo={pick.kind === "repo" ? ws.repos.find((r) => repoKey(r) === pick.key)?.repo : undefined} dirty={dirty} />
           </aside>
         </div>

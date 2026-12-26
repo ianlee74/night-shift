@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { bothForms, gitDenies, gitOnlyShell, privateDenies } from "../src/providers/agent-access.js";
+import { bothForms, gitDataDenies, gitDenies, gitGuard, gitOnlyShell, privateDenies } from "../src/providers/agent-access.js";
 import { childEnv, mergeEnv, notPassed, projectEnv } from "../src/providers/child-env.js";
 import { checkLength, execChild, runAgent, setSpawn, startChild } from "../src/providers/child.js";
 import claudeCode, { agentCall, agentEnv, homeOf, mainModel, resultProblem } from "../src/providers/claude-code.js";
@@ -137,6 +137,38 @@ describe("what a Claude Code run may read", () => {
     expect(gitDenies(["Bash"])).toEqual([]);
     expect(gitDenies(["Bash(git diff --no-index:*)"])).not.toContain("Bash(git diff *--no-index*)");
   });
+
+  it("keeps a git-only run's file tools out of the repo's git data", () => {
+    expect(gitDataDenies(["Edit(./**)", "Bash(git add:*)"], ["/w/a"], "linux")).toEqual(["Edit(//w/a/.git)", "Edit(//w/a/.git/**)"]);
+    expect(gitDataDenies(["Bash(git add:*)", "Bash(npm test)"], ["/w/a"], "linux")).toEqual([]);
+    expect(gitGuard(["Bash(git add:*)", "Bash(npm test)"])).toEqual({});
+    expect(gitGuard(["Bash(git diff --no-index:*)"])).toEqual({});
+  });
+
+  const bash = process.platform === "win32" ? ["C:/Program Files/Git/bin/bash.exe"].find((p) => fs.existsSync(p)) : "bash";
+  it.skipIf(!bash)("has git check its own arguments, whatever way the command was written", () => {
+    const base = tmp();
+    const repo = path.join(base, "r");
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(base, "out"), "TOPSECRET\n");
+    fs.writeFileSync(path.join(repo, "a"), "a\n");
+    const env = { ...process.env, ...gitGuard(GIT_BUILD_TOOLS), GIT_AUTHOR_NAME: "x", GIT_AUTHOR_EMAIL: "x@x", GIT_COMMITTER_NAME: "x", GIT_COMMITTER_EMAIL: "x@x" };
+    // In one shell, since starting one is slow: each command's output, then a mark with how it ended.
+    const run = (cmds: string[]) => {
+      const r = spawnSync(bash!, ["-c", cmds.map((c) => `( ${c} ) 2>&1; echo "<<$?>>"`).join("\n")], { cwd: repo, env, encoding: "utf8" });
+      return r.stdout.split(/<<(\d+)>>\r?\n/).slice(0, -1).reduce<{ out: string; code: number }[]>((l, x, i) => (i % 2 ? ((l.at(-1)!.code = Number(x)), l) : [...l, { out: x, code: -1 }]), []);
+    };
+    const fine = ["git init -q", "git add a", "git commit -qam 'from -F ../out and /etc'", "git diff", "git diff HEAD -- a", "git -C . --no-pager log -1", "echo hi > msg", "git commit -q --allow-empty -F msg", "git commit -q --allow-empty --author 'Y <y@y>' -m y"];
+    expect(run(fine).map((r, i) => [fine[i], r.code])).toEqual(fine.map((c) => [c, 0]));
+    const refused = [
+      "git diff /dev/null ../out", "git diff a ../out", 'git diff a .".\"/out', "git diff a .\\./out", "git diff 'a' '..\\out'", "git -C . diff a C:/x", "git diff --no-ind a a", "cd .. && git diff out out",
+      "git blame --conte ../out a", "git blame --ignore-revs-file=../out a", "git log --output=x", "git add --pathspec-from-file=../out",
+      "git commit --allow-empty -F ../out", "git commit --allow-empty -qaF../out", "git commit --allow-empty --file=../out", "git commit --allow-empty -t ../out",
+      "git -c alias.x='!cat ../out' x", "timeout 5 git diff a ../out",
+    ];
+    const got = run(refused);
+    expect(got.map((r, i) => [refused[i], r.code, /Night Shift doesn't allow/.test(r.out), r.out.includes("TOPSECRET")])).toEqual(refused.map((c) => [c, 1, true, false]));
+  }, 60_000);
 
   it("puts them on every run, with a skill's own folder readable and long instructions in a file", () => {
     const dir = tmp();

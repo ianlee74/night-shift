@@ -230,6 +230,7 @@ question) always comes to Needs you; only a function or script that returns the 
   it only checks the resulting pipeline on Save. `test/canvas-clipboard.test.ts` covers it.
 - **Unsaved edits** (`src/renderer/unsaved.ts`): a form registers its unsaved edits with `useUnsaved`;
   page and project changes, the window's ✕ and an update go through `confirmLeave()`, which asks once.
+  With a key (`confirmLeave(key)`, `leaving(go, key)`), it asks about that one entry only.
   `useDraft` (`src/renderer/draft.ts`) is the settings forms' draft: it follows the saved copy while it is
   clean and reports a conflict when both changed. `test/ui-drafts.test.ts` covers both.
 - **The canvas's draft** (`src/renderer/pages/pipeline/draft-state.ts`, `use-draft.ts`): one reducer
@@ -539,7 +540,7 @@ The SDK is `src/sdk/index.ts`. The guide is [WRITING-MODULES.md](WRITING-MODULES
   - cost in dollars and where the cost came from.
 - **Full logs:** each step run records its input (fields, resolved prompt and config), its output
   and fields written. Each AI call records the complete request and response; each connector call
-  its input, result and duration. Secret values are replaced with `[secret]` before writing: `scrub` (`src/core/store.ts`) knows every value the engine has read or saved through its `Secrets`, and runs on step runs, tool and AI calls, the timeline, questions and errors. A write waiting for your approval keeps its input as it is.
+  its input, result and duration. Secret values are replaced with `[secret]` before writing: `scrub` (`src/core/store.ts`) knows every value the engine has read or saved through its `Secrets`, and runs on step runs, tool and AI calls, the timeline, questions and errors. A write waiting for your approval keeps its input as it is. Logs from before that (up to 2.2.19) are gone through once, in the background after start: `maskOldLogs` (`src/core/old-logs.ts`) masks the same columns, the transcripts and the host logs with the secrets saved then, waits for the transcript of a running step, and sets `logs.oldMasked` when nothing is left.
   `ns work step <run id>` shows one step run in full.
 - **Where the cost comes from:**
   - `vendor`: a billed cost the vendor reported.
@@ -685,7 +686,11 @@ for a day per provider (`models.list --refresh`).
     "or null") and the nulls are taken out of the answer. Schemas with open maps are refused
     (`canAsk`).
   - `run` is `codex exec --json` in the work's folder, streamed into the transcript. Every call has
-    `--ignore-user-config`, `--skip-git-repo-check` and `-c approval_policy="never"`; the system
+    `--ignore-user-config`, `--skip-git-repo-check` and `-c approval_policy="never"`; on Windows also
+    `-c windows.sandbox=…`, the account's own choice in `config.toml` or else `unelevated`
+    (`windowsSandbox`): with none, Codex rejects every command, reads included. A run on Windows
+    also gets a Temp folder of its own (`TEMP`, `TMP`), removed when it ends: the sandbox sets the
+    permissions of everything in Temp first, which takes minutes on a full one. The system
     prompt is `developer_instructions` (over 20,000 characters: the head of the prompt, on stdin); MCP servers are `-c mcp_servers.<name>={…}` with
     `required=true` and `default_tools_approval_mode="approve"` (the bridge enforces grants).
     A server's secret variables (the bridge's token) go in Codex's own environment and are named in
@@ -930,7 +935,7 @@ also gets the one its provider's Default model / Model for questions / Default i
 | `discord` | connector | `send` to a Discord channel webhook, mentions off. |
 | `email` | connector | `send` by SMTP (implicit TLS, STARTTLS, or plain to a local relay) to the configured recipients. |
 | `freshdesk` | connector | Tickets in (filter or search); notes, replies, status, priority, tags. Notes and replies are escaped plain text. A search read only in part doesn't move the cursor. Replyable. |
-| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first, and a thread with replies carries `data.conversation`, its latest 50 messages with the bot's marked, so follow-ups are answered in context), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, messages without one (`notMentioned`: neither the message nor its thread's first message mentions the bot, so a mentions pipeline and a not-mentioned one split a channel), reaction trigger, DMs; live events are noted in a log kept for `lookbackHours`, then acknowledged, and each poll picks from it by its own query, so pipelines sharing the connection don't take each other's; app manifest generator (`slack.manifest`); `mentions` says which marks in posted text work; channels picked by name (`slack.channels`) in connector settings, trigger queries and action inputs. Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
+| `slack` | connector | Bot token, plus an optional app token for Socket Mode; one item per thread, its version the latest message not from the bot, its body the latest request (the first message or a later @mention; `data.threadText` keeps the first, and a thread with replies carries `data.conversation`, its latest 50 messages with the bot's marked, so follow-ups are answered in context), marked answered when the bot has posted since the latest request (read from the thread itself, so it holds across restarts, pipelines and databases); channels, @mentions, messages without one (`notMentioned`: neither the message nor its thread's first message mentions the bot, so a mentions pipeline and a not-mentioned one split a channel), reaction trigger, DMs; live events are noted in a log kept for `lookbackHours` (those a check may want also in `connectors/<id>/events.jsonl`, read back at the next start), then acknowledged, and each poll picks from it by its own query, so pipelines sharing the connection don't take each other's; app manifest generator (`slack.manifest`); `mentions` says which marks in posted text work; channels picked by name (`slack.channels`) in connector settings, trigger queries and action inputs. Replyable and reactable (React to source reacts to the request the item was taken in for, `data.requestTs`; the bot's own reactions never trigger). |
 | `github` | connector | One GitHub account (repos come from the pipeline's project); issues and PRs matching a search as intake; issue and PR tools. A code host. Replyable. See [GITHUB.md](GITHUB.md). |
 | `azure-devops` | connector | One Azure DevOps organization or Server collection (repos `project/repo` come from the pipeline's project); work items (WIQL) and PRs matching the same search language as intake; the same tools as `github`. A code host. Replyable. `azure-devops.work-item-types` lists the organization's work item types (projects of its repos) for the New work item type dropdown. See [AZURE-DEVOPS.md](AZURE-DEVOPS.md). |
 | `claude-code`, `codex`, `anthropic`, `openai`, `gemini`, `typesafe` | providers | See §4. |
@@ -1225,6 +1230,7 @@ by the CLI) is read-only. It holds:
 - `secrets.json` (encrypted values) and `secrets.json.bak` (the copy before the last save, used when the
   file is damaged; the damaged one is kept as `secrets.json.damaged-<time>`);
 - `modules/`, `transcripts/` and `workspaces/`;
+- `connectors/<id>/` (what a connection keeps itself, `ctx.dataDir`; removed with the connection);
 - `window-state.json`;
 - `update.json` (the app update found but not yet installed, and the one declined; main only);
 - `update-backups/` (database copies taken before each update, 10 newest; main only);
@@ -1382,8 +1388,10 @@ resolver:
     fresh fetch, and calls Build installer with target `candidate`. The concurrency group cancels
     the run on a newer push, so releases wait for 30 quiet minutes. Read-only token, plus
     `id-token: write` on the candidate job for signing.
-  - Build installer (`.github/workflows/build.yml`, `workflow_call` only): the one build, in the
-    GitHub Environment `release` (deployment rule: `main`) with `id-token: write`. Actions are
+  - Build installer (`.github/workflows/build.yml`, `workflow_call` only): the one build, in two
+    jobs. `prepare` installs packages with their scripts, tests and compiles the app, with a read-only
+    token. `build` packs, signs and checks it, in the GitHub Environment `release` (deployment rule:
+    `main`) with `id-token: write`, and installs with `--ignore-scripts`. Actions are
     pinned to commit SHAs (Dependabot keeps them fresh) and there is no npm cache.
   - Order: for a version input, `npm run release:check -- X.Y.Z` (plain) and
     `npm version X.Y.Z --no-git-tag-version`. Then a signing-variables check, typecheck, tests,
@@ -1495,8 +1503,9 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
   (`placeNew`), checked against `PipelineConfig` and the graph checker, and returned with its
   problems; invalid ones are dropped with the reason (`dropped`). Nothing is saved: a change's
   button puts its config in the canvas's draft in Edit mode (opening the canvas if needed), after
-  checking the pipeline hasn't changed since the ask (a fingerprint of the config); Save or
-  Discard there decides. Both the owner's messages and the answers render as markdown.
+  checking the pipeline hasn't changed since the ask (a fingerprint of the config); a closed
+  canvas takes it once the pipeline has loaded (`src/renderer/waiting-change.ts`), and refuses it if
+  it changed by then. Save or Discard there decides. Both the owner's messages and the answers render as markdown.
   **Comparisons** are worked out in code (`diffSettings`, `src/core/pipeline-diff.ts`: settings by
   box and line with old and new values, secrets removed, at most 36,000 characters of JSON,
   shortened and said to be `incomplete` beyond that), so the AI only explains them. A plain question

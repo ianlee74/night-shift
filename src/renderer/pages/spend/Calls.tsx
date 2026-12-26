@@ -41,16 +41,22 @@ export function Calls() {
   const now = useNow(5000);
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const [shown, setShown] = useState<AiCallRow | null>(null);
-  if (r.error && !r.data) return <Err error={r.error} />;
-  if (!r.data) return <Loading />;
+  // The choices don't depend on what's picked, so the last ones stay while a change of filter loads, or fails.
+  const [options, setOptions] = useState<RunsList["options"]>({ pipelines: [], workers: [], models: [] });
+  useEffect(() => {
+    if (r.data) setOptions(r.data.options);
+  }, [r.data]);
   // The engine narrows the calls to the project; what's running and the pipeline choices are narrowed here.
-  const d = project.id ? { ...r.data, running: r.data.running.filter((x) => project.has(x.pipeline)), options: { ...r.data.options, pipelines: r.data.options.pipelines.filter((p) => project.has(p)) } } : r.data;
-  const calls = list?.key === key ? list : { rows: d.calls, more: false };
+  const running = r.data?.running.filter((x) => project.has(x.pipeline));
+  const calls = list?.key === key ? list : { rows: r.data?.calls ?? [], more: false };
+  const waiting = r.error ? null : <Loading />;
   return (
     <div className="stack spend">
       <section className="card">
         <h2>Running now</h2>
-        {!d.running.length ? (
+        {!running ? (
+          waiting
+        ) : !running.length ? (
           <p className="dim">Nothing is running.</p>
         ) : (
           <table className="list spend-table" data-testid="running">
@@ -65,7 +71,7 @@ export function Calls() {
               </tr>
             </thead>
             <tbody>
-              {d.running.map((x) => (
+              {running.map((x) => (
                 <tr key={x.workId} className="click" onClick={() => nav.go("work", { id: String(x.workId) })}>
                   <td>
                     <button className="link" onClick={(e) => (e.stopPropagation(), nav.go("work", { id: String(x.workId) }))}>
@@ -93,13 +99,15 @@ export function Calls() {
         <div className="filters">
           <h2 style={{ margin: 0 }}>Recent calls</h2>
           <span className="grow" />
-          <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={d.options.pipelines} name={pipelineName} note={projectLabel} />
-          <Select label="Step" value={f.worker} onChange={set("worker")} options={d.options.workers} />
-          <Select label="Model" value={f.model} onChange={set("model")} options={d.options.models} />
+          <Select label="Pipeline" value={f.pipeline} onChange={set("pipeline")} options={options.pipelines.filter((p) => project.has(p))} name={pipelineName} note={projectLabel} />
+          <Select label="Step" value={f.worker} onChange={set("worker")} options={options.workers} />
+          <Select label="Model" value={f.model} onChange={set("model")} options={options.models} />
           <Select label="Outcome" value={f.outcome} onChange={set("outcome")} options={["ok", "error"]} />
         </div>
         <Err error={r.error} />
-        {!calls.rows.length ? (
+        {!r.data ? (
+          waiting
+        ) : !calls.rows.length ? (
           <Empty>No AI calls match.</Empty>
         ) : (
           <table className="list spend-table" data-testid="calls">
@@ -124,7 +132,7 @@ export function Calls() {
             </tbody>
           </table>
         )}
-        {calls.more && (
+        {r.data && calls.more && (
           <button className="ghost" disabled={older.busy} onClick={() => void showMore(calls.rows.at(-1)!.id)}>
             {older.busy ? "Loading…" : "Show more"}
           </button>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Markdown } from "../../Markdown";
 import { cls, useCall } from "../../lib";
+import { rove } from "../../roving";
 import { SAMPLE_TEAMS, TEAM_LABEL, type SampleGroup, type SampleInfo, type SampleInput } from "../../../shared/samples";
 import { useModules } from "../settings/shared";
 import { requirementSections } from "./sample-requirements-view";
@@ -75,9 +76,16 @@ export function SampleChooser({ samples, groups, cart, onToggle, picked, onPick 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [samples, groups, term]);
 
-  const isOn = (p: Picked) => !!picked && ("group" in p ? "group" in picked && picked.group === p.group : "sample" in picked && picked.sample === p.sample);
+  const same = (a: Picked | null | undefined, b: Picked) => !!a && ("group" in a ? "group" in b && a.group === b.group : "sample" in b && a.sample === b.sample);
+  const isOn = (p: Picked) => same(picked, p);
+  /** The one the arrow keys are on, while the keyboard is in the list. */
+  const [at, setAt] = useState<Picked | null>(null);
+  // Tab stops once in the list, at the one picked (or the first, when that isn't listed), and leaves it from wherever the arrow keys went.
+  const listed = teams.flatMap((t) => t.rows.flatMap((r): Picked[] => ("sample" in r ? [{ sample: r.sample.id }] : [{ group: r.group.id }, ...r.members.map((s) => ({ sample: s.id }))])));
+  const stop = listed.find((p) => same(at, p)) ?? listed.find(isOn) ?? listed[0];
+  const tab = (p: Picked) => (same(stop, p) ? 0 : -1);
   const item = (s: SampleInfo, sub = false) => (
-    <button key={s.id} role="option" aria-selected={isOn({ sample: s.id })} className={cls("np-it", sub && "sub", isOn({ sample: s.id }) && "on")} onClick={() => onPick({ sample: s.id })} data-testid={`example-${s.id}`}>
+    <button key={s.id} role="option" aria-selected={isOn({ sample: s.id })} tabIndex={tab({ sample: s.id })} onFocus={() => setAt({ sample: s.id })} className={cls("np-it", sub && "sub", isOn({ sample: s.id }) && "on")} onClick={() => onPick({ sample: s.id })} data-testid={`example-${s.id}`}>
       <span className="np-it-name">{s.title}</span>
       {inCart(s.id) ? (
         <span className="np-it-mark ok-text" data-testid={`in-cart-${s.id}`}>
@@ -96,27 +104,31 @@ export function SampleChooser({ samples, groups, cart, onToggle, picked, onPick 
     <div className="np-choose">
       <nav className="np-list" aria-label="Samples">
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search samples" aria-label="Search samples" data-testid="sample-search" />
-        <div role="listbox" aria-label="Samples and groups">
-          {teams.map((t) => (
-            <section key={t.id} data-testid={`team-${t.id}`}>
-              <h4>{t.label}</h4>
-              {t.rows.map((r) =>
-                "sample" in r ? (
-                  item(r.sample)
-                ) : (
-                  <div key={r.group.id}>
-                    <button role="option" aria-selected={isOn({ group: r.group.id })} className={cls("np-it", "np-it-group", isOn({ group: r.group.id }) && "on")} onClick={() => onPick({ group: r.group.id })} data-testid={`group-${r.group.id}`}>
-                      <span className="np-it-name">{r.group.title}</span>
-                      <span className="np-it-mark dim">Group</span>
-                    </button>
-                    {r.members.map((s) => item(s, true))}
-                  </div>
-                ),
-              )}
-            </section>
-          ))}
-          {!teams.length && <p className="dim small">No sample matches "{q.trim()}".</p>}
-        </div>
+        {teams.length > 0 && (
+          <div role="listbox" aria-label="Samples and groups" onKeyDown={(e) => rove(e, "option")} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setAt(null)}>
+            {teams.map((t) => (
+              <section key={t.id} role="group" aria-labelledby={`np-team-${t.id}`} data-testid={`team-${t.id}`}>
+                <h4 id={`np-team-${t.id}`} role="presentation">
+                  {t.label}
+                </h4>
+                {t.rows.map((r) =>
+                  "sample" in r ? (
+                    item(r.sample)
+                  ) : (
+                    <div key={r.group.id} role="presentation">
+                      <button role="option" aria-selected={isOn({ group: r.group.id })} tabIndex={tab({ group: r.group.id })} onFocus={() => setAt({ group: r.group.id })} className={cls("np-it", "np-it-group", isOn({ group: r.group.id }) && "on")} onClick={() => onPick({ group: r.group.id })} data-testid={`group-${r.group.id}`}>
+                        <span className="np-it-name">{r.group.title}</span>
+                        <span className="np-it-mark dim">Group</span>
+                      </button>
+                      {r.members.map((s) => item(s, true))}
+                    </div>
+                  ),
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+        {!teams.length && <p className="dim small">No sample matches "{q.trim()}".</p>}
       </nav>
       <div className="np-page">
         {group ? (

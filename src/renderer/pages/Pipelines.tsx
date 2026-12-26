@@ -183,6 +183,10 @@ function Canvas({ id, onBack, check, onNewLatest }: { id: string; onBack(): void
       setFromAssistant(true);
     },
   });
+  // Nothing in the editor (any more) is the Assistant's: it changed nothing, or was undone or saved.
+  useEffect(() => {
+    if (!dirty) setFromAssistant(false);
+  }, [dirty, fromAssistant]);
   // Check the draft as it changes (the engine's own checker), so problems show while editing.
   const checks = useRef(latest<Problem[]>()).current;
   useEffect(() => {

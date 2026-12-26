@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { bothForms, gitDenies, gitOnlyShell, noRepoPrograms, privateDenies, rootedPath } from "./agent-access.js";
+import { bothForms, gitDataDenies, gitDenies, gitGuard, gitOnlyShell, noRepoPrograms, privateDenies, rootedPath } from "./agent-access.js";
 import { childEnv, mergeEnv, notPassed, projectEnv, type ChildEnvOptions } from "./child-env.js";
 import { execChild, fitsLine, runAgent, setSpawn, startChild, tempFile } from "./child.js";
 import { billed, perr } from "./http.js";
@@ -202,11 +202,12 @@ export const CLAUDE_ENV = [
 /**
  * A run's environment: the account's, then the project's variables, then what makes added folders'
  * CLAUDE.md load. A run whose shell is only git also gets git without the repo's hooks: it can edit
- * those, so `git commit` would run any code it likes, outside its shell rules.
+ * those, so `git commit` would run any code it likes, outside its shell rules. Its git also refuses
+ * to read files outside the repo (`gitGuard`).
  */
 export function agentEnv(account: NodeJS.ProcessEnv, req: Pick<ProviderRunRequest, "env" | "allowedTools">, log: (m: string) => void): Record<string, string> {
   const e = mergeEnv(account, projectEnv(req.env, ACCOUNT_ENV, log), ADDED_CLAUDE_MD);
-  return gitOnlyShell(req.allowedTools) ? mergeEnv(e, noRepoPrograms(e)) : e;
+  return gitOnlyShell(req.allowedTools) ? mergeEnv(e, noRepoPrograms(e), gitGuard(req.allowedTools)) : e;
 }
 
 /**
@@ -224,6 +225,7 @@ export function agentCall(req: ProviderRunRequest, resume: boolean, o: { model?:
     ...(req.deniedTools ?? []),
     ...(req.tools.length ? privateDenies({ home: o.home, account: o.account, given: [...dirs, ...(req.scratchDir ? [req.scratchDir] : [])], userHome: os.homedir() }) : []),
     ...gitDenies(req.allowedTools),
+    ...gitDataDenies(req.allowedTools, dirs),
   ];
   const args = runArgs({ ...req, addDirs: dirs, allowedTools, deniedTools }, resume);
   const files: string[] = [];

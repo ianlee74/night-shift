@@ -25,7 +25,7 @@ const sessions = process.env.FAKE_CODEX_SESSIONS;
 if (log)
   fs.appendFileSync(
     log,
-    JSON.stringify({ args, root, pid: process.pid, apiKey: process.env.CODEX_API_KEY ?? null, openaiKey: process.env.OPENAI_API_KEY ?? null, codexHome: process.env.CODEX_HOME ?? null }) + "\n",
+    JSON.stringify({ args, root, pid: process.pid, apiKey: process.env.CODEX_API_KEY ?? null, openaiKey: process.env.OPENAI_API_KEY ?? null, codexHome: process.env.CODEX_HOME ?? null, temp: process.env.TEMP ?? null }) + "\n",
   );
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
