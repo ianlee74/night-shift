@@ -5,6 +5,7 @@ import { RepoPanel } from "./ProjectRepo";
 import { CodeHostRepos } from "./ProjectRepos";
 import { Worktrees } from "./ProjectWorktrees";
 import { Variables } from "./ProjectVariables";
+import { UsedByPipelines } from "./UsedByPipelines";
 import { Shell } from "./ProjectShell";
 
 /** A project's settings: the side panel for what is picked in the boundary. */
@@ -76,6 +77,7 @@ function ConnectionPanel(props: PanelProps & { id: string }) {
           ? "In because of its repos. Its pipelines reach only the repos in this project, each as far as its access says."
           : "Its pipelines may use it: triggers, steps and AI tools. A pipeline that uses a connection outside its project can't start, and says why."}
       </p>
+      <UsedByPipelines connector={props.id} project={props.p.id} />
       {!viaRepo && (
         <div className="row">
           <button className="danger" onClick={() => (set({ connectors: ws.connectors.filter((x) => x !== props.id) }), props.onPick({ kind: "worktrees" }))}>

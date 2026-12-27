@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
+import { connectionsOf } from "../shared/workspace.js";
 import { git as ownGit } from "../github/exec.js";
 import { addWorktree, removeWorktree, repoDirName, safeBranch } from "../github/worktrees.js";
 import type { ProjectBackup, ProjectConfig } from "./config.js";
@@ -20,21 +21,12 @@ import { FILE_FORMAT } from "./template-upgrade.js";
 
 // ───────────────────────── what is written ─────────────────────────
 
-/** The connections a pipeline uses: its triggers', its steps', their grants' and workspaces'. */
-export const connectorsOf = (p: PipelineConfig) =>
-  new Set(
-    [
-      ...p.triggers.map((t) => t.connector),
-      ...p.steps.flatMap((st) => [st.connector, ...st.grants.map((g) => g.connector), st.workspace?.type === "git" || st.workspace?.type === "repo" ? st.workspace.connector : undefined]),
-    ].filter((x): x is string => !!x),
-  );
-
 /**
  * A pipeline with the connections and presets it uses, as an Export document. `saved` is every secret name there is.
  * Refused (`ExportRefused`) when a value in it looks like a key or token.
  */
 export function exportDoc(s: Pick<Store, "getConfig">, registry: Registry, saved: string[], p: PipelineConfig, version?: string, done = "exported") {
-  const connectors = [...connectorsOf(p)].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
+  const connectors = [...connectionsOf(p)].map((id) => s.getConfig("connector", id)).filter((c) => !!c);
   const secrets: { scope: string; id: string; name: string }[] = [];
   for (const c of connectors)
     for (const name of new Set([...(registry.connectors.get(c.type)?.secrets ?? []), ...saved.filter((n) => n.startsWith(`connector:${c.id}:`)).map((n) => n.slice(`connector:${c.id}:`.length))]))
@@ -345,7 +337,7 @@ export class Backups {
       if (now?.project) hit.add(now.project);
     } else if (kind === "connector" || kind === "preset") {
       for (const p of this.d.store.listConfig("pipeline"))
-        if (p.project && (kind === "connector" ? connectorsOf(p).has(id) : p.steps.some((s) => s.preset?.id === id))) hit.add(p.project);
+        if (p.project && (kind === "connector" ? connectionsOf(p).has(id) : p.steps.some((s) => s.preset?.id === id))) hit.add(p.project);
     }
     for (const pid of hit) {
       const p = all.find((x) => x.id === pid);
