@@ -3024,6 +3024,10 @@ source** and get an emoji with **React to source**. To set one up:
    Channel → Permissions → Add members or roles**, choose the bot, and allow those same four.
 3. Press **Test**: it says which bot it's signed in as and how many servers it's in.
 
+When a trigger watches several channels and the bot can't read one of them (it was deleted, or the bot
+lost its access), the others are still checked, and Needs attention says which one and why until it can be
+read again or you take it off the trigger.
+
 A reply answers the message that asked and pings only the person who wrote it; other mentions in it
 are switched off, and links get no preview. Discord takes 2,000 characters a message, so a longer reply is cut.
 **Look back (hours)** (`lookbackHours`, default 24) is how far back the watched channels are read for
@@ -3112,7 +3116,8 @@ the Most work chain, and **Turn off** turns a job off (nothing does it; a call f
 The Advisor has **Remove** instead of both: runs then have no advisor.
 
 A step's own provider or model (an override) is tried first; while it's held by a usage limit or a
-budget, its job's other accounts stand in for it, in their order. A sign-in problem on an override
+budget, its job's other accounts stand in for it, in their order. So to give one step a smaller, cheaper
+model than its job uses, pick it under **Model** on that step. A sign-in problem on an override
 waits for you to sign in instead. `newest:<prefix>` as a model follows the newest listed model with
 that prefix. Use only accounts you are entitled to use under the vendor's terms.
 
