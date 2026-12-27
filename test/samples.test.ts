@@ -31,8 +31,9 @@ const withoutMeta = (doc: any) => {
 /**
  * Samples that act without an Ask me: Folder organizer moves clear matches itself, and the SDLC set
  * runs issues to merged pull requests on its own, held by labels (review:*) and asking only when stuck.
+ * Status chatbot answers questions as they come: it only reads, and its only writes are the reply and 👀 on the question until then.
  */
-const UNATTENDED = new Set(["folder-organizer", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split", "sdlc-release"]);
+const UNATTENDED = new Set(["folder-organizer", "status-chatbot", "sdlc-intent", "sdlc-spec", "sdlc-build", "sdlc-mergeable", "sdlc-reset", "sdlc-close-split", "sdlc-release"]);
 
 describe("the sample files", () => {
   it("are bundled into samples.generated.ts", () => {
@@ -40,11 +41,12 @@ describe("the sample files", () => {
     expect(SAMPLE_FILES.map((f) => f.id)).toEqual(fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).map((f) => f.replace(/\.yaml$/, "")).sort());
   });
 
-  it("ships the fifteen samples, with Ask the bot last as the advanced one", () => {
+  it("ships the sixteen samples, with Ask the bot last as the advanced one", () => {
     expect(SAMPLES.map((s) => s.id)).toEqual([
       "folder-summarizer",
       "folder-organizer",
       "support-reply-drafts",
+      "status-chatbot",
       "request-routing",
       "weekly-digest",
       "issue-to-pr",

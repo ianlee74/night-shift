@@ -33,6 +33,7 @@ import { contractOf, STEP_LIMIT_MS, repeatable } from "./step-contract.js";
 import { cant, marksOf, outageOf, markCallError, settleError, OUTAGE_MAX_MS, OUTAGE_FIRST_MS, OUTAGE_RECHECK_MS } from "./step-errors.js";
 import { Store, scrub, type WorkRow, FINAL, type Stage, type NeedsRow } from "./store.js";
 import { moduleTemplate } from "./template-upgrade.js";
+import { workStatusStep } from "./work-status.js";
 import { type CheckContext, dropUnusedWorkspaces, checkPipeline, ancestors, normalize, readsMe, LOG_LEVELS, reach, BUILT_IN_FUNCTIONS } from "./validate.js";
 import { pruneWorkspaceFolders, removeIfEmpty, removeEmptyDirs } from "./workspace-folders.js";
 import { AgentSteps } from "./agent-steps.js";
@@ -1212,6 +1213,7 @@ ${shape}`,
     if (step.function === "mark-blocked") return this.source.markBlocked(w, step, sr, signal);
     if (step.function === "project-log") return this.projectLog(w, step, sr);
     if (step.function === "cancel-items-for-ref") return this.cancelForRef(w, step, sr);
+    if (step.function === "work-status") return workStatusStep(this, w, step, sr);
     if (step.function) return this.runFunction(w, b, step, sr, signal, step.function);
     if (!step.connector || !step.tool) throw cant("An action needs a connection and a tool, or a function");
     const input = fillValue(step.input ?? {}, env.path);

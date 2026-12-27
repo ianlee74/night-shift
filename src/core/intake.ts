@@ -80,7 +80,15 @@ export class Intake {
   /** Refs already reported on Needs attention as skipped, by trigger. */
   private readonly reportedSkips = new Map<string, Set<string>>();
 
+  /** Per trigger ("pipeline:trigger"): what its last check found and left at the source for want of space. In memory only: the next check finds it again. */
+  private readonly leftItems = new Map<string, { ref: string; title: string; url?: string }[]>();
+
   constructor(private readonly e: Engine) {}
+
+  /** What a pipeline's triggers found at their last checks but haven't taken in, because it works on its Most items at once. */
+  leftAt(p: PipelineConfig): { ref: string; title: string; url?: string }[] {
+    return p.triggers.flatMap((t) => this.leftItems.get(`${p.id}:${t.id}`) ?? []);
+  }
 
   // ───────────────────────── triggers ─────────────────────────
 
@@ -306,7 +314,14 @@ export class Intake {
     await this.recheckBlocked(p, t, impl, r.items, now);
     // Paused while this check was under way: take nothing new (a one-pass connector can't give items twice).
     const held = !all && this.e.onHold(limit);
-    for (const item of r.items) if (this.take(p, t, item, all || (!held && this.hasSpace(limit))) === "left") left = true;
+    const waiting: { ref: string; title: string; url?: string }[] = [];
+    for (const item of r.items)
+      if (this.take(p, t, item, all || (!held && this.hasSpace(limit))) === "left") {
+        left = true;
+        waiting.push({ ref: item.ref, title: item.title, ...(item.url ? { url: item.url } : {}) });
+      }
+    if (left) this.leftItems.set(key, waiting);
+    else this.leftItems.delete(key);
     if (r.public !== undefined) this.e.runs.setTriggerPublic(p.id, t.id, r.public);
     this.noteSkipped(p, t, key);
     this.setLeft(key, left ? (this.leftBehind[key] ?? now) : null);

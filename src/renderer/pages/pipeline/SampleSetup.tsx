@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { Field, SuggestInput, Suggestions, type Offer } from "../../components";
+import { Field, SuggestInput, SuggestMeaning, Suggestions, type Offer } from "../../components";
 import { cls } from "../../lib";
 import type {
   SampleAdded,
@@ -7,7 +7,7 @@ import type {
   SampleInput,
 } from "../../../shared/samples";
 import type { Workspace } from "../../../shared/workspace";
-import { SlackChannels } from "../settings/shared";
+import { ChannelOffers } from "../settings/shared";
 import { drawable, Preview } from "./preview";
 import {
   allAnswered,
@@ -115,6 +115,7 @@ export function SampleSetup(props: {
       onSetUp={props.onSetUp}
       conns={needs.connections.filter((c) => needs.fits(i, c))}
       typeName={needs.typeName(i)}
+      connectionType={needs.connections.find((c) => c.id === answersFor(s, answers)[i.connection ?? ""])?.type}
     />
   );
 
@@ -308,6 +309,7 @@ function Question({
   onSetUp,
   conns,
   typeName,
+  connectionType,
 }: {
   i: SampleInput;
   answers: Record<string, string>;
@@ -319,6 +321,8 @@ function Question({
   onSetUp(): void;
   conns: Conn[];
   typeName: string;
+  /** The type of the connection this question belongs to (a channel's). */
+  connectionType?: string;
 }) {
   const value = answers[i.id] ?? "";
   const connection = i.connection ? answers[i.connection] : undefined;
@@ -386,10 +390,10 @@ function Question({
       );
     case "channel":
       return (
-        <SlackChannels
+        <ChannelOffers
           key={connection}
           connector={connection ?? null}
-          type="slack"
+          type={connectionType}
           status
         >
           {field(
@@ -399,7 +403,7 @@ function Question({
               testId={`sample-q-${i.id}`}
             />,
           )}
-        </SlackChannels>
+        </ChannelOffers>
       );
     case "repo": {
       const offered: Offer[] = workspace
@@ -444,8 +448,10 @@ function ChannelInput({
   onChange(v: string): void;
   testId: string;
 }) {
-  const offers = useContext(Suggestions).slackChannel ?? [];
+  const all = useContext(Suggestions);
+  const offers = all.slackChannel ?? all.discordChannel ?? [];
   return (
+    <>
     <SuggestInput
       offers={offers.map((x) =>
         typeof x === "string"
@@ -458,5 +464,7 @@ function ChannelInput({
       placeholder="#channel"
       data-testid={testId}
     />
+    <SuggestMeaning value={value} list={offers} />
+    </>
   );
 }

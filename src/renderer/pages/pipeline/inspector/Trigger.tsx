@@ -1,7 +1,7 @@
 import { CheckField, Field, FieldGroup, JsonField, SchemaForm } from "../../../components";
 import { ToolInput } from "../../../ToolInput";
 import { call, useAction } from "../../../lib";
-import { SlackChannels } from "../../settings/shared";
+import { ChannelOffers } from "../../settings/shared";
 import { GitHubSearch } from "../GitHubSearch";
 import { idProblem } from "../refs";
 import { IntervalPicker } from "../IntervalPicker";
@@ -237,7 +237,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
       <fieldset disabled={!ctx.edit} style={{ border: 0, padding: 0, margin: 0 }}>
         {t.kind === "connector" ? (
           <>
-            <SlackChannels key={conn?.id} connector={conn?.id ?? null} type={conn?.type} status>
+            <ChannelOffers key={conn?.id} connector={conn?.id ?? null} type={conn?.type} status>
             {conn && searchKey && qs?.properties && Object.keys(qs.properties).length > 1 && (
               // The query's other settings, beside the search designer (e.g. Azure DevOps' WIQL condition).
               <SchemaForm
@@ -251,7 +251,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
                 {qs?.properties && Object.keys(qs.properties).length ? <SchemaForm schema={qs} value={t.query ?? {}} onChange={(query) => set({ query })} /> : <JsonField value={t.query ?? {}} onChange={(query) => set({ query })} rows={3} label="Query" />}
               </Field>
             )}
-            </SlackChannels>
+            </ChannelOffers>
             {!live && (
               <Field label="Check every">
                 <IntervalPicker value={t.intervalSec ?? 300} min={60} onChange={(intervalSec) => set({ intervalSec })} testid="check-every" />

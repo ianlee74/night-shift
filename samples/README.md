@@ -90,7 +90,7 @@ same change, also when only what a step does has changed, which no test can see.
 - The sample's id is its file name, and equals `pipelines[0].id`. One pipeline per file; its `name` is the sample's title.
 - **Inputs** (the questions), each with `id`, `kind`, `label`, `help`, and optionally `optional`:
   - `connection`: `types: [slack]`, or `codeHost: true` (GitHub or Azure DevOps). The answer is an existing connection's id.
-  - `channel`: `connection: <input id>` naming a Slack connection input. The answer is `#name` or a channel id.
+  - `channel`: `connection: <input id>` naming a Slack or Discord connection input, whose channels are offered by name. The answer is `#name` or a channel id.
   - `repo`: `connection: <input id>` and `access: read|branch|push|pr|merge`, the access the pipeline needs. The answer is `owner/name`.
   - `checkout`: `repo: <input id>`. The answer is the absolute path of that repo's local checkout. It goes into the project beside the repo, so it need not appear in the pipeline.
   - `folder`: the absolute path of an existing folder.
@@ -101,7 +101,7 @@ same change, also when only what a step does has changed, which no test can see.
 - **What it needs** is worked out from the pipeline: an AI step needs an AI provider, a `connection` input a connection of that type, a `folder` input a folder, a git workspace a repo with its checkout.
 - **Requirements.** A pipeline may have a `requirements:` list of what it needs set up on its code host: `{ connector, label | issueType, repo?, color?, description? }` (see the user guide's "Requirements" section). Night Shift also works labels out from the searches and steps, so list one only to give a label a `color` (six hex digits) and `description` for Setup to create it with. **Declare every label and issue type the sample uses, each with a `description` of at most 100 characters**: the sample page's Requirements lists them with that text, and `test/sample-requirements.test.ts` fails when one is missing. A label named by a text input is written `"${label}"` and listed with its default.
 - **Describe every trigger and step**, in 60 to 500 characters, with no `${…}` placeholder (the drawing shows the file as written, so say "the repo", not `${repo}`): it is what the hover tip on the sample page and the canvas shows. `test/samples.test.ts` checks it.
-- **Every action has an Ask me before it, on every path.** `test/samples.test.ts` walks the graph and fails otherwise. Writing a file into a watched folder counts as an action. The exceptions are listed in that test (`UNATTENDED`): Folder organizer, and the SDLC set (`sdlc-*`), which is held by labels instead (SDLC 5 Release announcements by publishing the release).
+- **Every action has an Ask me before it, on every path.** `test/samples.test.ts` walks the graph and fails otherwise. Writing a file into a watched folder counts as an action. The exceptions are listed in that test (`UNATTENDED`): Folder organizer, Status chatbot (it only reads Night Shift's own work and replies to whoever asked, with 👀 on the question meanwhile), and the SDLC set (`sdlc-*`), which is held by labels instead (SDLC 5 Release announcements by publishing the release).
 - Prompts treat outside text as data. Leave `untrusted` unset, so public repos skip items from strangers.
 - Give every trigger and step `x` and `y`, so the canvas is tidy.
 - Quote a `help` or `description` that has `: ` or ` #` in it; YAML would read them as syntax.

@@ -42,6 +42,7 @@ export const FUNCTION_CONTRACT = {
   "mark-blocked": { repeatable: true, restart: "rerun" },
   "project-log": { repeatable: false, restart: "rerun" },
   "cancel-items-for-ref": { repeatable: true, restart: "rerun" },
+  "work-status": { repeatable: true, restart: "rerun" },
 } as const satisfies Record<keyof typeof BUILT_IN_FUNCTIONS, { repeatable: boolean; restart: StepContract["restart"] }>;
 
 /** The longest a step with the engine's limit may run. Well past any connection's own limits: it only catches a hang. */

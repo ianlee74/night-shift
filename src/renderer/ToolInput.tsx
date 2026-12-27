@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { FieldOffers, JsonField, SchemaForm, type JsonSchema } from "./components";
 import { useCall } from "./lib";
-import { SlackChannels } from "./pages/settings/shared";
+import { ChannelOffers } from "./pages/settings/shared";
 import { groupLabel, type FieldOffer } from "./template";
 import { toolInputView } from "../shared/form";
 import type { Tool } from "./pages/pipeline/types";
@@ -49,11 +49,11 @@ function ToolInputFor({ connector, type, tool, value, onChange, fields, help }: 
     case "form":
       return (
         <>
-          <SlackChannels key={connector} connector={connector ?? null} type={type}>
+          <ChannelOffers key={connector} connector={connector ?? null} type={type}>
             <FieldOffers.Provider value={offers}>
               <SchemaForm schema={schema} value={value ?? {}} onChange={onChange} />
             </FieldOffers.Provider>
-          </SlackChannels>
+          </ChannelOffers>
           <p className="dim small">* required</p>
           {help && <p className="dim small">{help}</p>}
         </>

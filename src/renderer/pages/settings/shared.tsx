@@ -4,7 +4,7 @@ import { applies } from "../../../shared/form";
 import { freeId, slug } from "../../../shared/ids";
 import { call, useAction, useCall } from "../../lib";
 import { clearUnsaved, useUnsaved } from "../../unsaved";
-import { slackChannelOffers, type SlackChannel } from "./slack-channels";
+import { discordChannelOffers, slackChannelOffers, type DiscordChannel, type SlackChannel } from "./slack-channels";
 
 /** Pieces the settings tabs share: installed module types and write-only secrets. */
 
@@ -173,23 +173,30 @@ export { freeId, slug };
 export type { SlackChannel };
 
 /**
- * Offers a Slack connector's channels, by name, to the channel fields inside (`suggest:
- * "slackChannel"`), so nobody has to look up C0123ABCD ids. Used by the connector settings and the
- * pipeline editor (trigger queries, action inputs). Other connectors, and a Slack connector whose
- * bot token isn't saved yet, just render their fields. With `status`, a line after the fields says
- * when the channels are loading, couldn't be listed, or there are none.
+ * Offers a Slack or Discord connector's channels, by name, to the channel fields inside (`suggest:
+ * "slackChannel"` or "discordChannel"), so nobody has to look up ids. Used by the connector settings
+ * and the pipeline editor (trigger queries, action inputs). Other connectors, and one whose bot token
+ * isn't saved yet, just render their fields. With `status`, a line after the fields says when the
+ * channels are loading, couldn't be listed, or there are none.
  */
-export function SlackChannels({ connector, type, reload = 0, status = false, children }: { connector: string | null; type?: string; reload?: number; status?: boolean; children: ReactNode }) {
-  const on = !!connector && type === "slack";
-  const list = useCall<SlackChannel[]>(on ? "slack.channels" : null, { id: connector, reload }, ["config.changed"], undefined, { keep: connector ?? "" });
+export function ChannelOffers({ connector, type, reload = 0, status = false, children }: { connector: string | null; type?: string; reload?: number; status?: boolean; children: ReactNode }) {
+  const kind = connector && (type === "slack" || type === "discord") ? type : null;
+  const list = useCall<SlackChannel[] | DiscordChannel[]>(kind && `${kind}.channels`, { id: connector, reload }, ["config.changed"], undefined, { keep: connector ?? "" });
   const outer = useContext(Suggestions);
-  const value = useMemo(() => (on && list.data ? { ...outer, slackChannel: slackChannelOffers(list.data) } : outer), [on, list.data, outer]);
+  const value = useMemo(() => {
+    if (!kind || !list.data) return outer;
+    return kind === "slack" ? { ...outer, slackChannel: slackChannelOffers(list.data as SlackChannel[]) } : { ...outer, discordChannel: discordChannelOffers(list.data as DiscordChannel[]) };
+  }, [kind, list.data, outer]);
   let note: ReactNode = null;
-  if (status && on) {
+  if (status && kind) {
+    const none = kind === "slack" ? "Invite it to one in Slack (/invite @<app name>), or type a channel name." : "Add the bot to your Discord server, or type a channel name.";
+    const some =
+      kind === "slack"
+        ? "A private channel shows here once the bot is in it (in Slack: /invite @<app name> in the channel), or once this connection has a user token with groups:read. You can also type its ID, e.g. C0123ABCD."
+        : "A private channel shows here once the bot is added to it: in Discord, Edit Channel → Permissions → Add members or roles, choose the bot, and allow View Channel, Send Messages and Read Message History. Then select this step again.";
     if (list.error) note = <p className="field-help">Couldn't list this connection's channels: {list.error}. Type a channel name instead, e.g. #builds.</p>;
     else if (list.loading && !list.data) note = <p className="field-help dim">Loading channels…</p>;
-    else if (list.data && !list.data.length) note = <p className="field-help dim">This connection's bot can't see any channels yet. Invite it to one in Slack (/invite @&lt;app name&gt;), or type a channel name.</p>;
-    else if (list.data) note = <p className="field-help dim">A private channel shows here once the bot is in it (in Slack: /invite @&lt;app name&gt; in the channel), or once this connection has a user token with groups:read. You can also type its ID, e.g. C0123ABCD.</p>;
+    else if (list.data) note = <p className="field-help dim">{list.data.length ? some : `This connection's bot can't see any channels yet. ${none}`}</p>;
   }
   return (
     <Suggestions.Provider value={value}>

@@ -499,7 +499,8 @@ function resolveTyped(v: unknown, list: Suggestion[]) {
   const hit = list.find((x) => typeof x !== "string" && sugName(x.label) === sugName(v));
   return hit ? sugValue(hit) : v;
 }
-function SuggestMeaning({ value, list }: { value: unknown; list: Suggestion[] }) {
+/** The name of a picked suggestion, for a box that holds its id. */
+export function SuggestMeaning({ value, list }: { value: unknown; list: Suggestion[] }) {
   const hit = list.find((x) => typeof x !== "string" && x.value === value);
   return hit ? <span className="field-help dim">{sugLabel(hit)}</span> : null;
 }

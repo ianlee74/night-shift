@@ -15,7 +15,7 @@ export function ActionFields({ s, set, setOutputs, names, fields, ctx }: KindPro
         <Field label={s.kind === "monitor" ? "Watches" : "Does"}>
           <select
             value={s.function ? `fn:${s.function}` : "tool"}
-            onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : e.target.value === "fn:mark-blocked" ? { input: {} } : e.target.value === "fn:open-prs" ? { input: { title: "{{title}}", body: "{{result}}", closes: "" } } : e.target.value === "fn:watch-prs" || e.target.value === "fn:close-prs" ? { input: {} } : e.target.value === "fn:project-log" ? { input: { text: "" } } : {}) }))}
+            onChange={(e) => (e.target.value === "tool" ? set({ function: undefined }) : set({ function: e.target.value.slice(3), connector: undefined, tool: undefined, ...(e.target.value === "fn:react-to-source" ? { input: { emoji: "eyes" } } : e.target.value === "fn:reply-to-source" ? { input: { text: "" } } : e.target.value === "fn:mark-blocked" ? { input: {} } : e.target.value === "fn:open-prs" ? { input: { title: "{{title}}", body: "{{result}}", closes: "" } } : e.target.value === "fn:watch-prs" || e.target.value === "fn:close-prs" ? { input: {} } : e.target.value === "fn:project-log" ? { input: { text: "" } } : e.target.value === "fn:work-status" ? { input: { about: "{{body}}" } } : {}) }))}
             data-testid="action-does"
           >
             <option value="tool">{s.kind === "monitor" ? "What a connection's tool reads" : "Call a connection's tool"}</option>
@@ -46,13 +46,13 @@ export function ActionFields({ s, set, setOutputs, names, fields, ctx }: KindPro
         </>
       )}
       {s.function === "reply-to-source" && (
-        <Field label="Reply text" help="Answers where the item came from: the Slack thread, the GitHub issue, the ticket.">
+        <Field label="Reply text" help="Answers where the item came from: the Slack thread, the Discord message, the GitHub issue, the ticket.">
           <FieldText multiline value={String((s.input as { text?: string } | undefined)?.text ?? "")} onChange={(text) => set({ input: { text } })} offers={fields.offered} known={fields.known} testid="reply-text" />
         </Field>
       )}
       {s.function === "react-to-source" && (
         <>
-          <Field label="Emoji" help="Its Slack name without colons, e.g. eyes or white_check_mark. Goes on the message that asked.">
+          <Field label="Emoji" help="Its name without colons, e.g. eyes or white_check_mark. For Discord, the emoji itself works too. Goes on the message that asked.">
             <input className="mono" value={String((s.input as { emoji?: string } | undefined)?.emoji ?? "")} onChange={(e) => set({ input: { ...((s.input as object) ?? {}), emoji: e.target.value } })} placeholder="eyes" data-testid="react-emoji" />
           </Field>
           <CheckField label="Take it away instead" help="Removes the bot's reaction with this emoji, e.g. :eyes: once the work is done." on={!!(s.input as { remove?: boolean } | undefined)?.remove} onChange={(on) => set({ input: { ...((s.input as object) ?? {}), remove: on || undefined } })} testid="react-remove" />
@@ -128,7 +128,17 @@ export function ActionFields({ s, set, setOutputs, names, fields, ctx }: KindPro
           <FieldText value={String((s.input as { ref?: string } | undefined)?.ref ?? "")} onChange={(ref) => set({ input: ref.trim() ? { ref } : {} })} offers={fields.offered} known={fields.known} testid="cancel-ref" />
         </Field>
       )}
-      {s.function && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && s.function !== "project-log" && s.function !== "cancel-items-for-ref" && !s.function.endsWith("-prs") && (
+      {s.function === "work-status" && (
+        <>
+          <Field label="About (optional)" help="The question to look things up for, e.g. {{body}}: items it names by number or by words in their title are added with their steps, however old. Writes the field work_status, about this project's pipelines only.">
+            <FieldText value={prInput("about")} onChange={(about) => setPr({ about: about || undefined })} offers={fields.offered} known={fields.known} testid="status-about" />
+          </Field>
+          <Field label="Finished in the last (days)">
+            <input type="number" min={1} max={365} value={prInput("days")} placeholder="14" onChange={(e) => setPr({ days: e.target.value ? Number(e.target.value) : undefined })} data-testid="status-days" />
+          </Field>
+        </>
+      )}
+      {s.function && s.function !== "work-status" && s.function !== "reply-to-source" && s.function !== "react-to-source" && s.function !== "git-push" && s.function !== "mark-blocked" && s.function !== "project-log" && s.function !== "cancel-items-for-ref" && !s.function.endsWith("-prs") && (
         <Field label="Settings">
           <JsonField value={s.config ?? {}} onChange={(config) => set({ config })} rows={4} label="Settings" />
         </Field>

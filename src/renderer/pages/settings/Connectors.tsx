@@ -6,7 +6,7 @@ import { watchesConnector } from "./slack-channels";
 import { unwrap } from "../../../shared/form";
 import { call, cls, copy, useAction, useCall } from "../../lib";
 import { ConnectorIcon } from "./ConnectorIcon";
-import { AdoWorkItemTypes, Secrets, SlackChannels, Split, useModules, type ModuleType } from "./shared";
+import { AdoWorkItemTypes, Secrets, ChannelOffers, Split, useModules, type ModuleType } from "./shared";
 import { SlackWizard } from "./SlackWizard";
 import { ConnectorWizard } from "./wizard/ConnectorWizard";
 import { fieldLabel, stepCount } from "./wizard/steps";
@@ -310,13 +310,13 @@ function ConnectorEditor({
         <Err error={confirm ? null : act.error} />
         <ConflictNote what={c.name} draft={edit} />
         <StatusText text={dirty ? null : act.done} />
-        <SlackChannels connector={c.id} type={c.type} reload={secretsSaved}>
+        <ChannelOffers connector={c.id} type={c.type === "slack" ? c.type : undefined} reload={secretsSaved}>
           <AdoWorkItemTypes connector={c.id} type={c.type} saved reload={secretsSaved}>
             <FormProblems.Provider value={problems.report}>
               <SchemaForm schema={type?.schema} value={v.config} onChange={(config) => setV((x) => ({ ...x, config }))} />
             </FormProblems.Provider>
           </AdoWorkItemTypes>
-        </SlackChannels>
+        </ChannelOffers>
 
         {type && <Secrets scope="connector" id={c.id} names={type.secrets} help={type.secretHelp} when={type.secretWhen} config={v.config} schema={type.schema} onSaved={() => setSecretsSaved((n) => n + 1)} />}
         <div className="row" style={{ marginTop: 12 }}>
