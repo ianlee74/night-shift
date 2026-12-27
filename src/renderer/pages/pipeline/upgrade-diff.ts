@@ -27,8 +27,8 @@ export interface PipelineDiff {
 
 export const lineKey = (e: Edge) => `${e.from}:${e.output ?? ""}->${e.to}`;
 
-/** Where a box is drawn, and its description (often written by AI), aren't changes to what it does (as for `edited`). */
-const PLACE = new Set(["x", "y", "description"]);
+/** Where a box is drawn, its description (often written by AI) and the owner's customization note aren't changes to what it does (as for `edited`). */
+const PLACE = new Set(["x", "y", "description", "customizationNote"]);
 /** Pipeline fields that stay the same in an upgrade, or are drawn as boxes and lines. */
 const NOT_SETTINGS = new Set(["id", "name", "description", "project", "running", "unreviewed", "origin", "triggers", "steps", "edges", "subpipelines"]);
 

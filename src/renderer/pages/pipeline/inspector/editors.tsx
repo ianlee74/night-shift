@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Toggle, type ModelsByProvider } from "../../../components";
+import { Field, Toggle, type ModelsByProvider } from "../../../components";
 import { FieldText } from "../../../FieldText";
 import { useTools } from "../../../ToolInput";
 import { fieldsBefore, groupLabel, type FieldOffer } from "../fields";
@@ -14,6 +14,15 @@ import type { InspectorCtx } from "./ctx";
 /** The small editors the inspector is made of. */
 
 export const FIELD_TYPES = ["text", "number", "boolean", "url", "list", "object", "any", "questions"] as const;
+
+/** Your own note on how a step or trigger differs from the sample it came from. */
+export function CustomizationNoteField({ value, onChange, testid }: { value?: string; onChange(note: string | undefined): void; testid: string }) {
+  return (
+    <Field label="Customization note" help="What you changed from the original sample, to double-check when you upgrade. Shows as a note icon on the canvas; it changes nothing that runs.">
+      <textarea rows={2} maxLength={2000} value={value ?? ""} onChange={(e) => onChange(e.target.value.trim() ? e.target.value : undefined)} data-testid={testid} />
+    </Field>
+  );
+}
 
 /** A step's repo: picked from its project's repos, or typed when the project has no boundary to list them. */
 export function RepoInput({ value, connector, project, onChange }: { value?: string; connector: string; project?: string; onChange(repo: string | undefined): void }) {

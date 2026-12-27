@@ -4,7 +4,7 @@ import { money, ms } from "../../../lib";
 import { carryOutput, idProblem } from "../refs";
 import { canDisable, offOutputs, outputsOf, STEP_KINDS, type Edge, type Step } from "../types";
 import type { InspectorCtx } from "./ctx";
-import { IdInput, List, ModelSelect, needsAgent, useFieldsBefore, Writes, type ModelUse } from "./editors";
+import { CustomizationNoteField, IdInput, List, ModelSelect, needsAgent, useFieldsBefore, Writes, type ModelUse } from "./editors";
 import { Wiring } from "./Wiring";
 import type { KindProps } from "./kind";
 import { ActionFields } from "./Action";
@@ -99,6 +99,7 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
             <Field label="Description" help="Shown when you hover over the step on the canvas. Left empty, AI writes one after you save.">
               <textarea rows={2} maxLength={500} value={s.description ?? ""} onChange={(e) => set({ description: e.target.value || undefined })} data-testid="step-description" />
             </Field>
+            <CustomizationNoteField value={s.customizationNote} onChange={(customizationNote) => set({ customizationNote })} testid="step-customization" />
 
             {s.kind === "decision" && <DecisionFields {...kindProps} />}
             {s.kind === "build" && <BuildFields {...kindProps} />}

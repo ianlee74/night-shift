@@ -57,6 +57,9 @@ export const ITEM_FIELDS: Fields = {
   me: "text",
 };
 
+/** The owner's own note on a trigger or step. No default, and not part of the graph: it is only for people. */
+const CustomizationNote = z.string().max(2000).optional().describe("The owner's note on how this was customized from the original sample, to double-check at an upgrade. Shown by an icon on the canvas and in the upgrade review; it changes nothing that runs. Don't write one on a new step or trigger unless asked; keep one that is there as it is.");
+
 const Pos = { x: z.number().optional(), y: z.number().optional() };
 
 export const Rule = z.object({
@@ -78,6 +81,7 @@ export const Step = z
     name: z.string().min(1).max(60).describe("The name on the canvas."),
     kind: z.enum(STEP_KINDS),
     description: z.string().max(500).optional().describe("What the step does, in a sentence; shown when you hover over it on the canvas. Left out: AI writes one after the save."),
+    customizationNote: CustomizationNote,
 
     // ── decision (shown as Decide) ──
     method: z.enum(["ai", "decider", "rule", "code"]).optional().describe("Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code."),
@@ -184,6 +188,7 @@ export const Trigger = z
     id: id,
     name: z.string().max(60).optional(),
     description: z.string().max(500).optional().describe("What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas."),
+    customizationNote: CustomizationNote,
     kind: z.enum(["connector", "schedule", "ai"]),
     connector: id.optional(),
     /** AI triggers: the prompt, the model and the most items one firing makes. */
@@ -332,7 +337,7 @@ export const PresetConfig = z.object({
   id,
   name: z.string().min(1).max(80),
   description: z.string().max(500).optional(),
-  step: Step.omit({ id: true, x: true, y: true, preset: true, disabled: true }),
+  step: Step.omit({ id: true, x: true, y: true, preset: true, disabled: true, customizationNote: true }),
 });
 export type PresetConfig = z.infer<typeof PresetConfig>;
 
@@ -384,7 +389,7 @@ export const offOutputs = (s: Step) => outputsOf(s).filter((o) => !(BUILT_IN_OUT
 
 /** A stable hash of a step's settings (presets: "has it changed since it was copied?"). */
 export function stepHash(s: Omit<Step, "id" | "x" | "y" | "preset">): string {
-  const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, description: _desc, ...rest } = s as Step;
+  const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, description: _desc, customizationNote: _n, ...rest } = s as Step;
   return createHash("sha256").update(stableJson(rest)).digest("hex").slice(0, 12);
 }
 
@@ -405,14 +410,14 @@ export function graphOf(p: PipelineConfig) {
     const { x: _x, y: _y, ...rest } = o;
     return rest;
   };
-  // A description is for people: it doesn't change what runs, so it isn't part of the graph.
+  // Descriptions and customization notes are for people: they don't change what runs, so they aren't part of the graph.
   const stripStep = (s: Step) => {
-    const { description: _d, ...rest } = strip(s);
+    const { description: _d, customizationNote: _n, ...rest } = strip(s);
     return rest;
   };
   // Sub-pipelines are hidden lines: the graph that runs has the plain lines they stand for.
   const stripTrigger = (t: Trigger) => {
-    const { description: _d, ...rest } = strip(t);
+    const { description: _d, customizationNote: _n, ...rest } = strip(t);
     return rest;
   };
   return { triggers: p.triggers.map(stripTrigger), steps: p.steps.map(stripStep), edges: flattenSubpipelines(p).edges, retries: p.retries };

@@ -150,9 +150,10 @@ function compare(before: unknown, after: unknown): { changes: SettingsChange[]; 
   const reported = (x: Obj, y: Obj): [Obj, Obj] => {
     if (!same(x.x, y.x) || !same(x.y, y.y)) ignored.add("positions");
     if (!same(x.description, y.description)) ignored.add("descriptions");
+    if (!same(x.customizationNote, y.customizationNote)) ignored.add("customization notes");
     if (!same(x.origin, y.origin)) ignored.add("sample record");
     if (!same(x.unreviewed, y.unreviewed)) ignored.add("review mark");
-    const strip = ({ x: _x, y: _y, description: _d, origin: _o, unreviewed: _u, ...rest }: Obj) => rest;
+    const strip = ({ x: _x, y: _y, description: _d, customizationNote: _n, origin: _o, unreviewed: _u, ...rest }: Obj) => rest;
     return [strip(x), strip(y)];
   };
 
@@ -175,7 +176,7 @@ function compare(before: unknown, after: unknown): { changes: SettingsChange[]; 
         fieldChanges(l, r, "", fields);
         if (fields.length) changes.push({ change: "changed", ...named, fields });
       } else {
-        const { id: _i, name: _n, x: _x, y: _y, description: _d, ...settings } = box;
+        const { id: _i, name: _n, x: _x, y: _y, description: _d, customizationNote: _c, ...settings } = box;
         changes.push({ change: q ? "added" : "removed", ...named, settings });
       }
     }

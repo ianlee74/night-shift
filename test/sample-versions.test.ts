@@ -47,6 +47,7 @@ describe("sample versions", () => {
     p.pipelines[0].description = "changed";
     p.pipelines[0].name = "Renamed";
     p.pipelines[0].steps[0].description = "changed too";
+    p.pipelines[0].steps[0].customizationNote = "ours";
     p.pipelines[0].steps[0].x = 12345;
     expect(sampleHash({ doc: p })).toBe(sampleHash(base));
     for (const c of cosmetic) expect(checkVersions(rec, [c]).problems).toEqual([]);

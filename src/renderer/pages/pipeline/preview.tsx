@@ -30,7 +30,7 @@ const KEY_STEP = 40;
 /**
  * What will be made, drawn small. It shrinks to fit (never below `minScale`); labels hide when it's too small
  * to read; it can be expanded or hidden, dragged (or moved with the arrow keys) when it overflows, and
- * hovering a box shows its description.
+ * hovering a box shows its description, and its note icon the customization note.
  */
 export function Preview({ pipeline, empty, problems, minScale = 0, title = "Preview", marks, tools, focus }: { pipeline: Pipeline | null; empty?: ReactNode; problems?: Problem[]; minScale?: number; title?: string | null; marks?: Marks; tools?: ReactNode; focus?: string }) {
   const [view, setView] = useState<PreviewView>("fit");
@@ -63,6 +63,8 @@ export function Preview({ pipeline, empty, problems, minScale = 0, title = "Prev
   }, [pipeline?.id, focus, content.w, content.h, view, avail]);
   const move = (x: number, y: number) => setPan(clampPan({ x, y }, view_, drawing));
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
+    // A customization note is read (and its text selected) where it is.
+    if ((e.target as Element).closest?.("[data-note]")) return;
     // A drag anywhere, boxes included, pans; the canvas underneath never sees it.
     e.stopPropagation();
     if (e.button !== 0 || !can) return;

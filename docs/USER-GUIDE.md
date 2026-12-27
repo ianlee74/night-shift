@@ -560,7 +560,8 @@ to set up a connection), your answers are kept until you quit the app: the next 
    **Preview** draws what will be made: it shrinks to fit, hides labels when it is too small to
    read, and has **Expand** / **Shrink** and **Hide** / **Show** buttons. A drawing bigger than
    its box can be dragged with the mouse (or moved with the arrow keys) to see the rest, and
-   hovering over a trigger or step shows its description. A file that is still being typed is drawn
+   hovering over a trigger or step shows its description (and over its note icon, its
+   [customization note](#the-canvas)). A file that is still being typed is drawn
    as far as it goes, with what was left out. If the check behind the preview fails, the reason shows
    with **Try again**.
 4. **Review** starts with **Review every step before you start it**: once started, a pipeline acts
@@ -896,7 +897,7 @@ When a newer version of that sample comes with an update of Night Shift:
    **New** tag, and changed ones in amber with a **Changed** tag; **Now** draws the pipeline as it is,
    with what the upgrade removes in red (dashed, **Removed**). Above the drawing each change is listed
    in words, for example "Changed step: Summarize: prompt" or "New line: Summarize → Save it". Moving
-   boxes or changing descriptions doesn't count as a change. The drawing opens on the first change;
+   boxes, changing descriptions or writing customization notes doesn't count as a change. The drawing opens on the first change;
    drag it to see the rest. **Expand** makes it bigger and **Hide** folds it away.
    **The YAML differences** opens the line-by-line difference of the pipeline's YAML (the same look as
    **Versions…** → **View**). **Cancel** leaves everything as it was.
@@ -905,10 +906,11 @@ When a newer version of that sample comes with an update of Night Shift:
    retries, limits and requirements. Descriptions and box positions are the
    sample's too (steps you added and keep have their own).
 3. **Your changes** appears when you have changed the pipeline since it was made from the sample
-   (moving boxes and writing descriptions don't count). It goes through your changes one at a time:
+   (moving boxes and writing descriptions or customization notes don't count). It goes through your changes one at a time:
    - Each shows the **Original sample**, **Yours** and the **New version**; a long text, such as a
      prompt, shows as a line-by-line difference from yours to the new version's. "The new version
-     changes this too" marks a place where the sample may have improved what you changed.
+     changes this too" marks a place where the sample may have improved what you changed. If the step
+     has a **Customization note**, it is shown with the change.
    - Press **Keep mine** or **Use the sample's**; it moves on to the next one not decided. **Back**,
      **Next** and the list below go to any of them, and you can change your mind.
      **Keep mine for the rest** and **Use the sample's for the rest** decide all that are left.
@@ -926,6 +928,10 @@ When a newer version of that sample comes with an update of Night Shift:
    - It is called **Differences** for a pipeline imported from a file (or copied before Night Shift
      kept track of this): Night Shift doesn't know which differences are yours, so all are listed, with
      **Keep the pipeline's** in place of **Keep mine**.
+   **Customization notes** lists the notes on steps and triggers with nothing to decide, so you can
+   check that they still hold in the new version. Your notes always stay on their steps, whatever you
+   pick; clear one yourself when it no longer applies. If the new version doesn't have the step, the
+   dialog says so and shows its note.
 4. **Questions** appear when the new version asks something new, or an answer you gave no longer
    fits (a connection that is gone, a folder that has moved). **Upgrade** stays off until each is
    answered. Setup answers are reused, so there is nothing to type otherwise. The sample's own
@@ -945,7 +951,7 @@ When a newer version of that sample comes with an update of Night Shift:
 
 `ns pipeline upgrade <id> [--set name=value]… [--keep <change>]… [--take <change>]… [--dry-run]` does
 the same: `--dry-run` prints the version change, your changes with their ids, the questions to answer
-with `--set`, the difference and the problems. Say `--keep <change>` to keep yours or `--take <change>`
+with `--set`, your customization notes, the difference and the problems. Say `--keep <change>` to keep yours or `--take <change>`
 for the sample's; `--keep all` or `--take all` covers the rest. Nothing is saved until each is decided.
 
 **New from latest…** adds the new version as a separate pipeline and leaves the old one alone. It
@@ -991,7 +997,8 @@ save.
 Each trigger and step is a box; each output is a dot on its box; lines run from an output to the
 next step, coming in level with the step's first output. Each box's header shows an icon for its kind in its top-right
 corner, the same one as in the **Add** panel (↯ for a trigger, ◆ Decide, ✦ AI Work, ➤ Action,
-◷ Monitor, ? Ask me, ⋈ Join, ◔ Wait); hover over it to see the kind's name. Lines are drawn so they cross as few other
+◷ Monitor, ? Ask me, ⋈ Join, ◔ Wait); hover over it to see the kind's name. A small note icon beside it means the
+box has a **Customization note**: hover over it or click it to read the note. Lines are drawn so they cross as few other
 lines as they can and stay curves where possible. A line that would run through another box first
 tries a curve that bends sooner or later. If no curve misses the boxes, or if every curve would cross
 another line that a short detour avoids, it goes round the boxes along a gap between them instead. A
@@ -1098,7 +1105,7 @@ or with `ns`), **Save** saves nothing yet. It lists what changed there and asks:
   delete it: press **Delete** (or **Backspace**) while it is selected, or use **Delete line** in
   the inspector. Undo brings it back.
 - **Edit a step or trigger** in the inspector on the right (drag its left edge to make it wider or
-  narrower; double-click the edge for its usual width): **Name**, **Id** and **Description** first, then its settings by kind (below), **Fields it
+  narrower; double-click the edge for its usual width): **Name**, **Id**, **Description** and **Customization note** first, then its settings by kind (below), **Fields it
   writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
   **Turn off this step** (not on Ask me or Join; see [Turning a step off](#turning-a-step-off)),
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
@@ -1118,6 +1125,16 @@ or with `ns`), **Save** saves nothing yet. It lists what changed there and asks:
   The samples come with descriptions written (for triggers too), and the Assistant writes one for
   each step it makes. To have AI write them only when you ask, turn off **Write missing step
   descriptions** in Settings → AI; `ns pipeline describe` still does it. A trigger's **Description** is a field in its inspector; its text is for people, and changing it doesn't change the graph.
+- **Note what you customized.** Every step and trigger has a **Customization note** (up to 2,000
+  characters; `customizationNote` in the file): what you changed from the original sample, and why, so
+  you know what to double-check when a new version of the sample comes out. A box with one shows a small
+  note icon in its header, in Edit and Live. Hover over the icon or click it and the note opens beside
+  it; it closes when you leave the icon and the note, or press Escape. Upgrading shows your notes again
+  and keeps them (see **Upgrade** above). Only you write them: AI doesn't fill them in, and the
+  Assistant leaves them as they are unless you ask it to change one. A note changes nothing that runs:
+  like a description, it makes a new build but doesn't split version analysis or flag a preset as
+  changed. A preset saved from a step doesn't take the note, and updating a step from its preset keeps
+  it. Sub-pipelines don't have one.
 - **Rename** a step or trigger by changing its **Id**: its lines, an Ask me step's chat step, and `visits('old-id')` and `source == 'old-id'` in rules follow. An id another box has is refused. Renaming one of a step's outputs keeps its lines too. Renaming a saved trigger restarts its check timer and keys, and items it made earlier can't **Run again**.
 - The pipeline's own settings (with nothing selected): **Name**, **Description**, **Project**,
   **Most items at once** (see [How many items at once](#how-many-items-at-once)) and
@@ -1771,6 +1788,10 @@ a one-sentence `description`. Triggers can have a **Description** too (`descript
 characters, shown when you hover over the trigger); AI doesn't write one for triggers. Without a
 description, the canvas shows text made from the settings, such as "Watches github for items
 matching: repo:org/app label:ready. Checks every 5 minutes."
+
+Every step and trigger can also have a **Customization note** (`customizationNote`, up to 2,000
+characters): your own note on how it differs from the sample it came from. See
+[Note what you customized](#the-canvas). An older Night Shift rejects a file that has this key.
 
 #### Decide: deciding which way an item goes
 
@@ -3877,7 +3898,7 @@ any. **Sent with** lists what went: `pipeline.diff`, `editor.changes` and
 `/run pipeline.diff {"id":"my-pipeline","from":"1.0.1","to":"1.0.4"}` (without `to`, against the
 saved pipeline).
 
-- **Not reported:** box positions, descriptions, the order of boxes and lines, the sample record,
+- **Not reported:** box positions, descriptions, customization notes, the order of boxes and lines, the sample record,
   the review mark and Running. If nothing else changed, the answer says so.
 - **Limits:** long values may be shortened, and the answer then says the comparison is incomplete.
   Anything shaped like a key or token is replaced with `[secret]`. A version that doesn't exist is

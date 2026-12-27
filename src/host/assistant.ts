@@ -296,7 +296,7 @@ The owner has a pipeline open in its editor, and <data command="editor.changes">
  */
 const EDIT_RULES = `
 The owner has a pipeline open in its editor. Its current config (with any unsaved changes) is attached as <data command="editor.pipeline">, with the connections (connector.list), each connection's tools (connector.tools, by connection id) and the functions (function.list) it can use.
-- When the owner asks how to change, fix or extend this pipeline (or asks you to do it), or a skill's instructions ask you to offer a change, answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections, tools and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
+- When the owner asks how to change, fix or extend this pipeline (or asks you to do it), or a skill's instructions ask you to offer a change, answer briefly as usual, and also put the change in "changes": one entry per alternative worth offering (usually one, at most three). Each is a short button label saying what it does (e.g. "Add a Slack reply after Triage") and the whole pipeline after the change, as YAML: the same shape as editor.pipeline (id, name, triggers, steps, edges, retries…), not a pipeline file. Keep the id. Keep every step, trigger and line you aren't changing exactly as it is, including x and y. A customizationNote is the owner's own note on how a step or trigger differs from its sample: keep it word for word, also on one you change, unless the owner asks for the note itself to be written or changed (an empty one, "", clears it). Give new steps and triggers x and y that place them beside the boxes they connect to. Use only the step kinds, settings, connections, tools and functions the reference and the data describe; a connection that doesn't exist yet can't be used.
 - The owner sees a button for each change; clicking it puts it in the editor unsaved, to Save or Discard. So in the answer, say what the change does, not how to click through it, and don't paste the YAML into the answer.
 - Leave "changes" empty when the question isn't asking for a change to this pipeline and no skill's instructions ask for one, or when the change needs something only the owner can do first (a new connection, a secret); then say what that is.
 - A request to review or compare changes isn't a request for a change: leave "changes" empty unless the owner also asks for a fix.`;
@@ -343,6 +343,17 @@ export function placeNew(next: { steps?: unknown; triggers?: unknown }, before: 
   }
 }
 
+/** Puts back the owner's customization notes the AI left out. One it wrote is taken; an empty one clears the note. */
+export function keepNotes(next: { steps?: unknown; triggers?: unknown }, before: { steps?: unknown; triggers?: unknown }): void {
+  type Box = { id?: unknown; customizationNote?: unknown };
+  const boxes = (p: typeof next): Box[] => [p.steps, p.triggers].flatMap((v) => (Array.isArray(v) ? v.filter((x): x is Box => !!x && typeof x === "object") : []));
+  const old = new Map(boxes(before).map((b) => [b.id, b.customizationNote]));
+  for (const b of boxes(next)) {
+    if (b.customizationNote === undefined && old.get(b.id) !== undefined) b.customizationNote = old.get(b.id);
+    else if (b.customizationNote === "" || b.customizationNote === null) delete b.customizationNote;
+  }
+}
+
 /**
  * Reads one change the AI offered: YAML of the whole pipeline (or a pipeline file holding one).
  * The id and running state are the editor's, whatever the AI wrote. Throws with the reason when
@@ -361,6 +372,7 @@ export function readChange(yaml: string, editor: { id: string; running?: boolean
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("not a pipeline");
   const o: Record<string, unknown> = { ...(raw as Record<string, unknown>), id: editor.id, running: editor.running ?? false };
   placeNew(o, editor);
+  keepNotes(o, editor);
   const parsed = PipelineConfig.safeParse(o);
   if (!parsed.success) throw new Error(parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "pipeline"}: ${i.message}`).join("; "));
   if (parsed.data.project && !projectExists(parsed.data.project)) throw new Error(`project "${parsed.data.project}" doesn't exist`);

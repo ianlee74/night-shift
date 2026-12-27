@@ -19,6 +19,8 @@ export interface Box {
   skips?: boolean;
   /** Triggers and steps: what it does, shown when you hover over its head. */
   description?: string;
+  /** Triggers and steps: your customization note, behind an icon on the box. */
+  note?: string;
   /** A sub-pipeline's entry marker: lines to it show as tags, its one port leads on. */
   marker?: boolean;
   /** A marker's color and how many outputs are sent to it. */
@@ -66,8 +68,8 @@ export function boxes(p: Pipeline): Box[] {
     return { glyph: g.glyph, kind: g.label };
   };
   return [
-    ...p.triggers.map((t, i): Box => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false, description: t.description?.trim() || tipOf(t), ...icon("", true) })),
-    ...p.steps.map((s, i): Box => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1, description: s.description?.trim() || tipOf(s, sub(s)),...icon(s.kind, false) })),
+    ...p.triggers.map((t, i): Box => ({ id: t.id, trigger: true, x: t.x ?? 0, y: t.y ?? i * 120, title: t.name || t.id, sub: tsub(t), outs: [""], disabled: false, description: t.description?.trim() || tipOf(t), note: t.customizationNote?.trim() || undefined, ...icon("", true) })),
+    ...p.steps.map((s, i): Box => ({ id: s.id, trigger: false, x: s.x ?? 240 + (i % 4) * 240, y: s.y ?? Math.floor(i / 4) * 160, title: s.name, sub: sub(s), outs: outputsOf(s), disabled: !!s.disabled && canDisable(s), skips: offOutputs(s).length === 1, description: s.description?.trim() || tipOf(s, sub(s)), note: s.customizationNote?.trim() || undefined, ...icon(s.kind, false) })),
     ...subsOf(p).map((x, i): Box => {
       const n = p.edges.filter((e) => e.to === x.id).length;
       return { id: x.id, trigger: false, marker: true, x: x.x ?? 0, y: x.y ?? 400 + i * 140, title: x.name, sub: `Sub-pipeline · ${n ? `${n} sent here` : "nothing sent here"}`, outs: [""], disabled: false, color: subColor(p, x.id), sent: n };

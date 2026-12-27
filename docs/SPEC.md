@@ -983,7 +983,7 @@ sample's, or that of the sample's group: the sample its `origin` names, else the
 largest share of its steps, id and kind, still there, at least half).
 **Versions and origin.** Every sample has a required `sample.version`, and `samples/versions.json` records
 each sample's version and a content hash (`sampleHash`, `src/core/sample-versions.ts`: the parts that decide
-what runs and what setup asks; titles, descriptions, names and positions don't count). `npm run samples`
+what runs and what setup asks; titles, descriptions, customization notes, names and positions don't count). `npm run samples`
 (`checkVersions`) fails when a sample changed without a version raise, or a version went down, and
 rewrites the record otherwise. `example.add` sets `PipelineConfig.origin` (`{sample, version, answers,
 connectors?}`, owned by the host like `unreviewed`): `savePipelineSync` keeps the stored origin on every
@@ -999,13 +999,14 @@ source `upgrade`, Not reviewed. The merge is three-way (`mergeUpgrade`, `src/cor
 the untouched sample the pipeline was made from, the pipeline now, and the new version. What only the sample
 changed is taken. Each place the owner changed is an `UpgradeChoice` (`src/shared/upgrade.ts`): one per box
 setting, per entry of `tools`, `skills` and `grants`, per rewired output, and per connected set of added or
-removed boxes with their lines. Positions and descriptions don't count. `choices` (`{pipelineId: {choiceId or
+removed boxes with their lines. Positions, descriptions and customization notes don't count: the owner's
+notes are put on the result whatever was picked (`carryNotes`), and the note of a box that is gone goes in `notes`. `choices` (`{pipelineId: {choiceId or
 all: "mine" | "sample"}}`) answers them; a dry run draws an open one as kept, and an apply with one open saves
 nothing. The untouched sample is kept in `graph_versions.sample_base` on each build made from a sample (the
 build itself can hold kept edits, so it can't be the base of the next upgrade): NULL is a build from before,
 which is its own base; `''` is a file import, whose base isn't known, so every difference is a choice
 (`baseKnown: false`). A copy takes its original's base. A dry run returns the before and after YAML, the
-`choices`, `notes` (lines that can't be kept), `edited` (there are choices), the questions to answer and the
+`choices`, `notes` (lines that can't be kept), `customizations` (`{id, name, note, gone?}`, the customization notes to show again), `edited` (there are choices), the questions to answer and the
 problems;
 `example.add --from` is New from latest. A new pipeline never gets the id of a deleted one (`pipelineTaken`: an id with
 version history is taken), since the deleted one's items are still under it; `pipeline.import` refuses such an id
@@ -1536,6 +1537,13 @@ Pages (`src/renderer/pages`), all fed by app commands and push topics:
 - **Trigger descriptions**: `Trigger.description` (up to 500 characters) is written by people only;
   `graphOf` leaves it out, and `boxes()` shows it as the box's hover text, or `tipOf` text made from the
   trigger's settings when there is none (steps fall back to their kind's help the same way).
+- **Customization notes**: `customizationNote` on `Step` and `Trigger` (up to 2,000 characters) is the
+  owner's note on how it differs from the sample. Like a description, `graphOf`, `stepHash` and
+  `sampleHash` leave it out and `contentHash` keeps it. Presets don't hold one (`preset.from-step` drops it,
+  `preset.update-step` keeps the step's). `boxes()` gives it as `note`; the canvas draws its icon and note
+  with `CustomizationNote.tsx` (a popover outside the canvas's zoom, placed by `note-place.ts`). Upgrades
+  show it again (`UpgradeReview.tsx`), and `keepNotes` (`src/host/assistant.ts`) puts back one the Assistant's
+  AI left out of a change. Test: `customization-note`.
 - **Step descriptions** (`src/host/step-describe.ts`, `StepDescriber`): `Step.description` is for
   people, so `graphOf` and `stepHash` leave it out (a description change is not a new graph and
   doesn't flag a preset) while `contentHash` keeps it (it still saves a build). The engine calls

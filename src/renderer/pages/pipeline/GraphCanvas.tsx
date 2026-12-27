@@ -8,6 +8,7 @@ import { boxesIn, frameIds, moveBy, selIds, selOf, toggle, type Sel } from "./se
 import { canDisable, ERROR, flatEdges, NEEDS_YOU, offOutputs, outOf, outputsOf, STEP_KINDS, subColor, subMembers, subsOf, type Edge, type Live, type StepKind, type Pipeline, type Step, type Trigger, type TriggerTimes } from "./types";
 import { boxes, type Box } from "./boxes";
 import { bypasses } from "./bypass";
+import { CustomizationNote } from "./CustomizationNote";
 import type { Mark, Marks } from "./upgrade-diff";
 import "./graph.css";
 
@@ -31,6 +32,9 @@ import "./graph.css";
  * Edit mode selects several boxes (Shift/Ctrl/⌘-click, or Shift-drag a rectangle on empty canvas) and
  * drags them as one, keeping their spacing (selection.ts); dragging a frame's border moves the
  * sub-pipeline's marker and every step in the frame. A drag reports once, on release (`onMoveMany`).
+ *
+ * A trigger or step with a customization note has a note icon in its header; hovering or clicking it
+ * shows the note beside it (CustomizationNote.tsx).
  *
  * With `onOpen` (the canvas page, not the small previews) it works from the keyboard too: one box is in
  * the tab order, the arrow keys go to the box that way and Enter opens it. It also gets zoom buttons
@@ -454,7 +458,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
           return (
             <div
               key={b.id}
-              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", moves[b.id] && "dragging", marks?.boxes[b.id] && `diff-${marks.boxes[b.id]}`)}
+              className={cls("gc-box", b.trigger && "trigger", b.marker && "marker", isSel && "sel", flagged?.has(b.id) && "flagged", busy > 0 && "busy", b.disabled && "off", b.note && "noted", moves[b.id] && "dragging", marks?.boxes[b.id] && `diff-${marks.boxes[b.id]}`)}
               style={{ left: b.x + ox, top: b.y + oy, width: W, height: heightOf(b) }}
               data-node={b.id}
               data-testid={`node-${b.id}`}
@@ -502,6 +506,7 @@ export function GraphCanvas({ pipeline, mode, sel, onSelect, onMoveMany, onConne
                   {b.glyph}
                 </span>
               )}
+              {b.note && <CustomizationNote id={b.id} name={b.title} note={b.note} tabIndex={onOpen ? -1 : undefined} />}
               {b.disabled && (
                 <span className="gc-offbadge" data-node={b.id} data-testid={`off-${b.id}`} title={b.skips ? "Turned off: items skip it" : "Turned off: items wait for you here"}>
                   Off

@@ -1,6 +1,6 @@
 import { stringify } from "yaml";
 import { fieldLabel } from "../shared/field-words.js";
-import type { UpgradeChoice, UpgradePick } from "../shared/upgrade.js";
+import type { UpgradeChoice, UpgradeCustomization, UpgradePick } from "../shared/upgrade.js";
 import { PipelineConfig, stableJson, type Edge } from "./graph.js";
 import { normalize } from "./validate.js";
 
@@ -19,8 +19,8 @@ interface Box {
 const LISTS = { trigger: "triggers", step: "steps", "sub-pipeline": "subpipelines" } as const;
 const WHATS = Object.keys(LISTS) as What[];
 
-/** Where a box is drawn and its description aren't changes to what it does (as for the drawing). */
-const SKIP = new Set(["id", "x", "y", "description"]);
+/** Where a box is drawn, its description and the owner's customization note aren't changes to what it does (as for the drawing). */
+const SKIP = new Set(["id", "x", "y", "description", "customizationNote"]);
 /** The pipeline's own settings that an upgrade replaces. */
 const SETTINGS = ["maxItems", "retries", "requirements"] as const;
 /** Lists where each entry is a choice of its own; `empty` is what a left-out list means the same as. */
@@ -62,6 +62,32 @@ export interface UpgradeMerge {
   choices: UpgradeChoice[];
   /** What couldn't be kept, in words. */
   notes: string[];
+}
+
+/** The owner's customization notes on a pipeline's triggers and steps, for the upgrade review. */
+export function customizationsOf(p: PipelineConfig): UpgradeCustomization[] {
+  return [...p.triggers, ...p.steps].flatMap((x) => (x.customizationNote?.trim() ? [{ id: x.id, name: x.name || x.id, note: x.customizationNote.trim() }] : []));
+}
+
+/**
+ * The owner's customization notes put on the upgraded pipeline, whatever they picked: a note is never
+ * a choice and never lost without a word. One on a box that is gone is said in `notes`.
+ */
+function carryNotes(cur: PipelineConfig, config: PipelineConfig, notes: string[]): PipelineConfig {
+  const mine = new Map([...cur.triggers, ...cur.steps].map((x) => [x.id, x.customizationNote]));
+  const carry = <T extends { id: string; customizationNote?: string }>(list: T[]): T[] =>
+    list.map((x) => {
+      if (!mine.has(x.id) || mine.get(x.id) === x.customizationNote) return x;
+      const { customizationNote: _n, ...rest } = x;
+      const note = mine.get(x.id);
+      return { ...rest, ...(note === undefined ? {} : { customizationNote: note }) } as T;
+    });
+  const triggers = carry(config.triggers);
+  const steps = carry(config.steps);
+  const left = new Set([...triggers, ...steps].map((x) => x.id));
+  for (const c of customizationsOf(cur)) if (!left.has(c.id)) notes.push(`${c.name} isn't in the pipeline after the upgrade. Its customization note: ${c.note}`);
+  const changed = triggers.some((x, i) => x !== config.triggers[i]) || steps.some((x, i) => x !== config.steps[i]);
+  return changed ? { ...config, triggers, steps } : config;
 }
 
 /**
@@ -196,11 +222,11 @@ export function mergeUpgrade(base: PipelineConfig | undefined, cur: PipelineConf
   }
   const choices = units.map((u) => u.choice);
   const kept = units.filter((u) => u.choice.pick !== "sample");
-  if (!kept.length) return { config: next, choices, notes: [] };
+  const notes: string[] = [];
+  if (!kept.length) return { config: carryNotes(c, next, notes), choices, notes };
 
   const draft: Draft = { boxes: new Map([...N].map(([id, x]) => [id, structuredClone(x)])), lines: new Map(nl), settings: Object.fromEntries(SETTINGS.map((f) => [f, n[f]])) };
   for (const u of kept) u.keep(draft);
-  const notes: string[] = [];
   const edges: Edge[] = [];
   for (const e of [...draft.lines.values()].flat()) {
     if (draft.boxes.has(e.from) && draft.boxes.has(e.to)) edges.push(e);
@@ -213,5 +239,6 @@ export function mergeUpgrade(base: PipelineConfig | undefined, cur: PipelineConf
   const { subpipelines: _s, maxItems: _m, retries: _r, requirements: _q, ...rest } = n;
   const subs = boxes("sub-pipeline");
   const settings = Object.fromEntries(Object.entries(draft.settings).filter(([, v]) => v !== undefined));
-  return { config: { ...rest, ...settings, triggers: boxes("trigger"), steps: boxes("step"), edges, ...(subs.length ? { subpipelines: subs } : {}) } as unknown as PipelineConfig, choices, notes };
+  const config = { ...rest, ...settings, triggers: boxes("trigger"), steps: boxes("step"), edges, ...(subs.length ? { subpipelines: subs } : {}) } as unknown as PipelineConfig;
+  return { config: carryNotes(c, config, notes), choices, notes };
 }
