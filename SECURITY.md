@@ -52,11 +52,15 @@ An AI Work step in agent mode runs a Claude Code session on the same PC, as you.
   only: **a Codex run can read every file you can**, these included.
 - The built-in git rules (`git diff`, `log`, `show`, `add`, `commit`) come with denies for the options that write
   a file, read one outside the repo or start a program (`--output`, `--no-index`, `--ext-diff`,
-  `--contents`). They don't cover everything: `git diff /dev/null <file>` reads a file with no
-  option. A run whose shell can only do named git commands doesn't run the repo's hooks or its file
-  system monitor, since an agent could edit those files and have git start them. One with any other
-  command could run code anyway, so the repo's hooks work there. Filters, diff drivers and signing programs
-  named in git's settings still run.
+  `--contents`). Deny rules see only the text of a command, so a Claude Code run whose shell can only do
+  named git commands also gets a `git` that checks its real arguments (`gitGuard` in
+  `src/providers/agent-access.ts`): it refuses `git diff` of a file outside the repo, a commit message
+  or list of paths taken from a file outside it, and those options written short. Such a run doesn't run
+  the repo's hooks or its file system monitor either, and its file tools can't change `.git`, since an
+  agent could have git start what it put there. Filters, diff drivers and signing programs that git's
+  settings already named still run: those are yours. A run with any other shell command could run code
+  anyway, so none of this applies there. The guard is for Bash; it isn't given to Codex, which can read
+  any file (above).
 - It never pushes. Pushing is the `git-push` action, which never forces (`src/core/git-workspace.ts`).
 - **Night Shift's own git commands don't run the repo's hooks** (`git` in `src/github/exec.ts`): committing
   leftovers, merging and pushing run with `core.hooksPath` pointed at nothing and `core.fsmonitor` off,

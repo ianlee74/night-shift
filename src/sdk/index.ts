@@ -291,7 +291,10 @@ export interface ConnectorInstanceCtx {
   secret(name: string): Promise<string | undefined>;
   log(msg: string): void;
   z: Zod;
-  /** A folder of this instance's own, for state it keeps on disk (providers only; created on first use). */
+  /**
+   * A folder of this connection's own, for state it keeps on disk. Create it on first use. It's
+   * removed with the connection. Not given to a copy narrowed for one pipeline.
+   */
   dataDir?: string;
   /**
    * Tells Night Shift the intake has something new (e.g. a file watcher fired), so pipelines that

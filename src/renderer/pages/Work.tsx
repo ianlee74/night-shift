@@ -1,18 +1,18 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { groupByRef, parseRefQuery } from "../../shared/reference";
 import { PAGE, mergeRows, nextShown, pageOf, wantMore } from "./work/paging";
 import { Empty, Err } from "../components";
-import { age, cls, money, useCall, useNav, useNow, useProject, useViewing, LIVE, when } from "../lib";
+import { cls, useCall, useNav, useNow, useProject, useViewing, LIVE } from "../lib";
 import { ProjectNote, useProjectLabel } from "./home/ProjectNote";
 import { Inspector } from "./work/Inspector";
 import { StageBadge } from "./work/StageBadge";
 import { ApprovalGroup, approvalGroups, groupKey } from "./work/needs";
 import { AskCard } from "./work/AskCard";
-import { ranFor, refTotals } from "./work/totals";
 import { FINAL, type LedgerExtra, type Need, type PipelineLite, type WorkItem } from "./work/types";
 import { allLoaded, CHIPS, chipCount, chipFor, defaultChip, needsInView, stageOfChip, type Chip } from "./work/chips";
-import { columnsFor, leadColumns } from "./work/columns";
-import { LedgerRow } from "./work/LedgerRow";
+import { columnsFor } from "./work/columns";
+import { LedgerTable } from "./work/LedgerTable";
 import "./work/work.css";
 
 /**
@@ -147,12 +147,19 @@ export function Work() {
 
   const box = useRef<HTMLDivElement>(null);
   const tabId = rows.some((w) => w.id === cursor) ? cursor : (rows[0]?.id ?? null);
-  const open = useCallback((id: number) => {
-    setSelected(id);
-    setCursor(id);
-    // A click anywhere on the row leaves focus on its title, so the arrow keys carry on from there.
+  /** Puts the keyboard on a row's title. A row that isn't drawn (LedgerTable) is once it's the current one. */
+  const focusRow = useCallback((id: number) => {
+    flushSync(() => setCursor(id));
     box.current?.querySelector<HTMLButtonElement>(`button[data-row="${id}"]`)?.focus();
   }, []);
+  const open = useCallback(
+    (id: number) => {
+      setSelected(id);
+      // A click anywhere on the row leaves focus on its title, so the arrow keys carry on from there.
+      focusRow(id);
+    },
+    [focusRow],
+  );
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     const el = box.current;
@@ -195,9 +202,7 @@ export function Work() {
     else if (e.key === "End") to = rows.length - 1;
     else return;
     e.preventDefault();
-    const id = rows[to]!.id;
-    setCursor(id);
-    box.current?.querySelector<HTMLButtonElement>(`button[data-row="${id}"]`)?.focus();
+    focusRow(rows[to]!.id);
   };
 
   return (
@@ -258,107 +263,7 @@ export function Work() {
           ) : !rows.length ? (
             <Empty>{chip === "needs" ? "Nothing needs you right now." : refOn ? "No work has that reference." : project.id && !items.length ? `No work in ${project.name} yet.` : "No work matches."}</Empty>
           ) : (
-            <table className="wk-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  {cols.ref && <th title="The number or tag it has in its source: issue or PR number, release tag, ticket id">Ref</th>}
-                  <th>Title</th>
-                  <th>Pipeline</th>
-                  <th>Stage</th>
-                  {cols.step && <th title="The step it is at, or the last one it ran">Step</th>}
-                  <th className="num" title="Time in its current state">
-                    Age
-                  </th>
-                  {cols.runTime && (
-                    <th className="num" title="How long its steps have run, added up (time waiting on you or on a timer doesn't count)">
-                      Run time
-                    </th>
-                  )}
-                  {hasExtra && (
-                    <th className="num" title="Recorded cost of its AI calls so far">
-                      Cost
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((w, i) => {
-                  const x = extras.get(w.id);
-                  const key = refKey(w);
-                  const head = byRef && key && (i === 0 || refKey(rows[i - 1]!) !== key);
-                  const members = head ? rows.filter((r) => refKey(r) === key) : [];
-                  const size = members.length;
-                  const t = head ? refTotals(members.map((r) => extras.get(r.id)), now) : null;
-                  return (
-                    <Fragment key={w.id}>
-                      {head && (
-                        <tr className="wk-group" data-testid={`work-group-${key}`}>
-                          {/* The label spans every column before Run time and Cost. */}
-                          <td colSpan={leadColumns(cols)}>
-                            <span className="mono">{w.ref?.label ?? key}</span>{" "}
-                            <span className="dim small">
-                              {w.ref?.full && w.ref.full !== w.ref.label ? `${w.ref.full} · ` : ""}
-                              {size} item{size === 1 ? "" : "s"}
-                            </span>
-                          </td>
-                          {cols.runTime && t && (
-                            <td
-                              className="num mono"
-                              data-testid={`work-group-runtime-${key}`}
-                              title={`Run time of the ${size} item${size === 1 ? "" : "s"} shown, added up${t.running ? " · running now" : ""}`}
-                            >
-                              {t.timed ? age(t.ms) : ""}
-                            </td>
-                          )}
-                          {hasExtra && t && (
-                            <td
-                              className="num mono"
-                              data-testid={`work-group-cost-${key}`}
-                              title={
-                                t.calls > 0
-                                  ? `${t.calls} AI call${t.calls === 1 ? "" : "s"} across the items shown${t.unknown > 0 ? `; ${t.unknown} item${t.unknown === 1 ? "" : "s"} without a known cost` : ""}`
-                                  : "No AI calls"
-                              }
-                            >
-                              {t.calls > 0 ? money(t.cost) : ""}
-                            </td>
-                          )}
-                        </tr>
-                      )}
-                      <LedgerRow
-                        {...cols}
-                        id={w.id}
-                        title={w.title}
-                        type={w.type}
-                        reason={w.reason}
-                        refLabel={w.ref?.label}
-                        refFull={w.ref?.full}
-                        refUrl={w.ref?.url}
-                        pipeline={w.pipeline}
-                        pipelineName={names.get(w.pipeline) ?? w.pipeline}
-                        stage={w.stage}
-                        running={w.running}
-                        asked={needIds.has(w.id)}
-                        selected={w.id === selected}
-                        current={w.id === tabId}
-                        extra={hasExtra}
-                        worker={x?.worker ?? ""}
-                        model={x?.model ?? null}
-                        age={age(now - (w.stageSince ?? w.updatedAt))}
-                        ageTitle={`In this stage since ${when(w.stageSince ?? w.updatedAt)}; created ${when(w.createdAt)}`}
-                        ran={x && (x.runMs || x.runningSince?.length) ? age(ranFor(x, now)) : ""}
-                        ranNow={!!x?.runningSince?.length}
-                        cost={x?.calls ? money(x.costUsd) : ""}
-                        calls={x?.calls ?? 0}
-                        onOpen={open}
-                        onCursor={setCursor}
-                      />
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+            <LedgerTable rows={rows} byRef={byRef} cols={cols} hasExtra={hasExtra} extras={extras} names={names} needIds={needIds} now={now} selected={selected} current={tabId} onOpen={open} onCursor={setCursor} />
           )}
           <div className="wk-end dim small" ref={endRef} data-testid="work-end">
             {list.loading && shown > PAGE && <span role="status">Loading…</span>}
@@ -387,7 +292,7 @@ export function Work() {
             onClose={() => {
               setSelected(null);
               // Focus goes back to the row it came from.
-              requestAnimationFrame(() => box.current?.querySelector<HTMLButtonElement>(`button[data-row="${selected}"]`)?.focus());
+              if (rows.some((w) => w.id === selected)) requestAnimationFrame(() => focusRow(selected));
             }}
             onChanged={reloadAll}
             onOpen={(x) => (setSelected(x), setCursor(x))}
@@ -397,9 +302,4 @@ export function Work() {
       )}
     </div>
   );
-}
-
-/** The key items are grouped by: their source reference, case ignored; none for items without one. */
-function refKey(w: WorkItem): string | null {
-  return w.ref?.full ? w.ref.full.toLowerCase() : null;
 }

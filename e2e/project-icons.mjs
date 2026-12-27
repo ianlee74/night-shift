@@ -33,7 +33,7 @@ export async function checkProjectIcons({ page, call, shots, consoleErrors, proj
   const requests = [];
   page.on("request", (r) => requests.push(r.url()));
   const shot = (name) => page.screenshot({ path: path.join(shots, `icon-${name}.png`) });
-  const nav = (name) => page.locator("nav.side").getByRole("button", { name: new RegExp(`^${name}( |$)`) }).click();
+  const nav = (name) => page.locator("nav.side").getByRole("button", { name: new RegExp(`(^| )${name}( |$)`) }).click();
   const input = page.getByTestId("project-icon-input");
   const openSettings = async () => {
     await nav("Projects");

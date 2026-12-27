@@ -1,6 +1,7 @@
 import { defineConnector, type RunTools, type ToolDef } from "../sdk/index.js";
 import { callSignal } from "../core/call-signal.js";
 import { htmlToText, tidyLines } from "./html-text.js";
+import { cant } from "../core/step-errors.js";
 import { outbound, plainHost, readStart } from "../core/outbound.js";
 
 /**
@@ -127,12 +128,12 @@ export default defineConnector({
     const bump = (kind: string, workId: number | undefined, max: number) => {
       const k = `${kind}:${workId ?? "-"}`;
       const n = (counts.get(k) ?? 0) + 1;
-      if (n > max) throw new Error(`This work item has used its ${max} ${kind === "search" ? "searches" : "page reads"} (limit set on ${ctx.name})`);
+      if (n > max) throw cant(`This work item has used its ${max} ${kind === "search" ? "searches" : "page reads"} (limit set on ${ctx.name})`);
       counts.set(k, n);
     };
     const key = async () => {
       const k = await ctx.secret("apiKey");
-      if (!k) throw new Error(`${ctx.name} needs its apiKey secret for the ${cfg.backend} backend`);
+      if (!k) throw cant(`${ctx.name} needs its apiKey secret for the ${cfg.backend} backend`);
       return k;
     };
     const domains = [
@@ -182,14 +183,14 @@ export default defineConnector({
         headers: { accept: "text/html, text/plain, application/json;q=0.9, */*;q=0.5", "user-agent": "NightShift/2 (web reader)" },
         signal: callSignal(30_000),
         check: (u) => {
-          if (!domainAllowed(cfg, u.hostname)) throw new Error(`${u.hostname} isn't an allowed domain for ${ctx.name}`);
+          if (!domainAllowed(cfg, u.hostname)) throw cant(`${u.hostname} isn't an allowed domain for ${ctx.name}`);
         },
       });
       const type = r.headers.get("content-type") ?? "";
       const why = !r.ok ? `answered ${r.status}` : !/text|json|xml/.test(type) ? `is ${type || "not text"}, which isn't read` : "";
       if (why) {
         await r.body?.cancel().catch(() => {});
-        throw new Error(`${r.url} ${why}`);
+        throw r.ok ? cant(`${r.url} ${why}`) : Object.assign(new Error(`${r.url} ${why}`), { status: r.status });
       }
       const max = cfg.maxPageKb * 1024;
       // Markup takes room too: read more than is kept.
@@ -229,7 +230,7 @@ export default defineConnector({
           bump("fetch", c?.workId, cfg.maxFetchesPerItem);
           return read(i.url!);
         }
-        throw new Error(`${ctx.name} has no tool "${tool}"`);
+        throw cant(`${ctx.name} has no tool "${tool}"`);
       },
       async status() {
         if (cfg.backend === "native") return { ok: true, detail: "uses the AI provider's own web tools" };

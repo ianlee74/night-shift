@@ -61,14 +61,15 @@ export const leaveQuestion = () => asking;
 /**
  * Whether it's all right to leave: true at once when nothing is unsaved, otherwise after the owner
  * answers the "Leave without saving?" dialog. Asking again while it is open waits for the same answer.
+ * With a key it asks only about that entry, for what closes no more than one part of a page.
  */
-export function confirmLeave(): Promise<boolean> {
-  if (!dirty.size) return Promise.resolve(true);
+export function confirmLeave(key?: string): Promise<boolean> {
+  if (key === undefined ? !dirty.size : !dirty.has(key)) return Promise.resolve(true);
   if (asking) return asking.promise;
   let done!: (v: boolean) => void;
   const promise = new Promise<boolean>((r) => (done = r));
   asking = {
-    labels: unsavedLabels(),
+    labels: key === undefined ? unsavedLabels() : [dirty.get(key)!],
     promise,
     answer(leave) {
       asking = null;
@@ -80,10 +81,10 @@ export function confirmLeave(): Promise<boolean> {
   return promise;
 }
 
-/** Runs `go` now when nothing is unsaved, or once the owner agrees to leave. */
-export function leaving(go: () => void) {
-  if (!dirty.size) return go();
-  void confirmLeave().then((ok) => {
+/** Runs `go` now when nothing is unsaved (or the entry `key` isn't), or once the owner agrees to leave. */
+export function leaving(go: () => void, key?: string) {
+  if (key === undefined ? !dirty.size : !dirty.has(key)) return go();
+  void confirmLeave(key).then((ok) => {
     if (ok) go();
   });
 }

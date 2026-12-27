@@ -1,6 +1,7 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { outbound } from "../core/outbound.js";
 import { isImagePath, IMAGE_EXT, isRemotePath, opensInApp } from "../shared/links.js";
 
 /**
@@ -15,6 +16,7 @@ export const FETCH_TIMEOUT_MS = 15_000;
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp", ".ico": "image/x-icon" };
 
 export interface FilesDeps {
+  /** For tests: in place of a request that refuses this computer and private networks. */
   fetch?: typeof fetch;
   execFile?: (file: string, args: string[], cb: (err: Error | null) => void) => unknown;
   platform?: NodeJS.Platform;
@@ -90,16 +92,18 @@ async function loadRemote(url: string, deps: FilesDeps): Promise<LoadedImage> {
     throw new Error("That isn't a link I can load.");
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("Only http and https images can be shown.");
-  const f = deps.fetch ?? fetch;
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), deps.timeoutMs ?? FETCH_TIMEOUT_MS);
   try {
     let res: Response;
     try {
-      // No cookies or credentials go with it.
-      res = await f(u.href, { signal: ac.signal, credentials: "omit", redirect: "follow", headers: { accept: "image/*" } });
+      // No cookies or credentials go with it. The address comes from text somebody else may have written,
+      // so one on this computer or its network isn't asked for.
+      const headers = { accept: "image/*" };
+      res = await (deps.fetch ? deps.fetch(u.href, { signal: ac.signal, headers }) : outbound(u, { signal: ac.signal, headers }));
     } catch (e) {
       if (ac.signal.aborted) throw new Error("The image took too long to load (over 15 seconds).");
+      if (/private network/.test((e as Error).message)) throw new Error("That image is on this computer or your own network, so Night Shift doesn't load it. Use Open in browser.");
       throw new Error(`Couldn't load the image: ${(e as Error).message}`);
     }
     if (!res.ok) throw new Error(`The server answered ${res.status}. If the image is private, use Open in browser.`);

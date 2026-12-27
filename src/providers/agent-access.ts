@@ -109,7 +109,7 @@ const GIT_OPTIONS: Record<string, string[]> = {
   diff: ["--output", "--no-index", "--ext-diff"],
   log: ["--output", "--ext-diff"],
   show: ["--output", "--ext-diff"],
-  blame: ["--contents"],
+  blame: ["--con", "--ignore-revs"],
 };
 
 /**
@@ -173,5 +173,85 @@ export function noRepoPrograms(env: NodeJS.ProcessEnv): Record<string, string> {
     out[`GIT_CONFIG_KEY_${first + i}`] = k;
     out[`GIT_CONFIG_VALUE_${first + i}`] = v;
   });
+  return out;
+}
+
+/**
+ * `git` as a shell function, for a run whose shell is only named git commands. Deny rules see the text
+ * of a command; this sees its arguments as git would get them, after quotes, escapes and wildcards. It
+ * refuses what reads or writes a file outside the repo or starts a program: `git diff` of two files
+ * (which git does by itself as soon as one is outside the repo), a commit message or list of paths
+ * taken from a file elsewhere, and options git also takes shortened (`--conte`).
+ */
+const GIT_GUARD = String.raw`() {
+  local a s c= n= w= p=
+  local -a g=()
+  _ns_no() { echo "git: Night Shift doesn't allow $1 in this step." >&2; return 1; }
+  _ns_out() { s=@{1//\\//}; case "$s" in /*|[A-Za-z]:*|"~"*|..|../*|*/..|*/../*) return 0;; esac; return 1; }
+  for a in "$@"; do
+    if [ -n "$n" ]; then n=; g+=("$a"); continue; fi
+    case "$a" in -C) n=1; g+=("$a");; --no-pager|-P) ;; -*) _ns_no "$a before the command"; return 1;; *) c=$a; break;; esac
+  done
+  if [ "$c" = diff ] && [ "$(command git "@{g[@]}" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+    _ns_no "git diff outside a repository"; return 1
+  fi
+  n=
+  for a in "$@"; do
+    if [ -z "$w" ]; then
+      if [ -n "$n" ]; then n=; elif [ "$a" = -C ]; then n=1; elif [ "$a" = "$c" ]; then w=1; fi
+      continue
+    fi
+    if [ -n "$p" ]; then
+      if [ "$p" = file ] && _ns_out "$a"; then _ns_no "a file outside the repository ($a)"; return 1; fi
+      p=; continue
+    fi
+    case "$c:$a" in
+      diff:--no-i*|diff:--ou*|log:--ou*|show:--ou*|diff:--ext*|log:--ext*|show:--ext*) _ns_no "$a"; return 1;;
+      blame:--con*|blame:--ignore-revs*|blame:-S*) _ns_no "$a"; return 1;;
+      *:--pathspec-f*) _ns_no "$a"; return 1;;
+      commit:--fi*=*|commit:--te*=*) if _ns_out "@{a#*=}"; then _ns_no "a file outside the repository (@{a#*=})"; return 1; fi;;
+      commit:--fil|commit:--file|commit:--te*) p=file;;
+      commit:--*=*) ;;
+      commit:--me|commit:--mes*|commit:--au*|commit:--da*|commit:--tr*) p=text;;
+      commit:--*) ;;
+      commit:-?*)
+        a=@{a#-}
+        while [ -n "$a" ]; do
+          case "$a" in
+            [Ft]) p=file; a=;;
+            [Ft]*) if _ns_out "@{a#?}"; then _ns_no "a file outside the repository (@{a#?})"; return 1; fi; a=;;
+            [mcC]) p=text; a=;;
+            [mcCSu]*) a=;;
+            *) a=@{a#?};;
+          esac
+        done;;
+      diff:-*) ;;
+      diff:*) if _ns_out "$a"; then _ns_no "a file outside the repository ($a)"; return 1; fi;;
+    esac
+  done
+  command git "$@"
+}`.replaceAll("@{", "${");
+
+/**
+ * Deny rules that keep a git-only run's file tools out of the folders' own git data: its settings can
+ * name programs for git to start (a filter, a diff driver, a signing program).
+ */
+export function gitDataDenies(allowed: string[], dirs: string[], platform: NodeJS.Platform = process.platform): string[] {
+  if (!gitOnlyShell(allowed) || !allowed.some((r) => /^Bash\(git\b/.test(r))) return [];
+  return dirs.flatMap((d) => [".git", ".git/**"].flatMap((e) => readsOf(d, e, platform).map((r) => r.replace(/^Read/, "Edit"))));
+}
+
+/** What would start git without the function above, and the function that says no in its place. */
+const NO_WRAP = ["timeout", "nice", "nohup", "stdbuf", "xargs"];
+
+/**
+ * Those functions as variables, which bash takes its functions from when it starts. Nothing for a run
+ * with a wider shell, or whose owner allowed one of those options by name.
+ */
+export function gitGuard(allowed: string[]): Record<string, string> {
+  if (!gitOnlyShell(allowed) || !allowed.some((r) => /^Bash\(git\b/.test(r))) return {};
+  if (allowed.some((r) => /--no-index|--output|--ext-diff|--contents|--file|--template|--pathspec/.test(r))) return {};
+  const out: Record<string, string> = { "BASH_FUNC_git%%": GIT_GUARD };
+  for (const w of NO_WRAP) out[`BASH_FUNC_${w}%%`] = `() { echo "${w}: Night Shift doesn't allow this in a step limited to git." >&2; return 1; }`;
   return out;
 }

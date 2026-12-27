@@ -17,6 +17,7 @@ import { StepDescriber, describeCommands } from "./step-describe.js";
 import { workCommands } from "./work-commands.js";
 import { Notifier } from "./notifier.js";
 import { startPipeServer } from "./pipe.js";
+import { maskOldLogs } from "../core/old-logs.js";
 import { HostSecrets } from "./secrets.js";
 import { openStorage } from "./storage.js";
 import { ensureToken, ownerOnly } from "./token.js";
@@ -169,6 +170,11 @@ async function main() {
   // Steps without a description get one written in the background: once now, then every ten minutes.
   describer.sweep();
   const describeSweep = setInterval(() => describer.sweep(), 10 * 60 * 1000);
+  // Once after an update: hides saved secrets in logs from before Night Shift did that itself.
+  void maskOldLogs({ db: storage.db, store: engine.store, secrets: engine.secrets, home, busy: (id) => engine.busyWith(id), stopping: () => engine.stopping }).then(
+    (r) => r && log(`old logs: hid saved secrets in ${r.rows} log entries and ${r.files} files${r.left ? `; ${r.left} files couldn't be changed, trying again at the next start` : ""}`),
+    (e: Error) => log(`old logs: ${e.message}; trying again at the next start`),
+  );
   // A small heartbeat so the UI can show the engine is alive.
   const beat = setInterval(() => publish("app.heartbeat", { at: new Date().toISOString(), uptimeSec: status().uptimeSec }), 5000);
 

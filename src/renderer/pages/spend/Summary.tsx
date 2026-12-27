@@ -24,10 +24,13 @@ export function Summary({ onCalls, onProviders }: { onCalls?(): void; onProvider
   const { from, to } = useMemo(() => rangeOf(range, custom, now), [range, custom, now]);
   const project = useProject();
   const args = { from, to, by, stack, providers: true, compare: compare ? "previous" : null, tzOffsetMin: -new Date().getTimezoneOffset(), project: project.id ?? undefined };
-  const u = useCall<UsageSummary>("usage.summary", args, ["config.changed", "app.ready"]);
+  // The figures before a change of range, Stack by or By stay up until the new ones are in.
+  const u = useCall<UsageSummary, typeof args>("usage.summary", args, ["config.changed", "app.ready"], 0, { keep: project.id ?? "all projects" });
+  const shown = u.dataArgs ?? args;
+  const old = JSON.stringify(shown) !== JSON.stringify(args);
 
   const exportCsv = () => {
-    if (!u.data) return;
+    if (!u.data || old) return;
     const d = u.data;
     const rows: (string | number | null)[][] = [[by, "cost_usd", "api_equivalent_usd", "calls_with_unknown_cost", "tokens", "runs", "avg_cost_usd"]];
     for (const b of d.breakdown) rows.push([b.key, b.cost.toFixed(6), b.apiEquivalent.toFixed(6), b.unknownCost, b.tokens, b.runs, b.avgCost.toFixed(6)]);
@@ -39,15 +42,17 @@ export function Summary({ onCalls, onProviders }: { onCalls?(): void; onProvider
 
   return (
     <div className="stack spend">
-      <RangeBar range={range} setRange={setRange} custom={custom} setCustom={setCustom} compare={compare} setCompare={setCompare} refresh={() => setNow(Date.now())} onExport={exportCsv} canExport={!!u.data} />
+      <RangeBar range={range} setRange={setRange} custom={custom} setCustom={setCustom} compare={compare} setCompare={setCompare} refresh={() => setNow(Date.now())} onExport={exportCsv} canExport={!!u.data && !old} />
       <Err error={u.error} />
-      {!u.data ? <Loading /> : <Body d={u.data} stack={stack} setStack={setStack} by={by} setBy={setBy} onCalls={onCalls} onProviders={onProviders && (() => onProviders({ range, custom, compare, now }))} />}
+      {u.error && old && u.data && <p className="small dim">These are the figures from before that change.</p>}
+      {!u.data ? <Loading /> : <Body d={u.data} of={shown} stack={stack} setStack={setStack} by={by} setBy={setBy} onCalls={onCalls} onProviders={onProviders && (() => onProviders({ range, custom, compare, now }))} />}
       <Budgets />
     </div>
   );
 }
 
-function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: UsageSummary; stack: "pipeline" | "model"; setStack(v: "pipeline" | "model"): void; by: UsageBy; setBy(v: UsageBy): void; onCalls?(): void; onProviders?(): void }) {
+/** `of`: what the figures are by, which until new ones are in can differ from what is picked. */
+function Body({ d, of, stack, setStack, by, setBy, onCalls, onProviders }: { d: UsageSummary; of: { stack: "pipeline" | "model"; by: UsageBy }; stack: "pipeline" | "model"; setStack(v: "pipeline" | "model"): void; by: UsageBy; setBy(v: UsageBy): void; onCalls?(): void; onProviders?(): void }) {
   // Spend by project is offered once there are projects to compare (not while showing just one).
   const scope = useProject();
   const pipelineName = usePipelineNames();
@@ -78,7 +83,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: Usag
               </select>
             </label>
           </div>
-          <Chart s={d.series} pipelines={stack === "pipeline"} format={(v, digits) => money(v, digits)} aria="Cost over time" empty="No cost recorded in this range." />
+          <Chart s={d.series} pipelines={of.stack === "pipeline"} format={(v, digits) => money(v, digits)} aria="Cost over time" empty="No cost recorded in this range." />
         </section>
         {d.providers && <ProviderChart report={d.providers} onSee={onProviders} />}
       </div>
@@ -104,7 +109,7 @@ function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: Usag
           <table className="list spend-table" data-testid="usage-breakdown">
             <thead>
               <tr>
-                <th>{by}</th>
+                <th>{of.by}</th>
                 <th className="num">Cost</th>
                 <th className="num">API-equivalent</th>
                 <th className="num">Tokens</th>
@@ -117,8 +122,8 @@ function Body({ d, stack, setStack, by, setBy, onCalls, onProviders }: { d: Usag
               {d.breakdown.map((b) => (
                 <tr key={b.key}>
                   <td className="key">
-                    {(b.label ?? (by === "pipeline" ? pipelineName(b.key) : b.key)) || <span className="dim">(none)</span>}
-                    {by === "pipeline" && <ProjectTag pipeline={b.key} />}
+                    {(b.label ?? (of.by === "pipeline" ? pipelineName(b.key) : b.key)) || <span className="dim">(none)</span>}
+                    {of.by === "pipeline" && <ProjectTag pipeline={b.key} />}
                   </td>
                   <td className="num">
                     {money(b.cost)}

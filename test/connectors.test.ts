@@ -11,6 +11,7 @@ import webSearch, { domainAllowed } from "../src/connectors/web-search.js";
 import { htmlToText, tidyLines } from "../src/connectors/html-text.js";
 import { isPrivateHost, outbound } from "../src/core/outbound.js";
 import webhook, { webhookBody } from "../src/connectors/webhook.js";
+import { marksOf } from "../src/core/step-errors.js";
 import { Bridges } from "../src/core/bridge.js";
 import { Engine } from "../src/core/engine.js";
 import { MemorySecrets, secretName } from "../src/core/gateway.js";
@@ -199,6 +200,20 @@ describe("Webhook connector", () => {
     const bad = await open(webhook, { allowPrivate: true }, { url: `${url}/fail` });
     const err = await bad.call("send", { text: "x" }).catch((e: Error) => e.message);
     expect(err).toBe("The webhook answered 500");
+  });
+
+  it("mark what no retry can fix, and a page's own answer so an outage is waited for", async () => {
+    const page = await open(webSearch, { backend: "brave", allowedDomains: ["ok.dev"], maxFetchesPerItem: 1 }, {});
+    const why = (p: Promise<unknown>) => p.then(() => ({}), (e: Error) => ({ ...marksOf(e), said: e.message }));
+    expect(await why(page.call("search", { query: "x" }, { workId: 1 }))).toMatchObject({ retry: false, said: expect.stringMatching(/needs its apiKey/) });
+    expect(await why(page.call("fetch", { url: "https://other.dev/" }, { workId: 1 }))).toMatchObject({ retry: false });
+    expect(await why(page.call("fetch", { url: "https://ok.dev/" }, { workId: 1 }))).toMatchObject({ retry: false, said: expect.stringMatching(/used its 1 page reads/) });
+    const noUrl = await open(webhook, {}, {});
+    expect(await why(noUrl.call("send", { text: "x" }))).toMatchObject({ retry: false });
+    const odd = await open(webhook, {}, { url: "hooks.example/secret-part" });
+    const e = (await odd.call("send", { text: "x" }).catch((x) => x)) as Error & { input?: string };
+    expect(marksOf(e)).toMatchObject({ retry: false });
+    expect(`${e.message} ${e.input ?? ""}`).not.toContain("secret-part");
   });
 });
 

@@ -5,6 +5,7 @@ import { call, cls, LIVE, money, useAction, useCall } from "../../lib";
 import { leaving, useUnsaved } from "../../unsaved";
 import { usedBy, useAiData, type Routing } from "./Ai";
 import { day, modelRows, refreshNote } from "./models-view";
+import { fieldsOf, LC_KEYS, PRICE_KEYS, priceOf } from "./price-fields";
 import { ProviderIcon } from "./ProviderIcon";
 import { UsageLimits, useLimits } from "../../LimitsMeter";
 import { mainWindows } from "../../../shared/limits";
@@ -37,14 +38,6 @@ interface Problem {
 type Today = Record<string, { usd: number; held: { code: string; text: string } | null }>;
 
 const CAPS = ["agent", "ask", "decide", "vision", "image-generation", "long-context", "fast", "cheap"] as const;
-const PRICE_KEYS = [
-  { k: "input", label: "In" },
-  { k: "output", label: "Out" },
-  { k: "cacheRead", label: "Cache read" },
-  { k: "cacheWrite", label: "Cache write" },
-  { k: "image", label: "Image" },
-] as const;
-type PriceKey = (typeof PRICE_KEYS)[number]["k"];
 
 export function AccountsView({ initial }: { initial?: string }) {
   const list = useCall<Provider[]>("provider.list", {}, ["config.changed", "app.ready"]);
@@ -447,23 +440,6 @@ const priceSource = (m: ModelInfoLite) =>
           ? "Night Shift's copy (the vendor's page couldn't be read)"
           : null;
 
-/** The edit fields: base rates, image, and the long-context rates ("lc." keys). */
-const LC_KEYS = [
-  { k: "above", label: "Prompt over (tokens)" },
-  { k: "input", label: "In" },
-  { k: "output", label: "Out" },
-  { k: "cacheRead", label: "Cache read" },
-  { k: "cacheWrite", label: "Cache write" },
-] as const;
-const str = (v: number | undefined) => (v !== undefined ? String(v) : "");
-function fieldsOf(p: ModelInfoLite["price"]): Record<string, string> {
-  const f: Record<string, string> = {};
-  for (const { k } of PRICE_KEYS) f[k] = str(p?.[k]);
-  for (const { k } of LC_KEYS) f[`lc.${k}`] = str(p?.longContext?.[k]);
-  return f;
-}
-const num = (s: string | undefined) => (s !== undefined && s !== "" && Number.isFinite(Number(s)) && Number(s) >= 0 ? Number(s) : undefined);
-
 function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider: string; m: ModelInfoLite; used: string[]; version?: string; pointedBy?: string[]; onSaved(): void }) {
   const act = useAction();
   const [open, setOpen] = useState(false);
@@ -480,12 +456,13 @@ function ModelRow({ provider, m, used, version, pointedBy, onSaved }: { provider
     void act.attempt(() => call("models.tag", { provider, model: m.id, capabilities: caps })).then((r) => r.ok && onSaved());
   };
   const savePrice = () => {
-    const p: Partial<Record<PriceKey, number>> & { longContext?: Record<string, number> } = {};
-    for (const { k } of PRICE_KEYS) if (num(price[k]) !== undefined) p[k] = num(price[k]);
-    const above = num(price["lc.above"]);
-    const rates = Object.fromEntries(LC_KEYS.filter(({ k }) => k !== "above" && num(price[`lc.${k}`]) !== undefined).map(({ k }) => [k, num(price[`lc.${k}`])!]));
-    if (above && Object.keys(rates).length) p.longContext = { above, ...rates };
-    void act.attempt(() => call("models.price", { provider, model: m.id, price: Object.keys(p).length ? p : null })).then((r) => r.ok && onSaved());
+    const p = priceOf(price);
+    void act.attempt(() => call("models.price", { provider, model: m.id, price: p })).then((r) => {
+      if (!r.ok) return;
+      // The boxes show what was saved ("3.0" is 3), or the price it falls back to, unless they were typed in since.
+      setPrice((cur) => (cur === price ? fieldsOf(p ?? m.price) : cur));
+      onSaved();
+    });
   };
   return (
     <>

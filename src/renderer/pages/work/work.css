@@ -98,6 +98,16 @@
 .wk-table tbody tr.sel td {
   background: var(--raised);
 }
+/* A long list: blank space for the rows that aren't drawn, and the unseen row that holds the columns' widths. */
+.wk-table tbody tr.wk-blank td {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+.wk-table tbody tr.wk-widest {
+  visibility: collapse;
+}
 .wk-table td.wk-title {
   width: 100%;
   max-width: 0;

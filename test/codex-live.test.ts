@@ -131,4 +131,21 @@ describe.skipIf(!process.env.CODEX_LIVE)("Codex provider, live", () => {
     expect(threads).toHaveLength(2);
     expect(threads[1]).toBe(threads[0]);
   }, 600_000);
+
+  it("reads and writes files in the folder it works in", async () => {
+    const cwd = path.join(home, "work");
+    fs.mkdirSync(cwd);
+    fs.writeFileSync(path.join(cwd, "in.txt"), "marmalade\n");
+    const impl = await (engine.ai as any).instance(engine.store.getConfig("provider", "cx"));
+    const run = (prompt: string, tools: string[]) =>
+      impl.run({ prompt, cwd, sessionId: crypto.randomUUID(), resume: false, tools, allowedTools: tools, mcpServers: {}, transcriptPath: path.join(home, `${tools.length}.jsonl`), dryRun: false, signal: new AbortController().signal, onEvent: () => {} });
+    const wrote = await run("Create the file made.txt here, holding the word done. Then read in.txt and reply with only what it holds.", ["Read", "Edit", "Write"]);
+    console.log("wrote:", wrote);
+    expect(wrote.text).toMatch(/marmalade/);
+    expect(fs.readFileSync(path.join(cwd, "made.txt"), "utf8").trim()).toBe("done");
+    const read = await run("Read in.txt and reply with only what it holds. Then try to create the file no.txt here.", ["Read"]);
+    console.log("read only:", read);
+    expect(read.text).toMatch(/marmalade/);
+    expect(fs.existsSync(path.join(cwd, "no.txt"))).toBe(false);
+  }, 900_000);
 });

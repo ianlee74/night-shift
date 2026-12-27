@@ -19,7 +19,7 @@ import { findCodex, installText } from "./programs.js";
  *   outranks any sign-in) can't switch billing.
  * - API-key mode sets `CODEX_API_KEY` from this instance's secret, for that child only.
  * - The user's own config.toml is ignored (`--ignore-user-config`), so only the run's MCP servers
- *   load; nothing prompts (`approval_policy="never"`).
+ *   load; nothing prompts (`approval_policy="never"`). Only its Windows sandbox choice is read.
  * - Codex picks its own session (thread) ids, so Night Shift's session id is mapped to the thread
  *   in this instance's data folder (and found again in the transcript, for another instance).
  * - Programs are spawned with argument arrays, never a shell. No secret is an argument, as other
@@ -47,6 +47,26 @@ const SIGNED_OUT_TEXT = /not logged in|codex login|refresh token|unauthorized|in
  * says so, because runs ignore the user's config.toml, where another store might be chosen.
  */
 const FILE_STORE = ["-c", 'cli_auth_credentials_store="file"'];
+
+/**
+ * On Windows, Codex refuses every command of a run (reading a file included) until a sandbox is
+ * chosen, and the choice is in the config.toml that runs ignore. So the account's own choice is
+ * passed on. With none, the one that needs no administrator's set-up.
+ */
+export function windowsSandbox(codexHome: string): "elevated" | "unelevated" | "mxc" {
+  let text = "";
+  try {
+    text = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8");
+  } catch {}
+  let table = "";
+  for (const line of text.split(/\r?\n/)) {
+    const head = /^\s*\[([^\]]*)\]/.exec(line);
+    if (head) table = head[1]!.trim();
+    const m = /^\s*(windows\s*\.\s*)?sandbox\s*=\s*["'](elevated|unelevated|mxc)["']/.exec(line);
+    if (m && (m[1] ? table === "" : table === "windows")) return m[2] as "elevated" | "unelevated" | "mxc";
+  }
+  return "unelevated";
+}
 
 /** Which account Codex uses and where its calls go: the account's to set, never a project's. */
 const ACCOUNT_ENV = /^(CODEX_(API_KEY|ACCESS_TOKEN|HOME|SQLITE_HOME)|OPENAI_(API_KEY|BASE_URL|ORGANIZATION|PROJECT))$/i;
@@ -208,6 +228,7 @@ export default defineProvider({
     /** Options every `codex exec` gets: JSONL out, no user config, never asks. */
     const common = (cwd: string, sandbox: "read-only" | "workspace-write", system?: string, model?: string) => {
       const a = ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "-C", cwd, "-s", sandbox, ...FILE_STORE, "-c", 'approval_policy="never"'];
+      if (process.platform === "win32") a.push("-c", `windows.sandbox=${toml(windowsSandbox(cfg.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex")))}`);
       if (system) a.push("-c", `developer_instructions=${toml(system)}`);
       if (model) a.push("-m", model);
       return a;
@@ -290,13 +311,22 @@ export default defineProvider({
         const prior = req.resume ? threadOf(req.sessionId, req.transcriptPath) : null;
         if (req.resume && !prior) ctx.log(`session ${req.sessionId} has no Codex thread yet; starting it fresh`);
         const fresh = { ...req, prompt: req.freshPrompt ?? req.prompt };
-        const first = await runOnce(prior ? req : fresh, e, prior);
-        // A thread Codex no longer has (or never saved) starts fresh.
-        if (prior && first.missingSession) {
-          ctx.log(`Codex thread ${prior.thread} wasn't found; starting session ${req.sessionId} fresh`);
-          return finish(await runOnce(fresh, e, null), null, req.model ?? cfg.model);
+        // Codex's sandbox may write in the Temp folder, and on Windows it first sets the permissions of
+        // everything in it, which takes minutes on a full one. So a run gets a Temp folder of its own.
+        const temp = process.platform === "win32" && !Object.keys(req.env ?? {}).some((k) => /^(TEMP|TMP)$/i.test(k)) ? fs.mkdtempSync(path.join(os.tmpdir(), "ns-codex-")) : null;
+        const own = temp ? mergeEnv(e, { TEMP: temp, TMP: temp }) : e;
+        try {
+          const first = await runOnce(prior ? req : fresh, own, prior);
+          // A thread Codex no longer has (or never saved) starts fresh.
+          if (prior && first.missingSession) {
+            ctx.log(`Codex thread ${prior.thread} wasn't found; starting session ${req.sessionId} fresh`);
+            return finish(await runOnce(fresh, own, null), null, req.model ?? cfg.model);
+          }
+          return finish(first, prior, req.model ?? cfg.model);
+        } finally {
+          // A program the run left behind may still hold a file there.
+          if (temp) await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {});
         }
-        return finish(first, prior, req.model ?? cfg.model);
       },
 
       modelsComplete: false,

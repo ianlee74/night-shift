@@ -243,6 +243,7 @@ export class Engine {
         const use = connectorUse(p, connector);
         return use && { ...use, project: p!.name };
       },
+      d.home,
     );
     // A pipeline in a project with a workspace uses only the project's connections.
     this.gateway.refuse = (pipeline, connector) => {
@@ -800,6 +801,11 @@ export class Engine {
     this.inflight.add(p);
     p.finally(() => this.inflight.delete(p)).catch(() => {});
     return p;
+  }
+
+  /** Whether a step or a chat of the item is running, so its transcript is being written. */
+  busyWith(workId: number): boolean {
+    return this.chatting.has(workId) || [...this.running.values()].some((r) => r.workId === workId);
   }
 
   /** Removes old transcripts and full logs, per the retention settings. */

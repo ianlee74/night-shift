@@ -64,6 +64,9 @@ npm run e2e         # builds, then drives Electron with Playwright and a fake cl
   (`npm run e2e -- --keep`).
 - The live test against a real Claude Code is opt-in: `CLAUDE_LIVE=1` with
   `test/claude-live.test.ts`.
+- So are the live tests against real services: `test/codex-live.test.ts`, `test/code-host-live.test.ts`
+  (GitHub and Azure DevOps, on a throwaway repo) and `test/slack-live.test.ts` (one channel). The top
+  of each says what to set.
 
 ### Generated files
 

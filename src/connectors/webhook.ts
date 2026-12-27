@@ -90,13 +90,15 @@ export default defineConnector({
     return {
       tools: webhookTools,
       async call(tool, input) {
-        if (tool !== "send") throw new Error(`${ctx.name} has no tool "${tool}"`);
+        if (tool !== "send") throw cant(`${ctx.name} has no tool "${tool}"`);
         const i = input as { text: string; title?: string; data?: Record<string, unknown> };
         const url = await ctx.secret("url");
-        if (!url) throw new Error(`${ctx.name} needs its url secret`);
-        const u = new URL(url);
+        if (!url) throw cant(`${ctx.name} needs its url secret`);
+        // The error of `new URL` holds the address, which is the secret.
+        const u = URL.canParse(url) ? new URL(url) : null;
+        if (!u) throw cant("The webhook URL isn't a full web address, starting with https://");
         const check = (to: URL) => {
-          if (to.protocol !== "https:" && !cfg.allowPrivate) throw new Error("Webhook URLs must use https");
+          if (to.protocol !== "https:" && !cfg.allowPrivate) throw cant("Webhook URLs must use https");
         };
         for (let attempt = 0; ; attempt++) {
           const r = await outbound(u, { allowPrivate: cfg.allowPrivate, check, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(webhookBody(cfg.format, i.text, i.title, i.data, cfg.mentions)), signal: callSignal(30_000) }).catch((e: Error) => {

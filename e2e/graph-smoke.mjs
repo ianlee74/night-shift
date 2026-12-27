@@ -116,7 +116,8 @@ try {
     ok = true;
   } else {
     // Every page renders without an error.
-    const nav = (name) => page.locator("nav.side").getByRole("button", { name: new RegExp(`^${name}( |$)`) }).click();
+    // A badge comes before the name ("1 Work").
+    const nav = (name) => page.locator("nav.side").getByRole("button", { name: new RegExp(`(^| )${name}( |$)`) }).click();
     for (const section of ["Home", "Work", "Pipelines", "Spend", "Settings"]) {
       await nav(section);
       await page.locator("main h1", { hasText: section }).waitFor();

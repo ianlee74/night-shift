@@ -150,6 +150,8 @@ connector like this (its README still describes the old notification settings).
   panel and the rule editor list it, so people can sort items with a rule instead of a trigger per value.
 - **Shared calls:** `ctx.shared` (optional: leave a fallback for a hand-built context) lets the
   instances of one connection (one per pipeline that narrows it) make a read once.
+- **Files of its own:** `ctx.dataDir` (optional) is a folder for what the connection keeps on disk. Create
+  it on first use. It's removed with the connection, and not given to a copy narrowed for a pipeline.
   `shared.once(key, maxAgeMs, run)` makes one call for everyone asking the same key within
   `maxAgeMs` (failures aren't kept; at most 500 keys); `shared.batch(key, req, run)` gathers the
   requests made with the same key within about 150 ms and runs them together with
