@@ -20,11 +20,14 @@ if (process.argv[2] === "assets") {
   console.log(`Installer files OK for ${version}`);
 } else {
   const { GITHUB_REPOSITORY, RUN_ID, SOURCE_SHA, GITHUB_OUTPUT } = process.env;
+  // Asks for the branch, not its commit: a commit's answer carries its diff, which can pass execFileSync's 1 MB default.
   const api = <T>(route: string): T =>
-    JSON.parse(execFileSync("gh", ["api", `repos/${GITHUB_REPOSITORY}/${route}`], { encoding: "utf8" })) as T;
+    JSON.parse(
+      execFileSync("gh", ["api", `repos/${GITHUB_REPOSITORY}/${route}`], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }),
+    ) as T;
   const version = candidateVersion(
     SOURCE_SHA ?? "",
-    api<{ sha: string }>("commits/main").sha,
+    api<{ object: { sha: string } }>("git/ref/heads/main").object.sha,
     api<{ artifacts: { name: string; expired: boolean }[] }>(`actions/runs/${RUN_ID}/artifacts`).artifacts,
   );
   console.log(version ? `Releasing ${version}` : "No release needed, or a newer main revision superseded this one");
