@@ -158,6 +158,8 @@ export class Intake {
           this.scheduleRetry.delete(key);
         })
         .catch((e) => {
+          // Removed while it was checking: its warning would never go, as only its own next check clears it.
+          if (!this.nowOf(p, t)) return;
           if (e instanceof ProviderBlocked) {
             // Postponed, not failed: its last check stays as it was, so it fires once when this lifts.
             this.e.attention.set(`trigger:${key}`, { at: this.e.clock(), text: `${p.name}: ${t.name ?? t.id}: Waiting: ${e.message}` });
@@ -174,6 +176,20 @@ export class Intake {
         })
         .finally(() => (this.polling.delete(key), this.e.publish("trigger.checked", { pipeline: p.id, trigger: t.id }))),
     );
+  }
+
+  /** A pipeline was saved or deleted: what its removed triggers left on Needs attention goes, as they have no next check to clear it. */
+  dropRemoved(pipelineId: string) {
+    const prefix = `trigger:${pipelineId}:`;
+    const left = [...this.e.attention.keys()].filter((k) => k.startsWith(prefix));
+    if (!left.length) return;
+    const ids = new Set(this.e.store.getConfig("pipeline", pipelineId)?.triggers.map((t) => t.id));
+    for (const k of left) {
+      const id = k.slice(prefix.length).split(":")[0]!;
+      if (ids.has(id)) continue;
+      this.e.attention.delete(k);
+      this.reportedSkips.delete(`${pipelineId}:${id}`);
+    }
   }
 
   /** Checks a pipeline's triggers now, whatever their intervals. */

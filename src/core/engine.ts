@@ -228,6 +228,7 @@ export class Engine {
     });
     // One callback for both: the window learns of the change, and the projects it touches are backed up.
     this.store.onConfig = (kind, id) => {
+      if (kind === "pipeline") this.intake.dropRemoved(id);
       this.publish("config.changed", { kind, id });
       this.backups?.touched(kind, id);
       if (kind === "pipeline") this.onPipelineChanged?.(id);

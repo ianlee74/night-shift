@@ -268,7 +268,8 @@ Home (the **Overview** view) is the at-a-glance page.
   Work filtered to those items.
 - **Needs attention:** problems grouped by cause, each with one action:
   - system problems: a provider that needs to **Sign in**, a missing key, a trigger that can't be
-    read, a usage limit, a model that disappeared, a budget past its warning level;
+    read, a usage limit, a model that disappeared, a budget past its warning level. A trigger's
+    problem goes when its next check works, or when you remove the trigger or its pipeline;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
 - **Active pipelines:** the pipelines with work in flight (at least one item running or waiting on you), in name order (A to Z, case ignored). A pipeline's row appears when an item starts and goes when its last item finishes; idle and stopped pipelines with nothing in flight are listed on Pipelines only. Under the table, "N more not active" with **All pipelines** opens the full list, and "K with problems to fix" says when some of those hidden pipelines can't start. With pipelines but nothing in flight, Home says "Nothing in flight right now" with **All pipelines**. While all projects are shown, the rows are grouped by project: a shaded heading with the project's icon (or initials) and name, larger than the pipeline names, and how many of its pipelines are listed, projects A to Z, and pipelines in no project last under **No project**. Each row has a dot (green running, amber paused, red stopped), its name with
