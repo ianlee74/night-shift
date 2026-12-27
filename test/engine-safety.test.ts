@@ -250,6 +250,29 @@ describe("a trigger", () => {
     expect(t.calls).toEqual(["a"]);
   });
 
+  it("takes its warning with it when it, or its pipeline, is removed, and leaves the other triggers' warnings", async () => {
+    const IN = { id: "in", kind: "connector", connector: "svc", intervalSec: 60 };
+    const t = engineWith({ triggers: [IN, { ...IN, id: "in-2" }], steps: [act("a")], edges: line("a") });
+    t.src.poll = () => Promise.reject(new Error("no access"));
+    await t.settle(1);
+    expect([...t.e.attention.keys()].sort()).toEqual(["trigger:p:in", "trigger:p:in-2"]);
+    t.put({ triggers: [IN] });
+    expect([...t.e.attention.keys()]).toEqual(["trigger:p:in"]);
+    t.e.store.deleteConfig("pipeline", "p");
+    expect([...t.e.attention.keys()]).toEqual([]);
+  });
+
+  it("leaves no warning when it is removed while a check that fails is under way", async () => {
+    const t = engineWith({ steps: [act("a")], edges: line("a") });
+    let fail = () => {};
+    t.src.poll = () => new Promise<void>((_, no) => (fail = () => no(new Error("no access"))));
+    await t.spin(2);
+    t.put({ triggers: [] });
+    fail();
+    await t.settle(1);
+    expect([...t.e.attention.keys()]).toEqual([]);
+  });
+
   it("goes on after the PC's clock is set back", async () => {
     const t = engineWith({ steps: [act("a")], edges: line("a") }, { items: [] });
     await t.settle(1);
