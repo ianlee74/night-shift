@@ -24,7 +24,7 @@ It doesn't know about work no pipeline has found yet, such as an issue that is m
 
 Replies are posted **without asking you first**: a chatbot that waits for an OK can't chat. So everyone who can read the channel can read titles and links from this project, including those from private repos. Use a private channel if that matters.
 
-Anyone who can write in the channel can ask, and each question costs one or two small AI calls. To limit who can ask, open the trigger and fill in **Only these people**. The pipeline answers at most three questions at once; the rest wait their turn.
+Anyone who can write in the channel can ask. Each question costs a very small AI call to sort it and, when it's about work, a larger one to write the answer: that one reads the whole look-up, often 15,000 to 20,000 tokens. A small model writes these answers well; see **Use a cheaper model** below. To limit who can ask, open the trigger and fill in **Only these people**. The pipeline answers at most three questions at once; the rest wait their turn.
 
 ## When it asks you
 
@@ -42,6 +42,7 @@ Never, in normal use. If a step fails, for example because the AI provider is do
 
 - **Use Slack too, or instead.** Add a trigger that watches your Slack connection, choose the channel, turn on **When the bot is mentioned**, and draw its line to **React with 👀**. Nothing else changes, because every reply and reaction goes back to where the question came from. Delete the Discord trigger if you don't want it.
 - **Use another source.** Any trigger whose items can be replied to works the same way, such as GitHub issues with a `question` label. Only Slack and Discord take reactions: for any other source, delete **React with 👀** and **Take the 👀 away**, and draw the trigger's line to **About Night Shift's work?**.
+- **Use a cheaper model.** **Write the answer** uses the model of the **Building** job (Settings → AI), which is often a large one. Open the step and pick a small one under **Model**, such as Claude Haiku: the answer needs only the facts it is given.
 - **Use another emoji.** Change **Emoji** on both 👀 steps, to the same one.
 - **Approve replies first.** Add an **Ask me** step between **Write the answer** and **Reply with the answer**.
 - **Look further back.** Change **Finished in the last (days)** on **Look up the work**.

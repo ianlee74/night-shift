@@ -31,7 +31,7 @@ export const one = (ref = "1", more: Partial<IntakeItem> = {}): IntakeItem => ({
 export function engineWith(pipeline: Record<string, unknown>, o: { functions?: FunctionModule[]; items?: IntakeItem[] } = {}) {
   const calls: string[] = [];
   const does: Does = {};
-  const src: { items: IntakeItem[]; poll?: () => Promise<void> } = { items: o.items ?? [one()] };
+  const src: { items: IntakeItem[]; poll?: () => Promise<void>; problem?: string } = { items: o.items ?? [one()] };
   const svc = defineConnector({
     kind: "connector",
     type: "svc",
@@ -52,7 +52,7 @@ export function engineWith(pipeline: Record<string, unknown>, o: { functions?: F
         poll: async () => {
           const items = src.items;
           await src.poll?.();
-          return { items, cursor: null };
+          return { items, cursor: null, ...(src.problem ? { problem: src.problem } : {}) };
         },
       },
     }),
