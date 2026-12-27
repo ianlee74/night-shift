@@ -49,7 +49,7 @@ version didn't, with "sample.version went down" when it was lowered, and otherwi
 
 What isn't hashed, so editing it needs no raise: the `sample:` block's `title`, `summary`,
 `description`, `team`, `order`, `advanced` and `group`, the pipeline's `name` and `description`, step and
-trigger descriptions, box positions, comments and formatting. Raise the version anyway when you want such
+trigger descriptions, customization notes, box positions, comments and formatting. Raise the version anyway when you want such
 an edit to reach existing pipelines. Over-raising only costs users a notice.
 
 Upgrade brings the pipeline to the new version (keeping its id, name, project, running state and

@@ -140,6 +140,9 @@ connector like this (its README still describes the old notification settings).
   in the thread since the latest request). Night Shift never starts new work from it, in any
   pipeline; a change still reaches the item that took it under `append`.
 - **`cursor`** is yours: a timestamp or a page token. Night Shift saves it between polls.
+- **`problem`** (on the poll result): what couldn't be read when the rest could, such as one of several
+  channels. The items are taken in, and the text shows on Needs attention until a check without it.
+  When nothing could be read, throw instead.
 - **`complete`** (on the poll result), for a type with `wholeResults`: true only when the items are
   every match right now (no page limit hit, no partial search). Night Shift then counts the items
   it took that are missing, and a trigger can run one again when it comes back (`whenBack`). Leave

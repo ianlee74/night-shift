@@ -178,6 +178,11 @@ export interface PollResult {
   complete?: boolean;
   /** At least one repo searched is public. Recorded for the canvas warning. */
   public?: boolean;
+  /**
+   * What couldn't be read, when the rest could (one of several channels). The items are taken in, and
+   * this shows on Needs attention until a check without it. When nothing could be read, throw instead.
+   */
+  problem?: string;
 }
 
 export interface ConnectorStatus {

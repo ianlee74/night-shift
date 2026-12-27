@@ -28,7 +28,9 @@ export class FakeDiscord {
   headers: http.IncomingHttpHeaders[] = [];
   guilds: { id: string; name: string; permissions: string }[] = [{ id: GUILD, name: "Acme", permissions: String((1n << 10n) | (1n << 11n) | (1n << 16n)) }];
   /** More channels in the server that the bot can view (Discord leaves the others out), beside the one and a voice channel of the same name. */
-  more: object[] = [];
+  more: { id: string; name: string; type: number; permission_overwrites?: object[] }[] = [];
+  /** Channels (by id) it no longer lets the bot into. */
+  closed = new Set<string>();
   /** Message pages read. */
   reads = 0;
   /** How many of the next calls are refused with a rate limit. */
@@ -116,6 +118,11 @@ export class FakeDiscord {
     if (route === `GET /guilds/${GUILD}/channels`) return json([{ id: "300000000000000009", name: "night-shift", type: 2 }, { id: CHANNEL, name: "night-shift", type: 0 }, ...this.more]);
     if (route === `GET /guilds/${GUILD}/members/${BOT.id}`) return json({ roles: [ROLE] });
     if (route === `GET /guilds/${GUILD}/roles`) return json([{ id: GUILD, name: "@everyone" }, { id: "500000000000000003", name: "NightShift" }, { id: ROLE, name: "NightShift", managed: true, tags: { bot_id: BOT.id } }]);
+    const channel = /^\/channels\/(\d+)/.exec(url.pathname)?.[1];
+    if (channel && this.closed.has(channel)) return json({ message: "Missing Access", code: 50001 }, 403);
+    const other = this.more.find((c) => c.id === channel);
+    if (other && route === `GET /channels/${channel}`) return json({ ...other, guild_id: GUILD });
+    if (other && route === `GET /channels/${channel}/messages`) return json([]);
     if (route === `GET /channels/${CHANNEL}`) return json({ id: CHANNEL, guild_id: GUILD });
     if (route === `GET /channels/${CHANNEL}/messages`) {
       this.reads++;

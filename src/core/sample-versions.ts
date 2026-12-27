@@ -27,14 +27,14 @@ const without = (o: any, keys: string[]) => {
 /**
  * A short hash of the parts of a sample that decide what runs and what setup asks: the pipeline's
  * triggers, steps, lines, retries, limits, requirements and sub-pipelines, the sample's own connections
- * and its questions. Titles, descriptions, names, box positions and formatting don't count.
+ * and its questions. Titles, descriptions, customization notes, names, box positions and formatting don't count.
  */
 export function sampleHash(sample: Pick<Hashable, "doc">): string {
   const doc = sample.doc ?? {};
   const p = doc.pipelines?.[0] ?? {};
   const pipeline = {
-    triggers: (p.triggers ?? []).map((t: any) => without(t, ["x", "y", "description"])),
-    steps: (p.steps ?? []).map((s: any) => without(s, ["x", "y", "description"])),
+    triggers: (p.triggers ?? []).map((t: any) => without(t, ["x", "y", "description", "customizationNote"])),
+    steps: (p.steps ?? []).map((s: any) => without(s, ["x", "y", "description", "customizationNote"])),
     edges: p.edges ?? [],
     retries: p.retries,
     maxItems: p.maxItems,

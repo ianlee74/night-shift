@@ -619,6 +619,8 @@ async function plan(pos: string[], flags: Record<string, string | true>): Promis
                 out.push(p.baseKnown ? "You changed these since it was made from the sample. Keep yours (--keep <change>) or take the sample's (--take <change>) for each; all covers the rest:" : "Night Shift doesn't know how this pipeline looked when it was made from the sample, so every difference is listed. Keep the pipeline's (--keep <change>) or take the sample's (--take <change>) for each; all covers the rest:");
                 for (const c of p.choices) out.push(`  ${c.id}  ${c.title}${c.sampleChanged ? " (the new version changes this too)" : ""}${c.pick ? `: ${c.pick === "mine" ? "kept" : "the sample's"}` : ""}`);
               }
+              const noted = p.customizations.filter((x: any) => !x.gone);
+              if (noted.length) out.push("Your customization notes (they stay):", ...noted.map((x: any) => `  ${x.name} (${x.id}): ${x.note.replace(/\n/g, "\n    ")}`));
               out.push(...p.notes);
               for (const [k, m] of Object.entries(p.answerErrors as Record<string, string>)) out.push(`Needs an answer: --set ${k}=…  (${(p.inputs.find((i: any) => i.id === k) as any)?.label ?? k}: ${m})`);
               if (p.newConnectors.length) out.push(`New connections: ${p.newConnectors.map((c: any) => c.id).join(", ")}`);

@@ -316,6 +316,12 @@ export default defineConnector({
       }
       return out;
     }
+    /** An error that is about one channel, so the others can still be read: an unknown name, or Discord not giving the bot this one. */
+    const channelError = (message: string) => Object.assign(new Error(message), { channel: true });
+    const oneChannel = (e: unknown) => {
+      const x = e as { channel?: boolean; status?: number };
+      return x.channel === true || x.status === 403 || x.status === 404;
+    };
     const ids = new Map<string, string>();
     async function resolveChannel(c: string): Promise<string> {
       if (ID.test(c)) return c;
@@ -323,16 +329,21 @@ export default defineConnector({
       const known = ids.get(name);
       if (known) return known;
       const found = (await channelsByName()).get(name) ?? [];
-      if (!found.length) throw new Error(`${ctx.name} can't find a Discord channel named #${name}. Check the name, and that the bot was added to the server. For a private channel, add the bot to it too (Discord: Edit Channel → Permissions → Add members or roles).`);
-      if (found.length > 1) throw new Error(`${ctx.name}'s bot sees ${found.length} channels named #${name}. Give the channel's ID instead (Discord: Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID).`);
+      if (!found.length) throw channelError(`${ctx.name} can't find a Discord channel named #${name}. Check the name, and that the bot was added to the server. For a private channel, add the bot to it too (Discord: Edit Channel → Permissions → Add members or roles).`);
+      if (found.length > 1) throw channelError(`${ctx.name}'s bot sees ${found.length} channels named #${name}. Give the channel's ID instead (Discord: Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID).`);
       ids.set(name, found[0]!);
       return found[0]!;
     }
 
-    /** Each channel's server. */
+    /** Each channel's server; and its name, to say which one a problem is about. */
     const servers = new Map<string, string>();
+    const names = new Map<string, string>();
     async function serverOf(channel: string): Promise<string> {
-      if (!servers.has(channel)) servers.set(channel, (await api<{ guild_id?: string }>("GET", `/channels/${channel}`)).guild_id ?? "@me");
+      if (!servers.has(channel)) {
+        const c = await api<{ guild_id?: string; name?: string }>("GET", `/channels/${channel}`);
+        servers.set(channel, c.guild_id ?? "@me");
+        if (c.name) names.set(channel, `#${c.name}`);
+      }
       return servers.get(channel)!;
     }
     const linkTo = async (channel: string, message: string) => `https://discord.com/channels/${await serverOf(channel)}/${channel}/${message}`;
@@ -612,7 +623,8 @@ export default defineConnector({
           const query = q as DiscordQuery;
           const id = (await whoAmI()).id;
           const items: IntakeItem[] = [];
-          for (const name of query.channels ?? []) {
+          /** Takes in what one channel holds for the bot. */
+          const check = async (name: string) => {
             const channel = await resolveChannel(name);
             watched.add(channel);
             const self: Me = { id, role: await ownRole(channel, id) };
@@ -629,9 +641,22 @@ export default defineConnector({
               }
               items.push(await toItem(channel, m, self, replied.has(m.id)));
             }
+          };
+          const channels = query.channels ?? [];
+          const failed: string[] = [];
+          for (const name of channels) {
+            try {
+              await check(name);
+            } catch (e) {
+              // Alone, or about more than this channel (the token, a rate limit, Discord itself): the check failed.
+              if (channels.length === 1 || !oneChannel(e)) throw e;
+              const message = (e as Error).message.replace(/[^.]$/, "$&.");
+              failed.push((e as { channel?: boolean }).channel ? message : `${ID.test(name) ? (names.get(name) ?? `The channel with ID ${name}`) : name} can't be read: ${message}`);
+            }
           }
+          if (channels.length && failed.length === channels.length) throw new Error(failed.join(" "));
           goLive();
-          return { items, cursor: null };
+          return { items, cursor: null, ...(failed.length ? { problem: `${failed.join(" ")} The other channels are still checked.` } : {}) };
         },
       },
       close() {

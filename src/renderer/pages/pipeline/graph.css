@@ -205,6 +205,70 @@
 .gc-box:not(.marker) .gc-offbadge {
   right: 28px;
 }
+/* The customization note's icon, left of the kind icon; the title, the line under it and the Off badge make room. */
+.gc-note {
+  position: absolute;
+  top: 5px;
+  right: 26px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--warn-text);
+  cursor: help;
+}
+.gc-note:hover,
+.gc-note[aria-expanded="true"] {
+  background: var(--warn-bg);
+}
+.gc-box.noted:not(.marker) .gc-title,
+.gc-box.noted:not(.marker) .gc-sub {
+  padding-right: 38px;
+}
+.gc-box.noted:not(.marker).off .gc-title {
+  padding-right: 78px;
+}
+.gc-box.noted:not(.marker) .gc-offbadge {
+  right: 48px;
+}
+/* The note itself, over everything (a popover), placed beside its icon by note-place.ts. */
+.gc-notebox {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: min(300px, calc(100vh - 16px));
+  overflow: auto;
+  padding: 8px 12px 10px;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--warn-text);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  font-size: 12.5px;
+  line-height: 1.45;
+  cursor: auto;
+  user-select: text;
+}
+.gc-notebox p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.up-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--warn-text);
+  background: var(--warn-bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .gc-port.builtin {
   color: var(--dim);
   font-size: 10.5px;

@@ -30,6 +30,15 @@ export const BugIcon = (p: P) => (
   </Svg>
 );
 
+/** A customization note on a step: a sheet with a folded corner and lines of writing. */
+export const NoteIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 4h16v10.5L14.5 20H4z" />
+    <path d="M20 14.5h-5.5V20" />
+    <path d="M8 8.5h8M8 12h5" />
+  </Svg>
+);
+
 export const HomeIcon = (p: P) => (
   <Svg {...p}>
     <path d="M3.5 11 12 4l8.5 7" />

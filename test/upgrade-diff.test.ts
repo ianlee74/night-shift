@@ -58,7 +58,7 @@ describe("upgrade diff, lines and descriptions", () => {
   it("a line that only names its output isn't a change, and nor is a new description", () => {
     const before = base();
     const after = base();
-    after.steps = after.steps.map((s) => ({ ...s, description: "Written by AI." }));
+    after.steps = after.steps.map((s) => ({ ...s, description: "Written by AI.", customizationNote: "Ours." }));
     after.edges = [
       { from: "watch", to: "sum" },
       { from: "sum", output: "done", to: "old" },
