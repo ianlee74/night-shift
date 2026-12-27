@@ -8,6 +8,7 @@ import { call, cls, copy, useAction, useCall } from "../../lib";
 import { ConnectorIcon } from "./ConnectorIcon";
 import { AdoWorkItemTypes, Secrets, ChannelOffers, Split, useModules, type ModuleType } from "./shared";
 import { SlackWizard } from "./SlackWizard";
+import { UsedByPipelines } from "./UsedByPipelines";
 import { ConnectorWizard } from "./wizard/ConnectorWizard";
 import { fieldLabel, stepCount } from "./wizard/steps";
 import "./wizard/wizard.css";
@@ -273,6 +274,10 @@ function ConnectorEditor({
           <StatusText text={test.done} stay className={test.done?.startsWith("Works") ? "ok-text" : "bad"} testId="connector-test-result" />
         </div>
         <Err error={test.error} />
+      </section>
+
+      <section className="card">
+        <UsedByPipelines connector={c.id} />
       </section>
 
       {program.data && !program.data.approved && (

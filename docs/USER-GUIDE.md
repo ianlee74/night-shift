@@ -2986,7 +2986,9 @@ Settings → **Connectors** lists them; **Add** opens a gallery of guided setups
 Night Shift connect?"). Each setup is saved as you go and ends with **Test** (a real check) and,
 for connectors that can send, a test message. A connector's page has **Run setup again**,
 **Test**, **Remove…** and **All settings** (every setting, its secrets and **Show tools**: each
-tool and whether it reads or writes).
+tool and whether it reads or writes). **Used by** lists the pipelines, in every project, that use
+the connector in a trigger, a step, a step's AI tools or a step's repo, each with its project; click
+one to open it. Stopped pipelines are listed too.
 
 | Type | What it does |
 |---|---|
@@ -3555,7 +3557,8 @@ tiles; pick a tile to change it in the panel beside them:
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
   use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
   limited. A code connection's (GitHub, Azure DevOps) tile says how many repos the project has from it ("no repos yet:
-  pick them" when none). Pick it to choose **Repos in <project>**: tick the repos its pipelines may
+  pick them" when none). Pick any connection to see **Used by**: this project's pipelines that use it
+  now; click one to open it. For a code connection, also choose **Repos in <project>**: tick the repos its pipelines may
   use from the list of repos the account can reach (**Filter, or type any owner/name**; a typed
   `owner/name` that isn't listed gets **+ Add owner/name**). Ticked repos appear under **Code**,
   with **Open PR** access, where you set their access, checkout and base branch. Unticking the last
