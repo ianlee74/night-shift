@@ -225,7 +225,7 @@ export interface ConnectorImpl {
   intake?: {
     poll(query: unknown, cursor: string | null): Promise<PollResult>;
     /**
-     * New work reaches the intake the moment it happens right now (Slack's Socket Mode is
+     * New work reaches the intake the moment it happens right now (Slack's Socket Mode or a Discord bot's Gateway is
      * connected, a folder is being watched), and it calls `changed`. The app then doesn't show its
      * triggers' check interval or countdown. Polls still run at the interval as a catch-up.
      */

@@ -81,18 +81,22 @@ export interface SlackState {
   posts: { channel: string; text: string }[];
   /** What read_channel returns. */
   history: { ts: string; text: string }[];
+  /** Emoji added to and taken off messages, in order. */
+  reactions?: { ref: string; emoji: string; remove: boolean }[];
 }
 export const newSlackState = (): SlackState => ({ items: [], replies: [], posts: [], history: [] });
 
-/** A Slack connection type: intake, replies, and the read_channel and post_message tools. */
+/** A Slack connection type: intake, replies, reactions, and the read_channel and post_message tools. */
 export function fakeSlack(state: () => SlackState) {
   return defineConnector({
     kind: "connector",
     type: "slack",
     title: "Fake Slack",
     replyable: true,
+    reactable: true,
     intakeQuery: (z) => z.object({ channels: z.array(z.string()).default([]) }),
     create: () => ({
+      react: async (origin: { ref: string }, emoji: string, o?: { remove?: boolean }) => void (state().reactions ??= []).push({ ref: origin.ref, emoji, remove: !!o?.remove }),
       tools: () => [
         { name: "read_channel", access: "read", description: "Recent messages.", input: (z) => z.object({ channel: z.string(), limit: z.number().default(30) }) },
         { name: "post_message", access: "write", description: "Posts a message.", input: (z) => z.object({ channel: z.string(), text: z.string() }) },

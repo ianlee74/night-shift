@@ -39,7 +39,7 @@ export interface Sample {
 
 const KINDS = ["connection", "channel", "repo", "checkout", "folder", "text"] as const;
 const ACCESS = ["read", "branch", "push", "pr", "merge"];
-const TYPE_NAME: Record<string, string> = { slack: "Slack", github: "GitHub", freshdesk: "Freshdesk", "azure-devops": "Azure DevOps", email: "Email" };
+const TYPE_NAME: Record<string, string> = { slack: "Slack", github: "GitHub", freshdesk: "Freshdesk", "azure-devops": "Azure DevOps", email: "Email", discord: "Discord" };
 
 const fail = (id: string, m: string): never => {
   throw new Error(`samples/${id}.yaml: ${m}`);
@@ -82,7 +82,7 @@ export function parseSample(id: string, yaml: string): Sample {
     text(id, i.label, `${at}: label`);
     text(id, i.help, `${at}: help`);
     if (i.kind === "connection" && !(i.codeHost || i.types?.length)) fail(id, `${at}: a connection input needs types or codeHost`);
-    if (i.kind === "channel" && !i.connection) fail(id, `${at}: a channel input names its Slack connection input`);
+    if (i.kind === "channel" && !i.connection) fail(id, `${at}: a channel input names its Slack or Discord connection input`);
     if (i.kind === "repo" && (!i.connection || !ACCESS.includes(i.access ?? ""))) fail(id, `${at}: a repo input needs connection and access (${ACCESS.join(", ")})`);
     if (i.kind === "checkout" && !i.repo) fail(id, `${at}: a checkout input names its repo input`);
     inputs.push(i);
@@ -240,7 +240,8 @@ export function exportable<T extends { origin?: Origin }>(p: T): T {
   return { ...p, origin: { ...p.origin, answers } };
 }
 
-const CHANNEL =/^(#[^\s#]+|[CGD][A-Z0-9]{6,})$/;
+/** `#name`, a Slack channel id or a Discord one. */
+const CHANNEL = /^(#[^\s#]+|[CGD][A-Z0-9]{6,}|\d{15,21})$/;
 const REPO = /^[^/\\\s]+\/[^/\\\s]+$/;
 
 /** What's wrong with each answer, by input id. Only checks the shape; whether a folder exists is the host's to check. */
@@ -254,7 +255,7 @@ export function checkAnswers(sample: Sample, answers: Record<string, unknown>): 
       continue;
     }
     if ((i.kind === "folder" || i.kind === "checkout") && !path.isAbsolute(given)) errors[i.id] = "Write the full path, e.g. C:\\Users\\you\\Documents\\Inbox.";
-    else if (i.kind === "channel" && !CHANNEL.test(given)) errors[i.id] = "Write it as #name, or a channel id like C0123ABCD.";
+    else if (i.kind === "channel" && !CHANNEL.test(given)) errors[i.id] = "Write it as #name, or a channel id.";
     else if (i.kind === "repo" && !REPO.test(given)) errors[i.id] = "Write it as owner/name.";
   }
   return errors;

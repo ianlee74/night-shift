@@ -17,7 +17,7 @@ export interface RequirementSection {
   note?: string;
 }
 
-const TYPE_NAME: Record<string, string> = { slack: "Slack", github: "GitHub", freshdesk: "Freshdesk", "azure-devops": "Azure DevOps", email: "Email" };
+const TYPE_NAME: Record<string, string> = { slack: "Slack", github: "GitHub", freshdesk: "Freshdesk", "azure-devops": "Azure DevOps", email: "Email", discord: "Discord" };
 
 const ACCESS_WORDS: Record<SampleAccess, string> = {
   read: "read access",
@@ -43,7 +43,7 @@ export function requirementSections(sample: Pick<SampleInfo, "inputs" | "codeHos
     .filter((i) => i.kind === "repo" || i.kind === "checkout" || i.kind === "folder" || i.kind === "channel")
     .map((i) => {
       if (i.kind === "repo") return { name: labelOf(i), text: `${i.help} The connection's account needs ${ACCESS_WORDS[i.access ?? "read"]} on it.` };
-      if (i.kind === "channel") return { name: labelOf(i), text: `${i.help} Its bot must be a member of the channel.` };
+      if (i.kind === "channel") return { name: labelOf(i), text: `${i.help} Its bot must be ${inputs.find((c) => c.id === i.connection)?.types?.includes("discord") ? "able to read" : "a member of"} the channel.` };
       return { name: labelOf(i), text: i.help };
     });
   if (where.length) out.push({ heading: "Where it works", items: where });

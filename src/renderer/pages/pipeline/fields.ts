@@ -49,6 +49,7 @@ export function writesOfStep(s: Step): string[] {
   }
   if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base", "changed_repos"]) out.add(f);
   if (s.kind === "action" && s.function === "open-prs") for (const f of ["prs", "pr", "pr_url", "pr_count", "pr_list"]) out.add(f);
+  if (s.kind === "action" && s.function === "work-status") out.add("work_status");
   if (s.kind === "ask" && s.questions) out.add("answers");
   return [...out];
 }

@@ -1161,7 +1161,7 @@ describe("kept from the stage engine", () => {
   };
 
   it("runs the functions that are safe to repeat again, and asks about the others", async () => {
-    for (const fn of ["open-prs", "mark-blocked", "react-to-source", "project-log", "cancel-items-for-ref"]) {
+    for (const fn of ["open-prs", "mark-blocked", "react-to-source", "project-log", "cancel-items-for-ref", "work-status"]) {
       const { t, id } = await cutOff({ kind: "action", function: fn });
       expect(t.s.listNeeds({ open: true, workId: id }), fn).toHaveLength(0);
       expect(t.e.runs.branches(id)[0]!.status, fn).toBe("ready");

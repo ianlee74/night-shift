@@ -168,6 +168,7 @@ step does when Night Shift stopped in the middle of it.
 | `mark-blocked` | yes | runs again | Only Night Shift's own record changes. |
 | `project-log` | no | runs again | A second entry would be written. After a restart, at worst one log entry repeats. |
 | `cancel-items-for-ref` | yes | runs again | Items that are already cancelled are left alone. |
+| `work-status` | yes | runs again | Only reads Night Shift's own records. |
 
 ## The audit
 

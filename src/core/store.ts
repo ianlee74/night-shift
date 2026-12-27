@@ -663,6 +663,14 @@ export class Store {
     return this.db.prepare(sql).all(...args, f.limit ?? 500) as unknown as WorkRow[];
   }
 
+  /** Items of these pipelines that ended since `since`, latest first (test items aside). */
+  endedSince(pipelines: string[], since: number): WorkRow[] {
+    if (!pipelines.length) return [];
+    return this.db
+      .prepare(`SELECT * FROM work WHERE pipeline IN (${pipelines.map(() => "?").join(",")}) AND test = 0 AND stage IN ('done','failed','cancelled') AND stage_since >= ? ORDER BY stage_since DESC, id DESC`)
+      .all(...pipelines, since) as unknown as WorkRow[];
+  }
+
   /** Fields to change with a stage move. */
   update(id: number, set: Partial<Omit<WorkRow, "id">>) {
     const keys = Object.keys(set);

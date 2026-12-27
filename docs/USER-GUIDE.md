@@ -118,7 +118,8 @@ live branch is at.
 - **Every write is an action step:** a reply, a comment, a new issue, a push, a pull request, a
   message. You can see each one on the canvas.
 - **Most samples put an Ask me before each action**, on every path. Folder organizer moves clear
-  matches automatically within its chosen folder and asks when the AI is uncertain (see
+  matches automatically within its chosen folder and asks when the AI is uncertain, and Status
+  chatbot replies to questions right away (see
   [Making a pipeline](#making-a-pipeline)).
 - A monitor's connection is read only too.
 
@@ -634,7 +635,7 @@ The starting points:
     connection yet." and offers **Set one up in Settings → Connectors**, which closes the wizard
     (nothing was made) and opens Connectors;
   - a channel: type a name like `#support` (or a channel id); the connection's channels are
-    suggested. Its bot must be a member of the channel;
+    suggested. A Slack bot must be a member of the channel; a Discord bot must be able to read it;
   - a repo: `owner/name` (Azure DevOps: `project/repo`), filled in when the project has only one
     repo on that connection. Otherwise it is suggested from the project's repos, or, when the project
     has no boundary, from what the connection's account can reach. A sample that asks for two repos
@@ -671,10 +672,10 @@ The starting points:
   after its sample. Adding the same sample again gives the second copy its own id (`stuck-prs-2`)
   and its own connections, so a second **Folder summarizer** watches its own folder.
 
-  Every sample except Folder organizer and the SDLC set puts an **Ask me** before each action that
+  Every sample except Folder organizer, Status chatbot and the SDLC set puts an **Ask me** before each action that
   writes outside Night Shift (a reply, a post, a ticket, a file, a push), on every path. Folder
   organizer moves clear matches automatically within its chosen folder and asks when the AI is
-  uncertain. The SDLC set works on its own, from a new issue to a merged pull request; you hold it
+  uncertain. Status chatbot only reads Night Shift's own work, and replies to whoever asked. The SDLC set works on its own, from a new issue to a merged pull request; you hold it
   with labels instead, and SDLC 5 Release announcements posts once you publish a release (see below).
   The samples:
   - `folder-summarizer` (**Folder summarizer**, Everyone): asks for **Folder to watch** and makes a
@@ -692,6 +693,17 @@ The starting points:
     support email into tickets). An AI Work step drafts a reply, reading the ticket's earlier
     conversation if it helps. An Ask me offers **send** (a public reply to the customer),
     **note** (a private note on the ticket) or **drop**.
+  - `status-chatbot` (**Status chatbot**, Everyone): asks for a **Discord bot connection** (a Discord
+    connection with a `botToken`) and the **Discord channel to answer in**, picked from a list or typed. Each
+    message there that @mentions the bot, such as `@NightShift what are you working on?`, gets a reply
+    about what this project's pipelines have done, are doing or have queued. A Decide step sends
+    anything that isn't about that work to a fixed "I can only answer questions about…" reply. For
+    the rest, **Look up Night Shift's work** gathers the facts and an AI Work step with no tools or
+    connections answers from them alone. The message carries 👀 from when it's picked up until the reply is
+    posted. It can't start, change or cancel anything. Replies aren't
+    held for your OK, so everyone who can read the channel sees titles and links from the project. To
+    use Slack too, or instead, add a Slack trigger with **When the bot is mentioned** on and draw its line to
+    the first step. Its **Documentation** has the setup, step by step.
   - `request-routing` (**Request routing**, Operations): asks for a **Slack connection**, the
     **Channel requests come in on**, and a channel each for **billing**, **technical** and **sales**.
     An AI Work step sums the request up in a sentence and a Decide step (an **AI Decision Maker**)
@@ -1358,6 +1370,10 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   thread with replies also has `conversation`: its messages so far, oldest first (the latest 50),
   each `{ts, from, bot, text}`, where `from` is the member ID or `bot` for Night Shift's own
   messages. AI steps see it, so a follow-up is answered knowing what was already asked and said.
+- **From a Discord trigger:** `title` is the message's first line and `body` its text, without the
+  bot's own mention. `data` holds `channel`, `messageId`, `user` (the ID of who wrote it) and
+  `userName`. When it answers one of the bot's messages, `conversation` holds that message and this
+  one, in the same shape as Slack's.
 - **Written by steps:** each AI step declares the fields it writes (**Fields it writes**,
   `writes`) with a type: `text`, `number`, `boolean`, `url`, `list`, `object`, `any`, `questions`, or a list of
   choices (`{enum: [low, medium, high, critical]}`). The AI answers in exactly that shape. A
@@ -1366,7 +1382,7 @@ Every item carries fields. Prompts, questions, rules and action inputs read them
   AI Work step without `writes` puts its answer in `result`. Actions and schedule triggers keep fields
   from their result with `save` (**Save from the result**: field name → where in the result).
   An AI Work agent also writes `result`, `session` and `workspace`; in a git worktree it writes
-  `branch`, `base`, `repo`, `head`, `worktree` and `changed_repos` too; `git-push` writes `branch`, `head`, `repo`, `base` and `changed_repos`.
+  `branch`, `base`, `repo`, `head`, `worktree` and `changed_repos` too; `git-push` writes `branch`, `head`, `repo`, `base` and `changed_repos`, and `work-status` writes `work_status`.
 - **Templates:** `{{field}}` and `{{field.sub}}` fill in a field, e.g. `{{title}}`, `{{data.repo}}`;
   spaces inside are fine (`{{ title }}`). A field that doesn't exist becomes empty text. A value
   that is only `{{field}}` keeps the field's type (a number stays a number, a list stays a list).
@@ -1434,7 +1450,7 @@ its **Id** when it's empty) and **Id** come first in its inspector, as on every 
 source allows.
 
 Some connections hear about new work the moment it happens: Slack while **Live updates** (Socket
-Mode) is connected, and a folder with **Watch for changes** on while its watch is running. For a
+Mode) is connected, a Discord bot while its **Live updates** are, and a folder with **Watch for changes** on while its watch is running. For a
 saved trigger on one of those, the inspector leaves out **Check every** and the canvas shows no
 countdown, since new work is taken in within seconds. Night Shift still makes a quiet catch-up
 check at the saved interval (5 minutes unless set otherwise, e.g. in the pipeline file), in case
@@ -1461,9 +1477,10 @@ trigger.
 | `azure-devops` | `search`: the same search language as `github` (see [Code hosts](#code-hosts-github-and-azure-devops)), such as `label:bug wit:Bug -label:wontfix`, turned into a WIQL query for work items and filters for pull requests. Open work items unless it says otherwise (`is:pr`, `is:closed`, `is:merged`, `state:any`, `type:any`). With no `repo:` (`project/repo`) it looks in the Azure DevOps projects of the pipeline's project's repos. Optional `wiql`: a WIQL condition added to the work item search, such as `[Microsoft.VSTS.Common.Priority] <= 2`. Oldest first, at most 300 work items a project. Items carry what GitHub's do, plus `type` and `status`. | ignore |
 | `freshdesk` | `filter` (a built-in view, e.g. `new_and_my_open`) or `search` (e.g. `status:2 AND tag:'billing'`). | append |
 | `slack` | `channels` (**Channels** lists the channels the connection's bot can see: **Add** opens the list, the bot's own channels come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A channel marked "(invite the bot to read it)" needs `/invite @<app name>` in Slack before the trigger can read it. A private channel is listed only once the bot is in it, or when the connection has a user token with `groups:read` (see [Connectors](#connectors)). If the channels can't be listed, the inspector says why), `mentions` (only @mentions of the bot), `notMentioned` (only messages that don't @mention it), `reaction` (an emoji that starts work), `dms`, `allowedUsers`. One work item per thread. A thread the bot has already answered never starts work (see below). | append |
+| `discord` | `channels` (**Channels** lists the text channels the bot can see in its servers: **Add** opens the list, the ones the bot can read come first and typing narrows it. A pick is saved by the channel's id with its name shown under the box; a typed name still works. A private channel is listed only once the bot is added to it (see [Discord bot](#discord-bot)). A channel marked "(the bot can't read it)" needs the bot given **Read Message History** in that channel's permissions in Discord. With several servers, each channel says which it's in. If the channels can't be listed, the inspector says why), `allowedUsers` (**Only these people**, by Discord user ID; empty: anyone who can write there). Needs a connection with a `botToken`. One work item per message that @mentions the bot or its own role, or answers it with the ping left on. The bot's own messages, other bots' and webhooks' never start work, nor does an edit. A message the bot has already replied to never starts work. With **Live updates** on (the default) a message is taken in within seconds; otherwise at the next check. | ignore |
 | `script` | `args`: extra arguments for this pipeline, so one script can feed several pipelines. | ignore |
 
-`mcp`, `web-search`, `webhook`, `discord` and `email` can't be triggers; steps use them.
+`mcp`, `web-search`, `webhook` and `email` can't be triggers; steps use them.
 
 **The search designer.** A GitHub or Azure DevOps trigger's **Take in** is a sentence, such as *open issues
 in the project's repos, labelled needs-triage, with no one assigned*. Click an underlined part to
@@ -1878,17 +1895,18 @@ An action is the only kind of step that writes. **Does**:
   use a field from the item or an earlier step). **Save from the result** keeps values from what the tool returned, e.g. `{pr: ref,
   pr_url: url}` after `create_pr`.
 - **Reply to source** (`function: reply-to-source`): answers wherever the item came from, with
-  **Reply text**: in the Slack thread, as a comment on the GitHub issue, or on the Freshdesk ticket.
+  **Reply text**: in the Slack thread, as a reply to the Discord message, as a comment on the GitHub issue, or on the Freshdesk ticket.
   One pipeline fed by several triggers can reply without checking the source first. It's allowed
   only when every trigger that can reach it can be replied to (not after a schedule or an AI trigger).
 - **React to source** (`function: react-to-source`): puts an emoji reaction on the message that
-  asked (not after a schedule or an AI trigger): in Slack, the message the item was taken in for (the thread's first message, or a later
+  asked (not after a schedule or an AI trigger): in Discord, the message the item is; in Slack, the message the item was taken in for (the thread's first message, or a later
   @mention that started a new item). The bot's own reactions never start work, even with a
-  trigger's **When this emoji is added** set to the same emoji. **Emoji** is the Slack name without colons, e.g. `eyes` or `white_check_mark` (templates fill in fields).
+  trigger's **When this emoji is added** set to the same emoji. **Emoji** is its name without colons, e.g. `eyes` or `white_check_mark` (templates fill in fields).
+  Discord takes the common names, the emoji itself (`👀`), and a server's own emoji as `name:ID`; the bot needs **Add Reactions** there.
   Tick **Take it away instead** (`remove: true`) to remove the bot's reaction with that emoji,
   e.g. take `eyes` away once the work is done. In the file: `input: {emoji: eyes}` or
   `input: {emoji: eyes, remove: true}`. Adding an emoji that's already there, or taking away one
-  that isn't, is fine. It's allowed only when every trigger that can reach it is a Slack trigger.
+  that isn't, is fine. It's allowed only when every trigger that can reach it is a Slack or Discord trigger.
 - **Push the AI work branch** (`function: git-push`): see
   [Git workspaces](#git-workspaces-and-git-push).
 - **Mark blocked** (`function: mark-blocked`): for an item a GitHub or Azure DevOps trigger took. It
@@ -1932,13 +1950,27 @@ An action is the only kind of step that writes. **Does**:
   steps after it can't be undone by them, then writes `cancelled` (the item ids) and leaves by
   `done`. Use it to start an issue over: a trigger on a "reset" label, then this
   step, then actions that delete the shared branch, close its pull request and take the labels off.
+- **Look up Night Shift's work** (`function: work-status`): reads what the pipeline's own project has
+  done, is doing and has queued, and writes it to `work_status`, for a step that answers questions
+  or writes a report. It changes nothing. **About (optional)** (`about`, usually `{{body}}`) is the
+  question to look things up for: items it names by reference (`#12`, `owner/repo#12`), by work item
+  id or by words in their title come first, with their latest steps, however old they are.
+  **Finished in the last (days)** (`days`, default 14) says how far back ended items go.
+  `work_status` holds `counts`, `asked_about`, `being_worked_on`, `queued`, `in_progress_waiting`,
+  `waiting_for_the_owner`, `recently_ended` (at most 30) and `pipelines`, each with its state and, in
+  `not_taken_in_yet`, what its triggers found but left at the source because it is at its **Most items at once**.
+  Each item has its title, link, state, pipeline, step, times, why it failed or waits, and what it
+  made (pull requests, issues). Never in it: other projects, test items, the text of items, AI output,
+  the questions asked of you, costs, and the items of any pipeline that has this step itself (a
+  status bot's own questions). Fields read as JSON in a prompt: `{{work_status}}`, or a part such as
+  `{{work_status.counts}}`.
 - A function from an installed module.
 
 An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rules** can pick another output from its result (for example
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
-a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Freshdesk note removed, a pushed
+a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Discord reply deleted or reaction removed, a Freshdesk note removed, a pushed
 branch deleted, a folder write restored). A file someone has changed since is left as it is, and so is a
 branch that got newer commits than the item's own; the timeline says so. That includes a change whose answer never came back, or that
 Night Shift was stopped in the middle of: an edit, an assignment, a pull request, a pushed branch.
@@ -2714,6 +2746,9 @@ a text AI Work step that drafts an answer (with **Connections it may read** on a
 connector) → **Reply to source** with `{{result}}`; for `other`, Reply to source with a fixed "Sorry"
 text.
 
+For questions about Night Shift's own work, use the **Status chatbot** sample: the same shape, with
+**Look up Night Shift's work** in place of the knowledge base.
+
 #### One pipeline for @mentions, another for everything else
 
 Give both pipelines a Slack trigger on the same connector and **Channels**. In the first, turn on
@@ -2941,7 +2976,7 @@ tool and whether it reads or writes).
 | `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. With Brave or Tavily, pages on this PC or a private network are never read, also when a public name or a redirect leads there. |
 | `script` | Runs your program on each check and takes in the items it prints. No AI. |
 | `webhook` | Posts messages to Teams, Slack, Discord or any incoming webhook. An address on this PC or your network needs **Allow a local address**. |
-| `discord` | Posts to a Discord channel through its webhook (mentions off). |
+| `discord` | Two halves, either of which works alone. With a webhook `url`: posts notices to that webhook's channel (`send`, mentions off). With a `botToken`: messages that @mention the bot start work, and it can be replied to and get an emoji reaction (see [Discord bot](#discord-bot)). |
 | `email` | Sends email by SMTP (Gmail with an app password, Outlook, any server) to fixed recipients. |
 
 **Mentions in Slack messages.** Text a pipeline posts often repeats what a stranger wrote. **Mentions
@@ -2971,6 +3006,40 @@ in are then listed too, marked "(invite the bot to read it)". You can always typ
 (e.g. `C0123ABCD`) instead. A trigger can only read a channel the bot is in.
 
 Folder modules (Settings → **Modules**) can add more connector types.
+
+#### Discord bot
+
+A Discord connection with a bot can be a trigger, and its items can be answered with **Reply to
+source** and get an emoji with **React to source**. To set one up:
+
+1. At `discord.com/developers/applications`, press **New Application** and name it what people should
+   mention, such as `NightShift`. On its **Bot** page check that **Username** is that name
+   too, because it can differ from the application's, then press **Reset Token**, and save the token as the
+   connection's `botToken`. It needs none of the Privileged Gateway Intents, because Discord always
+   gives a bot the messages that mention it.
+2. Under **OAuth2 → URL Generator** tick `bot`, then **View Channels**, **Send Messages**, **Read
+   Message History** and **Add Reactions** (only for reactions), and open the URL it makes to add the bot to your server. A private
+   channel also needs the bot added to it, or Discord doesn't show it to the bot at all: **Edit
+   Channel → Permissions → Add members or roles**, choose the bot, and allow those same four.
+3. Press **Test**: it says which bot it's signed in as and how many servers it's in.
+
+A reply answers the message that asked and pings only the person who wrote it; other mentions in it
+are switched off, and links get no preview. Discord takes 2,000 characters a message, so a longer reply is cut.
+**Look back (hours)** (`lookbackHours`, default 24) is how far back the watched channels are read for
+mentions without a reply, so what was asked while Night Shift was closed is still answered.
+**Live updates** (`live`, default on) keeps a connection open to Discord once a pipeline watches a channel, so
+Night Shift hears about a mention the moment it's posted instead of at the trigger's next check. The bot then
+shows as online. It needs nothing more turned on at Discord. The channels are still checked at the trigger's
+interval, so nothing is lost when the connection drops: Night Shift connects again by itself, and **Test** says
+when live updates aren't working and why. (A webhook can't do this: Night Shift posts through it, but Discord
+sends nothing back.)
+**Connect through** (`baseUrl`) is for testing or a proxy. In Discord, pick the bot from the list
+shown when you type `@`: the entry with its picture, under **Members**. The bot's own role, which Discord
+makes with the bot and names after the application, is often in that list too. Discord sends a role mention
+without its text, so the message is skipped and the log says so. To have the role answered as well, turn on
+**Message Content Intent** on the bot's **Bot** page. Any other role does nothing. If the list offers only
+the role, the server still has an old name for the bot: right-click the bot in the member list, choose
+**Change Nickname**, and type the name people should use.
 
 ### Connections that start a program
 

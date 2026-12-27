@@ -2367,6 +2367,15 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         return (await e.gateway.instance(id)).call("list_channels", {});
       },
     },
+    "discord.channels": {
+      access: "read",
+      summary: "The text channels a Discord connector's bot can see, for picking one by name: id, name, server, and whether the bot can read its messages.",
+      run: async (a: { id: string }) => {
+        const id = resolve("connector", a.id);
+        if (s.getConfig("connector", id)?.type !== "discord") throw bad(`${a.id} isn't a Discord connector.`);
+        return (await e.gateway.instance(id)).call("list_channels", {});
+      },
+    },
     "azure-devops.work-item-types": {
       access: "read",
       summary: "The work item types of an Azure DevOps connector's organization (the projects of its repos), for the New work item type dropdown: name, description, projects, inAll.",

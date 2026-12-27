@@ -40,6 +40,7 @@ export const BUILT_IN_FUNCTIONS = {
   "mark-blocked": { kind: "action", title: "Mark blocked", outputs: ["blocked", "not blocked"] },
   "project-log": { kind: "action", title: "Write to the project log", outputs: ["done"] },
   "cancel-items-for-ref": { kind: "action", title: "Cancel other items for this reference", outputs: ["done"] },
+  "work-status": { kind: "action", title: "Look up Night Shift's work", outputs: ["done"] },
 } as const;
 
 /** The levels of a project log entry. */
@@ -163,6 +164,7 @@ export function writesOf(s: Step): string[] {
   if (s.kind === "ask" && s.questions) out.add("answers");
   if (s.kind === "action" && s.function === "git-push") for (const f of ["branch", "head", "repo", "base", "changed_repos"]) out.add(f);
   if (s.kind === "action" && s.function === "open-prs") for (const f of ["prs", "pr", "pr_url", "pr_count", "pr_list"]) out.add(f);
+  if (s.kind === "action" && s.function === "work-status") out.add("work_status");
   return [...out];
 }
 
@@ -486,7 +488,7 @@ export function checkPipeline(raw: PipelineConfig, ctx: CheckContext): Problem[]
     for (const id of reach(p, start, (s) => s.kind === "ask")) {
       const s = steps.get(id);
       if (!s) continue;
-      const what = s.kind === "build" && s.mode === "agent" && s.workspace?.type === "git" ? "this agent, which edits files," : s.kind === "action" && s.function !== "project-log" ? "this action, which writes," : null;
+      const what = s.kind === "build" && s.mode === "agent" && s.workspace?.type === "git" ? "this agent, which edits files," : s.kind === "action" && s.function !== "project-log" && s.function !== "work-status" ? "this action, which writes," : null;
       if (what) warn(`Items from "${t.name ?? t.id}" can come from people who can't write to ${where}, and reach ${what} without an Ask me. Add an Ask me before it, or set the trigger to Skip them or Ask me first.`, s.id);
     }
   }
