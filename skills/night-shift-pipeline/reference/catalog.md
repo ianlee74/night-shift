@@ -64,6 +64,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `id` (Id; text; required): (no description)
 - `name` (Name; text): (no description)
 - `description` (Description; text (can be long)): What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas.
+- `customizationNote` (Customization note; text): The owner's note on how this was customized from the original sample, to double-check at an upgrade. Shown by an icon on the canvas and in the upgrade review; it changes nothing that runs. Don't write one on a new step or trigger unless asked; keep one that is there as it is.
 - `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule), `"ai"` (ai); required): (no description)
 - `connector` (Connector; text): (no description)
 - `prompt` (Prompt; text (can be long)): AI triggers: what to make each time. {{date}}, {{day}} and {{time}} fill in when it runs.
@@ -101,6 +102,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `name` (Name; text; required): The name on the canvas.
 - `kind` (Kind; one of `"decision"` (decision), `"build"` (build), `"action"` (action), `"monitor"` (monitor), `"ask"` (ask), `"join"` (join), `"wait"` (wait); required): (no description)
 - `description` (Description; text (can be long)): What the step does, in a sentence; shown when you hover over it on the canvas. Left out: AI writes one after the save.
+- `customizationNote` (Customization note; text): The owner's note on how this was customized from the original sample, to double-check at an upgrade. Shown by an icon on the canvas and in the upgrade review; it changes nothing that runs. Don't write one on a new step or trigger unless asked; keep one that is there as it is.
 - `method` (Method; one of `"ai"` (ai), `"decider"` (decider), `"rule"` (rule), `"code"` (code)): Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code.
 - `prompt` (Prompt; text (can be long)): (no description)
 - `rules` (Rules; list of objects; default `[]`): (no description)

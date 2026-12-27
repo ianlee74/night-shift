@@ -72,7 +72,7 @@ try {
     triggers: [{ id: "inbox", name: "New notes", kind: "connector", connector: "docs", query: {}, intervalSec: 5, x: 0, y: 80 }],
     steps: [
       { id: "kind", name: "Notes?", kind: "decision", method: "ai", prompt: "A file arrived:\n{{body}}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
-      { id: "write", name: "Write the document", kind: "action", connector: "docs", tool: "write", input: { path: "out/notes.md", content: "{{doc}}" }, x: 480, y: 0 },
+      { id: "write", name: "Write the document", kind: "action", connector: "docs", tool: "write", input: { path: "out/notes.md", content: "{{doc}}" }, customizationNote: "We keep these in out/.", x: 480, y: 0 },
       { id: "ask", name: "What is this?", kind: "ask", question: "{{title}} isn't notes. Keep it?", outputs: ["keep", "drop"], x: 480, y: 160 },
     ],
     edges: [
@@ -212,6 +212,18 @@ try {
       assert.equal(await icon.innerText(), glyph);
       assert.equal(await icon.getAttribute("title"), kind);
     }
+    // A customization note opens from its icon and stays while the pointer is on it; leaving closes it.
+    assert.equal(await page.locator(".gc-note").count(), 1, "only the step with a note has the icon");
+    const note = page.getByTestId("note-box-write");
+    for (const open of ["hover", "click"]) {
+      await page.getByTestId("note-write")[open]();
+      await note.getByText("We keep these in out/.").hover();
+      await page.waitForTimeout(400);
+      assert.ok(await note.isVisible(), `${open}: the note stays open under the pointer`);
+      await page.mouse.move(5, 5);
+      await note.waitFor({ state: "detached" });
+    }
+    console.log("customization note: ok");
     assert.equal(await page.getByTestId("canvas-state").innerText(), "● Running");
     await page.getByTestId("edge-kind:notes->write").waitFor({ state: "attached" });
     await page.waitForTimeout(300);

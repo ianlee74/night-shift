@@ -28,7 +28,7 @@ import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
 import { docsFor, fillSample, samplesNow, SAMPLE_GROUPS, updateFor, type Sample } from "../core/samples.js";
 import type { VersionSource } from "../core/runs.js";
-import { mergeUpgrade } from "../core/upgrade-merge.js";
+import { customizationsOf, mergeUpgrade } from "../core/upgrade-merge.js";
 import { sampleRequirements } from "../core/sample-requirements.js";
 import type { SampleCodeHostNeed } from "../shared/samples.js";
 
@@ -698,6 +698,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       if (!failed) throw err;
     }
     const problems = failed ? [] : e.check(config, newConnectors);
+    const after = new Set([...(config.triggers ?? []), ...(config.steps ?? [])].map((x) => x.id));
     const view = {
       id: cur.id,
       name: cur.name,
@@ -709,6 +710,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
       baseKnown: !!base,
       choices: merge.choices,
       notes: merge.notes,
+      customizations: customizationsOf(cur).map((x) => (after.has(x.id) ? x : { ...x, gone: true as const })),
       before: stringifyYaml(cur),
       after: stringifyYaml(config),
       answerErrors,
@@ -1722,7 +1724,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     "pipeline.upgrade": {
       access: "write",
       summary:
-        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, choices?: {pipelineId: {choiceId or all: mine|sample}}, dryRun?}. Each thing the owner changed since it was made from the sample is a choice to answer: keep it (mine) or take the sample's (sample). Each keeps its id, name, project and running state, takes what changed in the sample, and is marked not reviewed; a running one is paused until pipeline.mark-reviewed resumes it (paused: true; one already paused by its owner stays paused and isn't resumed); a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (there are choices), baseKnown (false: not known what the owner changed, so every difference is a choice), choices ({id, title, boxes, sampleChanged, was, mine, sample, pick?}; one without a pick is drawn as kept), notes (what can't be kept), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors, or a choice not made, nothing is saved.",
+        "Upgrades pipelines to the latest version of the sample they were made from: {ids: [...], answers?: {pipelineId: {question: answer}}, choices?: {pipelineId: {choiceId or all: mine|sample}}, dryRun?}. Each thing the owner changed since it was made from the sample is a choice to answer: keep it (mine) or take the sample's (sample). Each keeps its id, name, project and running state, takes what changed in the sample, and is marked not reviewed; a running one is paused until pipeline.mark-reviewed resumes it (paused: true; one already paused by its owner stays paused and isn't resumed); a build 'Upgraded' is saved, so Versions… can roll it back. All are saved or none. A dry run returns, per pipeline, {id, name, sample, title, from, to, edited (there are choices), baseKnown (false: not known what the owner changed, so every difference is a choice), choices ({id, title, boxes, sampleChanged, was, mine, sample, pick?}; one without a pick is drawn as kept), notes (what can't be kept), customizations ({id, name, note, gone?}: the owner's customization notes, which stay unless their step is gone after the upgrade), before, after (YAML), answerErrors, inputs (the questions to answer), problems, newConnectors} and saves nothing. With answerErrors, or a choice not made, nothing is saved.",
       run: async (a: { ids?: string[]; id?: string; answers?: Record<string, Record<string, unknown>>; choices?: Record<string, Record<string, unknown>>; dryRun?: boolean }) => {
         const ids = [...new Set((a.ids ?? (a.id ? [a.id] : [])).map((x) => resolve("pipeline", x)))];
         if (!ids.length) throw bad("Which pipelines? Give their ids.");
@@ -1973,7 +1975,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
         const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
         const st = p.steps.find((x) => x.id === a.step);
         if (!st) throw bad(`${p.name} has no step "${a.step}".`);
-        const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, ...step } = st;
+        const { id: _i, x: _x, y: _y, preset: _p, disabled: _d, customizationNote: _n, ...step } = st;
         const v = validate("preset", { id: a.id, name: a.name ?? st.name, description: a.description ?? st.description, step }) as PresetConfig;
         s.putConfig("preset", v);
         // The step now follows the preset it was saved as.
@@ -2008,14 +2010,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "preset.update-step": {
       access: "write",
-      summary: "Updates a step from its preset (the step's own changes are replaced; its id and place stay).",
+      summary: "Updates a step from its preset (the step's own changes are replaced; its id, place and customization note stay).",
       run: async (a: { pipeline: string; step: string }) => {
         const p = s.getConfig("pipeline", resolve("pipeline", a.pipeline))!;
         const st = p.steps.find((x) => x.id === a.step);
         if (!st?.preset) throw bad(`"${a.step}" wasn't placed from a preset.`);
         const pr = s.getConfig("preset", st.preset.id);
         if (!pr) throw bad(`The preset "${st.preset.id}" is gone.`);
-        return putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...pr.step, id: st.id, x: st.x, y: st.y, disabled: st.disabled, preset: { id: pr.id, hash: stepHash(pr.step as Step) } } : x)) });
+        return putPipeline({ ...p, steps: p.steps.map((x) => (x.id === st.id ? { ...pr.step, id: st.id, x: st.x, y: st.y, disabled: st.disabled, customizationNote: st.customizationNote, preset: { id: pr.id, hash: stepHash(pr.step as Step) } } : x)) });
       },
     },
     "function.list": {

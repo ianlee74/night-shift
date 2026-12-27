@@ -3,12 +3,12 @@ import { Err, Field, Modal } from "../../components";
 import { call, useAction } from "../../lib";
 import { lineDiff } from "../../../shared/diff";
 import type { SampleInput } from "../../../shared/samples";
-import type { UpgradeChoice, UpgradePick } from "../../../shared/upgrade";
+import type { UpgradeChoice, UpgradeCustomization, UpgradePick } from "../../../shared/upgrade";
 import type { Problem } from "./types";
 import { arranged, Preview } from "./preview";
 import { diffPipelines, pipelineOf, type Mark } from "./upgrade-diff";
 import { trimDiff, upgradedText } from "./sample-update";
-import { UpgradeReview } from "./UpgradeReview";
+import { CustomizationText, UpgradeReview } from "./UpgradeReview";
 
 /** What pipeline.upgrade's dry run says about one pipeline. */
 export interface UpgradePlan {
@@ -25,6 +25,8 @@ export interface UpgradePlan {
   choices: UpgradeChoice[];
   /** What can't be kept, in words. */
   notes: string[];
+  /** The owner's customization notes; they stay while their steps do. */
+  customizations: UpgradeCustomization[];
   before: string;
   after: string;
   answerErrors: Record<string, string>;
@@ -147,6 +149,8 @@ export function UpgradeDialog({ ids, left, onClose, onDone, onNewInstead }: Prop
 
 function Plan({ p, extra, setAnswer, picks, onPick }: { p: UpgradePlan; extra: Record<string, string>; setAnswer(k: string, v: string): void; picks: Record<string, UpgradePick>; onPick(add: Record<string, UpgradePick>): void }) {
   const errors = p.problems.filter((x) => x.level === "error");
+  // A note on a step with a change to decide shows with that change; the rest are listed here (one whose step goes is in `notes`).
+  const otherNotes = p.customizations.filter((x) => !x.gone && !p.choices.some((c) => c.boxes.includes(x.id)));
   return (
     <div className="stack">
       <p className="small">
@@ -175,7 +179,16 @@ function Plan({ p, extra, setAnswer, picks, onPick }: { p: UpgradePlan; extra: R
           </ul>
         </section>
       )}
-      {p.choices.length > 0 && <UpgradeReview choices={p.choices} baseKnown={p.baseKnown} picks={picks} onPick={onPick} />}
+      {p.choices.length > 0 && <UpgradeReview choices={p.choices} customizations={p.customizations} baseKnown={p.baseKnown} picks={picks} onPick={onPick} />}
+      {otherNotes.length > 0 && (
+        <section className="stack" data-testid="upgrade-customizations">
+          <h3>Customization notes</h3>
+          <p className="small dim">You wrote these on steps with nothing to decide above. Check that they still hold in the new version. The notes stay on their steps.</p>
+          {otherNotes.map((x) => (
+            <CustomizationText key={x.id} c={x} />
+          ))}
+        </section>
+      )}
       {p.notes.length > 0 && (
         <ul className="np-warn" data-testid="upgrade-notes">
           {p.notes.map((x) => (

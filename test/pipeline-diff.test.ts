@@ -83,6 +83,7 @@ describe("diffSettings", () => {
   it("is ignored-only for a move, a description, a changed order and the sample record", () => {
     expect(diffSettings(cfg(), edit((c) => (c.steps[0].x = 999)))).toMatchObject({ status: "ignored-only", ignored: ["positions"] });
     expect(diffSettings(cfg(), edit((c) => (c.steps[0].description = "Sorts.")))).toMatchObject({ status: "ignored-only", ignored: ["descriptions"] });
+    expect(diffSettings(cfg(), edit((c) => (c.steps[0].customizationNote = "Ours.")))).toMatchObject({ status: "ignored-only", ignored: ["customization notes"] });
     expect(diffSettings(cfg(), edit((c) => (c.description = "All of it.")))).toMatchObject({ status: "ignored-only", ignored: ["descriptions"] });
     expect(diffSettings(cfg(), edit((c) => c.steps.reverse()))).toMatchObject({ status: "ignored-only", ignored: ["order"] });
     expect(diffSettings(cfg(), edit((c) => c.edges.reverse()))).toMatchObject({ status: "ignored-only", ignored: ["order"] });

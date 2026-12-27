@@ -4,6 +4,7 @@ const LABELS: Record<string, string> = {
   model: "model",
   outputs: "outputs",
   description: "description",
+  customizationNote: "customization note",
   name: "name",
   kind: "kind",
   connector: "connection",

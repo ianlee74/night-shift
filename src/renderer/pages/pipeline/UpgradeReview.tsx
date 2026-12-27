@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { lineDiff } from "../../../shared/diff";
-import type { UpgradeChoice, UpgradePick } from "../../../shared/upgrade";
+import type { UpgradeChoice, UpgradeCustomization, UpgradePick } from "../../../shared/upgrade";
 import { nextOpen, trimDiff } from "./sample-update";
 
 interface Props {
   choices: UpgradeChoice[];
+  /** The owner's customization notes, shown with the changes to their steps. */
+  customizations: UpgradeCustomization[];
   /** False: every difference is listed, since it isn't known which the owner made. */
   baseKnown: boolean;
   picks: Record<string, UpgradePick>;
@@ -12,7 +14,7 @@ interface Props {
 }
 
 /** Steps through what the owner changed since the sample: keep each, or take the sample's. */
-export function UpgradeReview({ choices, baseKnown, picks, onPick }: Props) {
+export function UpgradeReview({ choices, customizations, baseKnown, picks, onPick }: Props) {
   const [index, setIndex] = useState(0);
   const at = Math.min(index, choices.length - 1);
   const c = choices[at]!;
@@ -41,6 +43,11 @@ export function UpgradeReview({ choices, baseKnown, picks, onPick }: Props) {
           {at + 1}. {c.title}
         </h4>
         {baseKnown && c.sampleChanged && <p className="small warn-text">The new version changes this too.</p>}
+        {customizations
+          .filter((x) => c.boxes.includes(x.id))
+          .map((x) => (
+            <CustomizationText key={x.id} c={x} />
+          ))}
         <Values c={c} baseKnown={baseKnown} />
         <div className="row">
           <button className={picks[c.id] === "mine" ? "small primary" : "small"} aria-pressed={picks[c.id] === "mine"} onClick={() => pick("mine")} data-testid="upgrade-keep">
@@ -81,6 +88,15 @@ export function UpgradeReview({ choices, baseKnown, picks, onPick }: Props) {
         </>
       )}
     </section>
+  );
+}
+
+/** One of the owner's customization notes, said with the step it is on. */
+export function CustomizationText({ c }: { c: UpgradeCustomization }) {
+  return (
+    <p className="up-note small" data-testid={`upgrade-customization-${c.id}`}>
+      <strong>Customization note on {c.name}:</strong> {c.note}
+    </p>
   );
 }
 

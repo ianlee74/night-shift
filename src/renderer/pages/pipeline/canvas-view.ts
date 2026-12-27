@@ -65,7 +65,7 @@ export function boxTowards(boxes: { id: string; x: number; y: number; outs: stri
 export function boxName(b: Box, state: { problem?: boolean; counts?: Record<string, number> } = {}): string {
   const said: Record<string, string> = { running: "running", ready: "waiting", paused: "paused", needs_you: "need you", joined: "joined" };
   const n = Object.entries(state.counts ?? {}).filter(([k, v]) => v > 0 && said[k]);
-  return [b.title, b.marker ? b.sub : (b.kind ?? ""), b.disabled ? "turned off" : "", state.problem ? "has a problem" : "", ...n.map(([k, v]) => `${v} ${said[k]}`)].filter(Boolean).join(", ");
+  return [b.title, b.marker ? b.sub : (b.kind ?? ""), b.disabled ? "turned off" : "", state.problem ? "has a problem" : "", b.note ? "has a customization note" : "", ...n.map(([k, v]) => `${v} ${said[k]}`)].filter(Boolean).join(", ");
 }
 
 export interface OutlineRow {

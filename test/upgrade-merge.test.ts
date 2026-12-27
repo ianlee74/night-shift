@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PipelineConfig } from "../src/core/graph.js";
-import { mergeUpgrade } from "../src/core/upgrade-merge.js";
+import { customizationsOf, mergeUpgrade } from "../src/core/upgrade-merge.js";
 import { nextOpen } from "../src/renderer/pages/pipeline/sample-update.js";
 
 /** The three-way merge behind Upgrade: base (the sample as it was), the pipeline now, the new version. */
@@ -139,6 +139,54 @@ describe("mergeUpgrade", () => {
     // Who added or removed a step isn't known, so its title says only where it is.
     const steps = mergeUpgrade(undefined, make(insert("m", "b", "z")), make((p) => p.steps.push({ id: "s", name: "S", kind: "ask", outputs: ["ok"] })));
     expect(steps.choices.map((c) => c.title).sort()).toEqual(["Only in the new version: step S", "Only in the pipeline: step M"]);
+  });
+});
+
+describe("customization notes in an upgrade", () => {
+  const noted: Edit = (p) => ((p.triggers[0].customizationNote = "Our repo."), (p.steps[0].customizationNote = "Runs our linter too."));
+
+  it("a note alone isn't a choice, and stays on its trigger and step", () => {
+    const next = make((p) => (p.steps[0].prompt = "better"));
+    const r = mergeUpgrade(make(), make(noted), next);
+    expect(r.choices).toEqual([]);
+    expect(r.notes).toEqual([]);
+    expect(step(r.config, "a")).toMatchObject({ prompt: "better", customizationNote: "Runs our linter too." });
+    expect(r.config.triggers[0]!.customizationNote).toBe("Our repo.");
+    expect(next.steps[0]!.customizationNote).toBeUndefined();
+  });
+
+  it("stays whether the owner's change is undecided, kept or given up, and without the original sample", () => {
+    const cur = make((p) => (noted(p), (p.steps[0].prompt = "mine")));
+    const next = make((p) => (p.steps[0].prompt = "theirs"));
+    for (const base of [make(), undefined])
+      for (const picks of [{}, { all: "mine" }, { all: "sample" }]) {
+        const r = mergeUpgrade(base, cur, next, picks);
+        expect(r.choices.map((c) => c.id)).toEqual(["step:a:prompt"]);
+        expect(step(r.config, "a").customizationNote).toBe("Runs our linter too.");
+      }
+  });
+
+  it("the owner's note wins over one in the sample, and one they cleared stays cleared", () => {
+    const next = make((p) => ((p.steps[0].customizationNote = "sample's"), (p.steps[1].customizationNote = "sample's")));
+    const r = mergeUpgrade(make(), make(noted), next);
+    expect(step(r.config, "a").customizationNote).toBe("Runs our linter too.");
+    expect(step(r.config, "b")).not.toHaveProperty("customizationNote");
+  });
+
+  it("says the note of a step that is gone after the upgrade", () => {
+    const cur = make((p) => (p.steps[1].customizationNote = "Tuned for us."));
+    const next = make((p) => (drop("b")(p), p.edges.push({ from: "a", output: "done", to: "z" })));
+    const r = mergeUpgrade(make(), cur, next);
+    expect(r.choices).toEqual([]);
+    expect(r.notes).toEqual(["B isn't in the pipeline after the upgrade. Its customization note: Tuned for us."]);
+  });
+
+  it("lists the notes with their steps' names, blank ones left out", () => {
+    const p = make((x) => (noted(x), (x.steps[1].customizationNote = "  ")));
+    expect(customizationsOf(p)).toEqual([
+      { id: "t", name: "t", note: "Our repo." },
+      { id: "a", name: "A", note: "Runs our linter too." },
+    ]);
   });
 });
 

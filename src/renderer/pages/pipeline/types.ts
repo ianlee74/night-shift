@@ -48,6 +48,8 @@ export interface Step {
   name: string;
   kind: StepKind;
   description?: string;
+  /** Your own note on how it differs from the sample. */
+  customizationNote?: string;
   method?: "ai" | "decider" | "rule" | "code";
   prompt?: string;
   rules?: Rule[];
@@ -96,6 +98,8 @@ export interface Trigger {
   name?: string;
   /** What it watches for and why; shown when you hover over it. */
   description?: string;
+  /** Your own note on how it differs from the sample. */
+  customizationNote?: string;
   kind: "connector" | "schedule" | "ai";
   connector?: string;
   prompt?: string;

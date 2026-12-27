@@ -4,7 +4,7 @@ import { GitHubSearch } from "../GitHubSearch";
 import { idProblem } from "../refs";
 import type { Trigger } from "../types";
 import type { InspectorCtx } from "./ctx";
-import { ConnectorSelect, IdInput } from "./editors";
+import { ConnectorSelect, CustomizationNoteField, IdInput } from "./editors";
 import { queryParts, searchOf, withoutLegacy } from "./trigger-query";
 import { AiFields } from "./TriggerAi";
 import { ReadFields } from "./TriggerRead";
@@ -81,6 +81,7 @@ export function TriggerInspector({ trigger, onChange, onRename, onDelete, onTest
         <Field label="Description" help="Shown when you hover over the trigger on the canvas.">
           <textarea rows={2} maxLength={500} value={t.description ?? ""} onChange={(e) => set({ description: e.target.value || undefined })} data-testid="trigger-description" />
         </Field>
+        <CustomizationNoteField value={t.customizationNote} onChange={(customizationNote) => set({ customizationNote })} testid="trigger-customization" />
         <Field label="Id" help="Lines, items' source field and rules like source == '…' use it; lines and rules follow when you change it.">
           <IdInput value={t.id} problem={(to) => idProblem(ctx.pipeline, t.id, to)} onRename={onRename} />
         </Field>
