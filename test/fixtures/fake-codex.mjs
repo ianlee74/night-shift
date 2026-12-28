@@ -1,6 +1,7 @@
 // A stand-in for the `codex` CLI, for provider tests. Behaviour comes from the prompt (stdin):
 //   HANG_EARLY  hang before the thread starts, the first time only; HANG  hang after it starts (a resumed thread doesn't hang)
 //   LIMIT       report a usage limit ("…try again at" FAKE_CODEX_RESET)
+//   APIDOWN     report the service answering 503
 //   CALL:<tool>:<json>   call a tool on the run's MCP server (one per line)
 //   ASK:<json>  (ask mode) answer with this JSON instead of {kind:"code"}
 // Every invocation appends {args, env} to FAKE_CODEX_LOG. Threads are files in FAKE_CODEX_SESSIONS
@@ -74,6 +75,12 @@ async function main() {
   if (/HANG(?!_EARLY)/.test(prompt) && !resume) return hang();
   if (prompt.includes("LIMIT")) {
     const msg = `You’ve hit your usage limit. Try again at ${process.env.FAKE_CODEX_RESET}.`;
+    out({ type: "error", message: msg });
+    out({ type: "turn.failed", error: { message: msg } });
+    process.exit(1);
+  }
+  if (prompt.includes("APIDOWN")) {
+    const msg = "unexpected status 503 Service Unavailable: upstream connect error";
     out({ type: "error", message: msg });
     out({ type: "turn.failed", error: { message: msg } });
     process.exit(1);

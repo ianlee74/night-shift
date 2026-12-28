@@ -87,8 +87,9 @@ gateway (`ctx.shared`), so identical reads and merged GitHub searches are made o
 ## AI providers and routing
 
 Night Shift picks the provider and model for each AI call, records tokens and cost, keeps
-transcripts, and holds work when a budget or usage limit is reached. Agent runs are Claude Code or
-Codex processes that reach connector tools through the MCP bridge. See
+transcripts, and moves work to the next account (or holds it) when a budget or usage limit is
+reached or a provider is down. Agent runs are Claude Code or Codex processes that reach connector
+tools through the MCP bridge. See
 [SPEC §4](SPEC.md#4-ai).
 
 ## Security boundaries
