@@ -286,14 +286,16 @@ export class UpdateController {
 
   /**
    * Called when Night Shift is about to quit. A downloaded update installs then, so the database is
-   * copied first; with Update automatically off it doesn't, unless the owner had said to install it.
+   * copied first; with Update automatically off (or not known) it doesn't, unless the owner had said to install it.
    */
   async beforeQuit() {
     const s = this.s;
     if (s.phase === "ready") {
-      const on = (await this.d.enabled().catch(() => null)) !== false;
-      this.u.autoInstallOnAppQuit = on;
-      if (!on) return this.d.log(`update ${s.version} not installed: Update automatically is off`);
+      // Off until the engine says it's on: quitting doesn't wait long for the answer.
+      this.u.autoInstallOnAppQuit = false;
+      const on = await this.d.enabled().catch(() => null);
+      if (!on) return this.d.log(`update ${s.version} not installed: ${on === null ? "the engine couldn't say whether Update automatically is on" : "Update automatically is off"}`);
+      this.u.autoInstallOnAppQuit = true;
     }
     if (this.backedUp) return;
     if (s.phase === "ready" || (s.phase === "error" && s.downloaded)) this.takeBackup();

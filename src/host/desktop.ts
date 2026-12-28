@@ -101,15 +101,15 @@ export function desktopCommands(d: { desktop: DesktopBridge; notifier: Notifier;
     },
     "update.settings": {
       access: "read",
-      summary: "Whether the installed app updates itself in the background (downloads, installs when nothing is running). Off still checks; the title bar's Update Now installs.",
-      run: () => ({ auto: d.store.setting("update.auto", true) }),
+      summary: "Whether the installed app updates itself in the background (downloads, installs when nothing is running). Off by default. Off still checks; the title bar's Update Now installs.",
+      run: () => ({ auto: d.store.setting("update.auto", false) }),
     },
     "update.set": {
       access: "write",
       summary: `Turns background updates on or off: {"auto": false}. Off still checks; the title bar's Update Now installs.`,
       run: (a: { auto?: boolean }) => {
-        d.store.setSetting("update.auto", a?.auto !== false);
-        return { auto: d.store.setting("update.auto", true) };
+        d.store.setSetting("update.auto", a?.auto === true);
+        return { auto: d.store.setting("update.auto", false) };
       },
     },
     "engine.running": {

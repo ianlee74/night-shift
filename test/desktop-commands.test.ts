@@ -110,3 +110,17 @@ describe("work.open-path", () => {
     expect(attachProblem(setup().table, "work.open-path")).toMatch(/changes things/);
   });
 });
+
+describe("update.settings", () => {
+  it("Update automatically is off until it's turned on", async () => {
+    const saved = new Map<string, unknown>();
+    const store = { setting: (k: string, d: unknown) => saved.get(k) ?? d, setSetting: (k: string, v: unknown) => void saved.set(k, v) };
+    const table = desktopCommands({ desktop: new DesktopBridge(() => {}), notifier: {} as never, store: store as never, workDirs: () => [], running: () => [] });
+    const call = (cmd: string, a: unknown = {}) => table[cmd]!.run(a as never, {} as never);
+    expect(await call("update.settings")).toEqual({ auto: false });
+    expect(await call("update.set", {})).toEqual({ auto: false });
+    expect(await call("update.set", { auto: true })).toEqual({ auto: true });
+    expect(await call("update.settings")).toEqual({ auto: true });
+    expect(await call("update.set", { auto: false })).toEqual({ auto: false });
+  });
+});
