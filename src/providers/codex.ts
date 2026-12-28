@@ -41,6 +41,8 @@ interface Cfg {
 const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch"]);
 
 const USAGE_LIMIT_TEXT = /hit your usage limit|usage limit|quota exceeded|out of credits|spend cap|rate limit/i;
+/** Codex's own words for OpenAI's service being down, full or out of reach, after its own tries. */
+export const codexDown = (text: string): boolean => /\b(?:unexpected|last) status:? 5\d\d\b|\bstream disconnected before completion\b|\berror sending request for url\b|\bexperiencing high demand\b|\bmodel is at capacity\b/i.test(text);
 const SIGNED_OUT_TEXT = /not logged in|codex login|refresh token|unauthorized|invalid[_ ]api[_ ]key|\b401\b/i;
 /**
  * Sign-ins are kept in the account folder's auth.json (Codex's default "file" store). Every call
@@ -219,9 +221,11 @@ export default defineProvider({
       return perr("signed_out", `Codex isn't installed on this computer (${cfg.command?.[0] ?? "codex"} wasn't found). Install it: ${installText("codex")}, or set **Program to run**.`);
     }
 
-    function classify(text: string): ProviderError | null {
+    /** `error`: what Codex itself said, when it did; its stderr also holds what MCP servers and commands print. */
+    function classify(text: string, error?: string): ProviderError | null {
       if (USAGE_LIMIT_TEXT.test(text)) return perr("usage_limit", `Codex usage limit: ${text.slice(0, 300)}`, resetOf(text));
       if (SIGNED_OUT_TEXT.test(text)) return perr("signed_out", `Codex isn't signed in: ${text.slice(0, 200)}`);
+      if (codexDown(error || text)) return perr("unavailable", `Codex: ${(error || text).slice(0, 300)}`);
       return null;
     }
 
@@ -292,7 +296,7 @@ export default defineProvider({
           if (r.timedOut) throw failed(new Error(`The question took longer than ${cfg.timeoutMin} minutes and was stopped`));
           if (!p.answer) {
             const why = [p.error, r.stderr].filter(Boolean).join("\n").trim();
-            throw failed(classify(why) ?? new Error(`Codex gave no answer (exit ${r.code}): ${why.slice(0, 300)}`));
+            throw failed(classify(why, p.error) ?? new Error(`Codex gave no answer (exit ${r.code}): ${why.slice(0, 300)}`));
           }
           let value: unknown;
           try {
@@ -371,7 +375,7 @@ export default defineProvider({
       if (r.timedOut) throw failed(new Error(`The run took longer than ${cfg.timeoutMin} minutes and was stopped`));
       if (!r.completed) {
         const why = [r.error, r.stderr].filter(Boolean).join("\n").trim();
-        throw classify(why) ?? new Error(`Codex exited (${r.code}) without finishing: ${why.slice(0, 300)}`);
+        throw classify(why, r.error) ?? new Error(`Codex exited (${r.code}) without finishing: ${why.slice(0, 300)}`);
       }
       return { text: r.text, usage, ...(model ? { model } : {}) };
     }
@@ -427,8 +431,8 @@ export default defineProvider({
       Object.assign(st, o);
       if (o.code === 127 && !st.completed) st.stderr = notFound().message;
       // Codex fails before starting a thread it can't resume (its error text isn't fixed), so a
-      // resume that ends without one, and not for a limit or a sign-in, starts fresh.
-      if (prior && !st.thread && o.code !== 0 && !st.aborted && !st.timedOut && !classify(`${st.stderr}\n${st.error ?? ""}`)) st.missingSession = true;
+      // resume that ends without one, and not for a limit, a sign-in or an outage, starts fresh.
+      if (prior && !st.thread && o.code !== 0 && !st.aborted && !st.timedOut && !classify(`${st.stderr}\n${st.error ?? ""}`, st.error)) st.missingSession = true;
       return st;
     }
   },

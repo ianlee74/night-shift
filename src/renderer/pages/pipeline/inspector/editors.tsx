@@ -3,11 +3,12 @@ import { Field, Toggle, type ModelsByProvider } from "../../../components";
 import { FieldText } from "../../../FieldText";
 import { useTools } from "../../../ToolInput";
 import { fieldsBefore, groupLabel, type FieldOffer } from "../fields";
-import { ms, useCall } from "../../../lib";
+import { ms, useCall, useNav } from "../../../lib";
 import { pairRow, type PairRow } from "../../../pairs";
 import { RawInput } from "../RawInput";
 import { readChoices, writeChoices } from "../raw-text";
 import { freshName, rowsProblem, shownRows, valueOf } from "../rows";
+import { chainDoes, classFits, defaultClass, JOBS, jobLabel } from "../../../../shared/plan";
 import type { Connector, Rule, Step } from "../types";
 import type { InspectorCtx } from "./ctx";
 
@@ -66,8 +67,8 @@ export function ModelSelect({ value, models, use, onChange }: { value: string; m
     .filter((g) => g.ms.length);
   const known = value === "auto" || groups.some((g) => value === g.pid || g.ms.some((m) => value === `${g.pid}/${m.id}`));
   return (
-    <select className="mono" aria-label="Model" data-testid="step-model" value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="auto">Auto (the app chooses)</option>
+    <select className="mono" aria-label="Try this model first" data-testid="step-model" value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="auto">None: use the class's models</option>
       {!known && <option value={value}>{`${value} (saved)`}</option>}
       {groups.map((g) => (
         <optgroup key={g.pid} label={g.name}>
@@ -80,6 +81,69 @@ export function ModelSelect({ value, models, use, onChange }: { value: string; m
         </optgroup>
       ))}
     </select>
+  );
+}
+
+type Chain = { provider: string; model?: string }[];
+
+/**
+ * Which models do an AI step or trigger: its Model class (a job of Settings → AI, with that job's
+ * chain and fallbacks), and a model to try before them.
+ */
+export function ModelFields({ at, ctx, use, onChange }: { at: { kind: string; method?: string; grants?: unknown[]; modelClass?: string; model?: string; modelOnly?: boolean }; ctx: InspectorCtx; use: ModelUse; onChange(patch: { modelClass?: string; model?: string; modelOnly?: boolean }): void }) {
+  const nav = useNav();
+  const project = ctx.pipeline.project;
+  const routing = useCall<{ routing: Record<string, Chain>; chains: Record<string, Chain> }>("models.routing", { project }, ["config.changed"]);
+  const chains = routing.data?.chains;
+  const off = (t: string) => routing.data?.routing[t]?.length === 0;
+  const optIn = (t: string) => !!JOBS.find((j) => j.task === t)?.optIn;
+  /** Why a class can't do this step, in a few words. */
+  const problem = (t: string) => {
+    if (!chains) return "";
+    if (off(t)) return "turned off";
+    const chain = chains[t] ?? [];
+    if (!chain.length) return optIn(t) ? "not set up" : "";
+    // Images goes on to Building's chain when its own only makes pictures.
+    const all = t === "image" ? [...chain, ...(chains.build ?? [])] : chain;
+    return chainDoes(all, ctx.models, MODEL_FITS[use]) ? "" : use === "agent" ? "no model that can run as an agent" : "no model that can answer";
+  };
+  // Until the chains are read, the usual one.
+  const own = defaultClass(at, (t) => !chains || (!!chains[t]?.length && !problem(t)));
+  const task = at.modelClass ?? own;
+  const jobs = JOBS.filter((j) => j.task === at.modelClass || (classFits(j.task, at) && (!j.unused || !!routing.data?.routing[j.task]?.length)));
+  const names = (chains?.[task] ?? []).map((c) => `${ctx.models?.[c.provider]?.name ?? c.provider}${c.model ? ` / ${c.model}` : ""}`);
+  const bad = !classFits(task, at) ? "only for AI Decision Maker steps" : problem(task);
+  const pinned = !!at.model && at.model !== "auto";
+  return (
+    <>
+      <Field label="Model class" help="The job in Settings → AI whose models do this step, in order: when one can't be used, the next takes over.">
+        <select value={at.modelClass ?? ""} onChange={(e) => onChange({ modelClass: e.target.value || undefined })} data-testid="step-model-class">
+          <option value="">Automatic ({jobLabel(own)})</option>
+          {jobs.map((j) => {
+            const why = problem(j.task);
+            return (
+              <option key={j.task} value={j.task} disabled={!!why && j.task !== at.modelClass}>
+                {j.label}
+                {why && ` (${why})`}
+              </option>
+            );
+          })}
+        </select>
+      </Field>
+      {chains && (
+        <p className={bad && !pinned ? "warn-text small" : "dim small"} style={{ margin: "-4px 0 8px" }} data-testid="step-model-chain">
+          {bad ? `${jobLabel(task)}: ${bad}. ` : names.length ? `Uses ${names.join(", then ")}. ` : "The project's own AI accounts. "}
+          {task === "image" && !bad && "Models that only make pictures are passed over for the step's own work; Building's models follow. "}
+          <button className="link" type="button" onClick={() => nav.go("settings", { tab: "ai", view: "jobs" })}>
+            Settings → AI
+          </button>
+        </p>
+      )}
+      <Field label="Try this model first" help="Optional. One exact model to use before the class's. When it can't be used, the class's models take over.">
+        <ModelSelect value={at.model ?? "auto"} models={ctx.models} use={use} onChange={(model) => onChange(model === "auto" ? { model, modelOnly: undefined } : { model })} />
+      </Field>
+      {pinned && <Toggle on={!!at.modelOnly} onChange={(on) => onChange({ modelOnly: on || undefined })} label="Only this model (never the class's; the step waits while it's at a limit or signed out)" />}
+    </>
   );
 }
 

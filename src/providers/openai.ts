@@ -1,5 +1,5 @@
 import { defineProvider, type Capability, type ModelInfo, type Usage } from "../sdk/index.js";
-import { billed, callJson } from "./http.js";
+import { billed, callJson, notOk } from "./http.js";
 
 /**
  * OpenAI by API key: structured answers through the Responses API (`text.format` json_schema),
@@ -145,7 +145,7 @@ export default defineProvider({
           ...(req.size ? { size: req.size } : {}),
           ...(req.quality ? { quality: req.quality } : {}),
           output_format: format,
-        });
+        }, req.signal);
         const images = (r?.data ?? []).filter((d: any) => typeof d?.b64_json === "string").map((d: any) => ({ base64: d.b64_json as string, mime: `image/${format}` }));
         if (!images.length) throw billed(new Error(`${ctx.name} returned no image`), { ...usage(r?.usage), costSource: "price" }, model);
         return { images, model, usage: { ...usage(r.usage), images: images.length, costSource: "price" } };
@@ -163,7 +163,7 @@ export default defineProvider({
           const r = await api<any>("/models");
           return { ok: true, detail: `${(r?.data ?? []).length} models available` };
         } catch (e) {
-          return { ok: false, detail: (e as Error).message };
+          return notOk(e);
         }
       },
     };

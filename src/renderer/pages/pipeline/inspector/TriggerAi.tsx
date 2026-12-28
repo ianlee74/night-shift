@@ -1,7 +1,7 @@
 import { Field, FieldGroup } from "../../../components";
 import type { Trigger } from "../types";
 import type { InspectorCtx } from "./ctx";
-import { ModelSelect, Writes } from "./editors";
+import { ModelFields, Writes } from "./editors";
 import { RepeatFields } from "./TriggerRepeat";
 
 /** An AI trigger: what to make each time it runs. */
@@ -17,9 +17,7 @@ export function AiFields({ t, set, ctx }: { t: Trigger; set(patch: Partial<Trigg
       <Field label="Most items each time" help="The most items one run makes. Fewer when the pipeline is near its Most items at once.">
         <input type="number" min={1} max={50} placeholder="5" value={t.perRun ?? ""} onChange={(e) => set({ perRun: e.target.value ? Number(e.target.value) : undefined })} data-testid="ai-trigger-per-run" />
       </Field>
-      <Field label="Model" help="Auto lets the app choose, from the AI Work (build) job's chain in Settings → AI.">
-        <ModelSelect value={t.model ?? "auto"} models={ctx.models} use="ask" onChange={(model) => set({ model: model === "auto" ? undefined : model })} />
-      </Field>
+      <ModelFields at={t} ctx={ctx} use="ask" onChange={(p) => set(p.model === "auto" ? { ...p, model: undefined } : p)} />
       <Field label="Key" help="Names one item from each answer, e.g. {{title}} or {{slug}}. One open item per key, so the same thing isn't made twice.">
         <input className="mono" value={t.key ?? ""} onChange={(e) => set({ key: e.target.value || undefined })} />
       </Field>

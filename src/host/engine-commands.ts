@@ -22,7 +22,7 @@ import { connectorDir, secretName } from "../core/gateway.js";
 import { preview as projectPreview, runSetup, setupOf, worktreeRoot } from "../core/projects.js";
 import { git } from "../github/exec.js";
 import { addWorktree, removeFolder, removeWorktree, safeBranch } from "../github/worktrees.js";
-import { TASK_KINDS } from "../core/ai.js";
+import { BLOCK_STATE, TASK_KINDS } from "../core/ai.js";
 import { periodStart } from "../core/budgets.js";
 import { BUILT_IN_FUNCTIONS, LOG_LEVELS } from "../core/validate.js";
 import type { ProjectLogEntry } from "../shared/ui.js";
@@ -1038,8 +1038,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "models.routing": {
       access: "read",
-      summary: "Each job's chain (task kind → ordered provider/model steps, with a stand-in's daily cap and switch-back). `routing` is what's saved; `chains` is what each job uses now (its own, else the default).",
-      run: () => ({ tasks: [...TASK_KINDS], routing: e.ai.routing(), chains: Object.fromEntries(TASK_KINDS.map((t) => [t, e.ai.chain(t)])) }),
+      summary: "Each job's chain (task kind → ordered provider/model steps, with a stand-in's daily cap and switch-back). `routing` is what's saved; `chains` is what each job uses now (its own, else the default); with a project's id, only the accounts it may use.",
+      run: (a: { project?: string } = {}) => ({ tasks: [...TASK_KINDS], routing: e.ai.routing(), chains: Object.fromEntries(TASK_KINDS.map((t) => [t, e.ai.chainFor(t, a?.project)])) }),
     },
     "models.set-routing": {
       access: "write",
@@ -1224,14 +1224,14 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "limits.list": {
       access: "read",
-      summary: "What holds AI work right now: usage-limit pauses, sign-in problems and budgets.",
+      summary: "What holds AI work right now: usage-limit pauses, sign-in problems, providers that aren't answering and budgets.",
       run: () => {
         const rows: { kind: string; name: string; state: string; detail: string; until?: number }[] = [];
         for (const p of s.listConfig("provider")) {
           const b = e.ai.blocked(p.id);
           const fo = e.ai.failoverTargets(p.id);
           const detail = (b?.message ?? "available") + (fo.length ? `; fails over to ${fo.join(", then ")}` : "");
-          rows.push({ kind: "provider", name: p.name, state: b ? (b.code === "usage_limit" ? "paused" : b.code === "budget" ? "over budget" : "signed out") : "ok", detail, ...(b ? { until: b.until } : {}) });
+          rows.push({ kind: "provider", name: p.name, state: b ? BLOCK_STATE[b.code] : "ok", detail, ...(b ? { until: b.until } : {}) });
         }
         for (const st of e.ai.budgets.states())
           rows.push({ kind: "budget", name: st.budget.id, state: st.state, detail: `${e.ai.budgets.describe(st)}; resets ${new Date(st.resetsAt).toLocaleString()}${st.unknownCalls ? `; ${st.unknownCalls} calls with unknown cost` : ""}`, until: st.resetsAt });
@@ -2424,7 +2424,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
 
     "engine.attention": {
       access: "read",
-      summary: "Problems not tied to one item (an intake that can't be read, a provider that's signed out or paused).",
+      summary: "Problems not tied to one item (an intake that can't be read, a provider that's signed out, paused or not answering).",
       run: async () => [
         ...[...e.attention.entries()].map(([key, v]) => ({ key, ...v })),
         ...(await Promise.all([...e.ai.problems.entries()].map(async ([id, v]) => ({ key: `provider:${id}`, ...v, signIn: await e.ai.canSignIn(id) })))),
@@ -2434,6 +2434,10 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
             const until = e.ai.pausedUntil(p.id);
             return until ? [{ key: `limit:${p.id}`, at: until, text: `${p.name} hit its usage limit; its work waits until ${new Date(until).toLocaleString()}.` }] : [];
           }),
+        ...s.listConfig("provider").flatMap((p) => {
+          const o = e.ai.outage(p.id);
+          return o ? [{ key: `outage:${p.id}`, at: o.until, text: `${p.name} isn't answering (${o.text}). It's tried again at ${new Date(o.until).toLocaleTimeString()}; until then its work goes to the next model of each job, or waits.` }] : [];
+        }),
         ...e.ai.missingModels().map((m) => ({ key: `model:${m.task}:${m.provider}/${m.model}`, at: Date.now(), text: `The "${m.task}" model ${m.model} (${m.provider}) is no longer listed by its vendor; the next choice is used.` })),
         ...e.ai.budgets
           .states()

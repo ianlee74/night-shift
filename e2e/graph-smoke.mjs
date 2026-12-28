@@ -72,7 +72,7 @@ try {
     name: "Notes to documents",
     triggers: [{ id: "inbox", name: "New notes", kind: "connector", connector: "docs", query: {}, intervalSec: 5, x: 0, y: 80 }],
     steps: [
-      { id: "kind", name: "Notes?", kind: "decision", method: "ai", prompt: "A file arrived:\n{{body}}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
+      { id: "kind", name: "Notes?", kind: "decision", method: "ai", model: "cc", prompt: "A file arrived:\n{{body}}\n\nIs it meeting notes?", outputs: ["notes", "other"], writes: { doc: "text" }, x: 240, y: 80 },
       { id: "write", name: "Write the document", kind: "action", connector: "docs", tool: "write", input: { path: "out/notes.md", content: "{{doc}}" }, customizationNote: "We keep these in out/.", x: 480, y: 0 },
       { id: "ask", name: "What is this?", kind: "ask", question: "{{title}} isn't notes. Keep it?", outputs: ["keep", "drop"], x: 480, y: 160 },
     ],
@@ -260,6 +260,24 @@ try {
     await page.getByTestId("mode-edit").click();
     await page.getByTestId("palette").waitFor();
     await page.getByTestId("auto-arrange").waitFor();
+    // An AI step's Model class: named for its kind, without Decisions, saved with a model to try first.
+    {
+      const cls = page.getByTestId("step-model-class");
+      await cls.scrollIntoViewIfNeeded();
+      await page.getByTestId("step-model-chain").waitFor();
+      const names = await cls.locator("option").allInnerTexts();
+      assert.equal(names[0], "Automatic (Reading new items)");
+      assert.ok(names.includes("Quick answers") && names.includes("Images") && !names.some((n) => n.startsWith("Decisions")), `classes offered: ${names.join(", ")}`);
+      assert.ok(names.includes("Advisor (not set up)"));
+      await cls.selectOption("quick");
+      await page.getByText("Only this model").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(shots, "model-class.png") });
+      await page.getByTestId("step-model").selectOption("auto");
+      await page.getByTestId("save").click();
+      for (const until = Date.now() + 5000; Date.now() < until; await page.waitForTimeout(100)) if ((await call("pipeline.show", { id: "notes" })).steps.find((x) => x.id === "kind").modelClass) break;
+      assert.equal((await call("pipeline.show", { id: "notes" })).steps.find((x) => x.id === "kind").modelClass, "quick");
+      console.log("model class: ok");
+    }
     await page.getByTestId("add-wait").click();
     await page.getByTestId("node-wait").waitFor();
     await page.waitForTimeout(500);

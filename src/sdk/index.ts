@@ -687,13 +687,16 @@ export interface ProviderRunRequest {
  * Errors a provider throws with a `code` so Night Shift can react:
  * - `usage_limit`: a usage limit or spend cap; set `resetsAt` (ISO) when known.
  * - `signed_out`: the provider needs a sign-in or a key.
+ * - `unavailable`: the provider is down or can't be reached. An error with a `status` of 500 or more, or
+ *   a network error (itself or as its `cause`), is read the same way without a code. The account is left
+ *   alone for a few minutes and the job's next choice is used. Not for a call that hit a time limit.
  * - `aborted`: the run was stopped.
  *
  * Any error of a call that was made and billed all the same (an answer cut off, a run that hit its
  * step limit) can carry `usage`, and the `model` that did the work, so budgets and Reports count it.
  */
 export interface ProviderError extends Error {
-  code: "usage_limit" | "signed_out" | "aborted";
+  code: "usage_limit" | "signed_out" | "unavailable" | "aborted";
   resetsAt?: string;
   usage?: Usage;
   model?: string;
@@ -702,6 +705,8 @@ export interface ProviderError extends Error {
 export interface ProviderStatus {
   ok: boolean;
   detail?: string;
+  /** With `ok: false`: the service couldn't be reached, so the check says nothing about the sign-in. */
+  unavailable?: boolean;
   /** Usage limit or spend cap reached; no calls until this time. */
   pausedUntil?: string;
   /** Latest reading of the account's limit windows. A provider's status() may return these (prepaid credit); Night Shift stores them and adds the others. */
@@ -768,6 +773,8 @@ export interface ImageRequest {
   quality?: string;
   n?: number;
   format?: "png" | "jpeg" | "webp";
+  /** Aborted when the step that asked is stopped. */
+  signal?: AbortSignal;
 }
 export interface ImageResult {
   images: { base64: string; mime: string }[];

@@ -270,7 +270,7 @@ Home (the **Overview** view) is the at-a-glance page.
   Work filtered to those items.
 - **Needs attention:** problems grouped by cause, each with one action:
   - system problems: a provider that needs to **Sign in**, a missing key, a trigger that can't be
-    read, a usage limit, a model that disappeared, a budget past its warning level. A trigger's
+    read, a usage limit, an AI provider that isn't answering, a model that disappeared, a budget past its warning level. A trigger's
     problem goes when its next check works, or when you remove the trigger or its pipeline;
   - work: failed items this week (**Show failed**), approvals waiting (**Review**) and questions
     for you (**Answer**).
@@ -1108,7 +1108,7 @@ or with `ns`), **Save** saves nothing yet. It lists what changed there and asks:
   the inspector. Undo brings it back.
 - **Edit a step or trigger** in the inspector on the right (drag its left edge to make it wider or
   narrower; double-click the edge for its usual width): **Name**, **Id**, **Description** and **Customization note** first, then its settings by kind (below), **Fields it
-  writes**, **Connections it may read** and **Model** for AI steps, **Pause before this step**,
+  writes**, **Connections it may read**, **Model class** and **Try this model first** for AI steps, **Pause before this step**,
   **Turn off this step** (not on Ask me or Join; see [Turning a step off](#turning-a-step-off)),
   and **Where it goes** (which step each output leads to). **Edit as JSON** shows the whole step;
   **Delete step** removes it with its lines.
@@ -1735,11 +1735,12 @@ content AI makes, not from something outside.
 - **Key**, **Item title** and **When a key comes up again after its item ended** (with **Cooldown
   (minutes)**) work as for schedules, reading the answer row. A key on a field you ask for (add a
   `slug` field and use `{{slug}}`) catches repeats better than the title.
-- **Model** (`model`): **Auto** uses the AI Work (build) job's chain in Settings → AI; or pick a
-  provider or provider/model. Its cost is recorded against the pipeline, and the pipeline, project,
+- **Model class** (`modelClass`), **Try this model first** (`model`) and **Only this model**
+  (`modelOnly`) work as for AI steps (see [Which model does a step](#which-model-does-a-step)).
+  Automatic is **Building**. Its cost is recorded against the pipeline, and the pipeline, project,
   provider and app budgets apply.
-- While a provider is paused at its usage limit, or a budget is used up, the run waits and happens
-  once when it lifts. The Inspector shows "Waiting: …". Any other failure shows on the trigger, and
+- While a provider is paused at its usage limit or isn't answering and no other model of the class can
+  stand in, or a budget is used up, the run waits and happens once when it lifts. The Inspector shows "Waiting: …". Any other failure shows on the trigger, and
   it tries again at its next time.
 - If the pipeline is paused or stopped while the AI is answering, it makes nothing, but the call is
   already paid for.
@@ -1804,13 +1805,13 @@ threshold, any choice of way. In a pipeline file it is `kind: decision`.
 - **AI** (`ai`): a **Prompt** asks the AI to choose among the **Outputs**, and to fill any
   **Fields it writes** (a severity, a duplicate's ref). Give it **Connections it may read** to
   let it look things up first (search open issues, read a ticket). An AI that can't decide brings
-  the item to you to pick. Its **Model** list shows language models (decision makers such as
-  Jev can't write the reason this asks for).
+  the item to you to pick. Its **Try this model first** list shows language models (decision makers
+  such as Jev can't write the reason this asks for).
 - **AI Decision Maker** (`decider`): a decision maker, a classifier such as TypeSafe.ai's Jev,
   picks one of the **Outputs**. Give it a short **Question** (`prompt`, e.g. `Is {{title}} a bug
-  report?`); the outputs are its choices and the item's fields are its context. Its **Model** list
-  shows decision makers (models tagged `decide`) and models that can answer such a question; `auto`
-  uses the **Decisions** job's chain in Settings → **AI**. It is quick and cheap, but it only picks:
+  report?`); the outputs are its choices and the item's fields are its context. Its **Model class** is **Decisions** unless
+  you pick another, and its **Try this model first** list shows decision makers (models tagged
+  `decide`) and models that can answer such a question. It is quick and cheap, but it only picks:
   it gives no reason, writes no fields and reads no connections. It always picks an output, so it
   never brings the item to you to pick; if the call fails, the step takes its `error` output.
 - **Rules** (`rule`): a list of **Rules** (`{if, then}`); the first that holds picks its output,
@@ -1898,10 +1899,27 @@ is `kind: build`. **Mode** (`mode`):
   tool: AI Work agent runs, and AI Decide steps or one-answer AI Work steps with **Connections it
   may read** (those run as agents too). A one-answer step with no connections, and chatting with
   a work session from its card, don't get it. The agent uses it to check an approach before committing to it, or when it's stuck; it
-  sends a question and the context, and the Advisor job's model (never the step's own **Model**)
+  sends a question and the context, and the Advisor job's model (never the step's own)
   answers. The advisor sees only what the agent sends and uses no tools. A run may ask it at most 5
   times. Each question shows on the item's timeline ("Build asked the advisor: …"), and its cost
-  is counted like any other AI call. With no Advisor chain, runs have no such tool.
+  is counted like any other AI call. With no Advisor chain, runs have no such tool. Nor does a step
+  whose **Model class** is **Advisor**: it is that model already.
+
+  **Making pictures:** any agent can draw by writing an SVG or running code. When the **Images** job
+  has a chain of its own with an account that generates pictures (OpenAI or Gemini), an AI Work
+  agent run also gets a `make_image` tool. The agent sends a description, a file name and a shape
+  (square, landscape or portrait), the Images job's image model makes the picture, and Night Shift
+  saves it in the run's folder (its worktree, or the scratch folder when it reads a repo).
+  - It goes with a run that may write files: a step whose **Tools it may use** has neither `Write`
+    nor `Edit` doesn't get it, nor does a one-answer step or an AI Decide step.
+  - Asking again for the same file name replaces the picture the run made. Any other file is left
+    alone, and the new one gets a number (`cover-2.png`).
+  - At most 10 a run, failed ones included. Each shows on the item's timeline ("Build made an image
+    with …"), and its cost counts toward budgets as the Images job's. When no model of the job can be
+    used (a usage limit, an outage, a full budget) the agent is told so, and carries on without the picture.
+  - In a worktree, pictures are committed with the rest of the work.
+  - To use a picture in a later step, have the step write its path in one of the **Fields it
+    writes**. No built-in action attaches a file to a message yet.
 
 An AI Work step leaves by `done`. It can also have **Extra outputs**: an agent picks one by ending with a
 line `OUTPUT: <name>`.
@@ -2209,6 +2227,11 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
   `{{error_branches}}` what became of the other branches into its Join (empty when there were none).
 - **GitHub's reason:** a failed GitHub call shows the reason GitHub gave, e.g. "Validation Failed
   (No commits between main and night-shift/12-fix)", not just "Validation Failed".
+- **An AI provider that's down** (it answers with a server error, or can't be reached) is left alone for a
+  minute, then for 5 minutes at a time while it stays down. Meanwhile the next account in the job's chain
+  does the work: a question or picture right away, and an agent run by handing its session over. With
+  no other account to use, the step waits without using a retry, and takes `error` after 2 hours. A question
+  or run that hits its account's time limit is an ordinary failure, not an outage.
 - A provider that is out of quota, signed out, paused or held by a budget is **not** a failure:
   the step waits and tries again later without using a retry. When every account is paused, the
   step waits until the soonest reset and then starts as if for the first time, with its own prompt.
@@ -2247,15 +2270,55 @@ To limit steps across all pipelines, use **Steps at once** (Settings → App).
 - **Connections it may read** (`grants`): read only, whatever the file says. A step with grants
   runs as an agent with only those connections' read tools, so it costs an agent run rather than
   a single answer.
-- **Model** (`model`): a dropdown. In a project that limits its AI accounts, a model of an account
-  outside it is an error in the pipeline check. **Auto (the app chooses)** (the default) lets Night Shift
-  choose: its job's chain (see [Jobs and their chains](#jobs-and-their-chains)). Below it, grouped by AI provider, are every provider's models as
+- **Model class**, **Try this model first** and **Only this model**: see below.
+
+#### Which model does a step
+
+An AI step names a **Model class** rather than a model: one of the jobs in Settings → **AI**. The
+step uses that job's chain, so when one account is at its limit, signed out or down, the next takes over
+(see [Jobs and their chains](#jobs-and-their-chains)).
+
+- **Model class** (`modelClass`): **Automatic** (left out) goes by the kind of step, and names the
+  class it uses:
+
+  | Step | Automatic is |
+  |---|---|
+  | AI Work, one answer or an agent | **Building** (`build`) |
+  | AI Decide by **AI** | **Reading new items** (`understand`) |
+  | AI Decide by **AI** with **Connections it may read** (it runs as an agent) | **Reading new items** (`understand`), or **Building** (`build`) when no account in that chain can do agent runs |
+  | AI Decide by **AI Decision Maker** | **Decisions** (`decide`) |
+  | AI trigger | **Building** (`build`) |
+
+  Pick another to have a different job's models do it: **Quick answers** (`quick`) for a small task,
+  **Advisor** (`advisor`) for one that needs your most capable model. The class's chain is shown
+  under the list. A class that can't do the step is greyed out with the reason, for example when
+  none of its models can run as an agent.
+  - **Decisions** is offered only on an AI Decision Maker step. Its models are often classifiers,
+    which need the question put the way that step puts it. Elsewhere it's an error in the pipeline
+    check.
+  - **Advisor** needs a chain of its own first. Without one, and for a class you turned off, the
+    pipeline check gives an error, unless the step has a model to try first.
+  - **Images** (`image`) is for steps that draw. The step's own work goes to the first model in that
+    chain that can do it. Models that only generate pictures are passed over, and after the chain
+    come Building's models. The picture models are reached with the
+    [`make_image` tool](#ai-work-making-something-with-ai).
+  - The class covers the step's own AI calls, and chatting with its session on an Ask me. Asking the
+    advisor, making a picture and summing up a session for another account keep their own jobs.
+    Spend counts the step's calls under its class. Module functions have no class.
+- **Try this model first** (`model`): one exact model, used before the class's. When it can't be
+  used (a usage limit, a budget, signed out, not answering, no longer listed, unable to do the step), the class's
+  chain takes over. **None: use the class's models** (`auto`) is the default. In a project that
+  limits its AI accounts, a model of an account outside it is an error in the pipeline check.
+  Grouped by AI provider, the list has every provider's models as
   its vendor lists them (the same lists as Settings → AI → **Accounts & models**, without the ones turned off), each provider headed by
   **"<provider>: its default model"**. An AI Work agent, or a step with **Connections it may read**,
   lists only models tagged `agent`. A value saved earlier that no provider lists any more stays
   in the list marked **(saved)**. In a pipeline file it's `auto`, a provider's id, or
   `<provider id>/<model>` (for example `my-claude/sonnet`, where `my-claude` is the id of a
   provider set up in Settings).
+- **Only this model** (`modelOnly`), shown once you pick a model: never use the class's models. The
+  step waits while the model's account is at a limit, over budget, signed out or not answering (up to
+  2 hours), and fails when the model is gone.
 
 ### Git workspaces and `git-push`
 
@@ -2972,8 +3035,8 @@ are listed by `ns connector tools <id>`.
   and try it with a test item.
 - **A step fails:** open the item, then the step run under **Steps**: its input, the AI request and
   response, the tool calls and the error. **Retry** after fixing it.
-- **AI work is held:** a provider needs signing in, is over its usage limit, or a budget is
-  reached. Home's Needs attention says which; `ns limits` lists them.
+- **AI work is held:** a provider needs signing in, is over its usage limit or isn't answering, or a budget
+  is reached. Home's Needs attention says which; `ns limits` lists them.
 - **A step costs too much:** select it in Live for its average and 90th-percentile cost, or see
   Spend broken down by step. Set a budget for the pipeline.
 
@@ -3091,8 +3154,8 @@ the same settings, picked at its top: **Plan**, **Per job** and **Accounts & mod
 chosen in one place only: a job's chain (Per job). Plan is a short version of the chains, and
 Accounts & models is the services themselves.
 
-An AI step whose **Model** is `auto` (the default) uses its job's chain. A step that names a
-provider or model uses that one first (see [AI steps](#ai-steps-prompts-grants-and-models)).
+An AI step uses the chain of its **Model class**, one of these jobs. A step can also name a model to
+try before that chain (see [Which model does a step](#which-model-does-a-step)).
 
 ### Jobs and their chains
 
@@ -3100,14 +3163,18 @@ Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a t
 
 - **Most work** (`default`): the Assistant, the pipeline designer, and every job set to **Same as
   most work**.
-- **Building** (`build`): AI Work steps, text and agent. Agent runs only offer models tagged
-  `agent`.
+- **Building** (`build`): AI Work steps, text and agent, and AI triggers. Agent runs only offer models
+  tagged `agent`.
 - **Reading new items** (`understand`): AI Decide steps (method AI) and module functions'
-  questions to the AI.
+  questions to the AI. An AI Decide step that reads connections runs as an agent: accounts here that
+  can't do agent runs are passed over, and when none can, it uses Building's chain.
 - **Decisions** (`decide`): the decision maker's yes/no and pick-one questions (AI Decision Maker
   steps, module functions). **Try a question** asks it one (a question, choices and context).
 - **Summaries** (`summarize`): summaries, such as handing a session over to another account.
-- **Images** (`image`): making images; pick a model that can (every model is listed).
+- **Images** (`image`): the models that make your best pictures: steps whose **Model class** is
+  Images, and the `make_image` tool agent runs get (see
+  [AI Work](#ai-work-making-something-with-ai)). Every model is listed. Pick one that generates
+  pictures (such as OpenAI's `gpt-image` models), an agent model that draws well with code, or both.
 - **Advisor** (`advisor`): the most capable model, which agent runs ask for advice to confirm an
   approach or solve what they can't (see [AI Work](#ai-work-making-something-with-ai)).
   Unlike the other jobs it never uses Most work's chain: until you give it a chain it shows **Not
@@ -3122,9 +3189,9 @@ A job's **chain** is an ordered list of steps, each an account and one of its mo
 
 - **Step 1** is used whenever it's available.
 - **A later step** is used when the ones before it are skipped: missing, paused at a usage limit,
-  over a provider budget, signed out, unable to do the call (an agent run on an account without
+  over a provider budget, signed out, not answering, unable to do the call (an agent run on an account without
   them), or naming a model the account no longer lists. When an earlier step was held (a limit, a
-  budget or sign-in), the later one **stands in** for it:
+  budget, sign-in or an outage), the later one **stands in** for it:
   - **Only while today's spend on it, standing in, is under** a daily cap in dollars (blank: no cap).
     The cap counts everything that account has done today standing in for that same account, in
     every job, so two jobs with the same fallback share it;
@@ -3132,18 +3199,20 @@ A job's **chain** is an ordered list of steps, each an account and one of its mo
     split usage by failover;
   - **Switch back** (on by default): an agent run moved there goes back once the earlier account is
     free again (the same session where the two share a sign-in folder, otherwise a new session given
-    a summary of the old one). Off, it stays there until it ends.
-- After the last step, the work waits until a limit resets (no retry is used up).
+    a summary of the old one). Off, it stays there until it ends. After an outage "free again" can be
+    a minute later, but a run only goes back when it's next resumed, never in the middle.
+- After the last step, the work waits until a limit resets or a provider answers again (no retry is
+  used up).
 
 **Per job** shows each job's chain. **Edit** changes it: pick each step's account and model, add a
 fallback, reorder (↑ ↓) or remove (✕) steps, then **Save**. **Use Most work's chain** goes back to
 the Most work chain, and **Turn off** turns a job off (nothing does it; a call fails saying so).
 The Advisor has **Remove** instead of both: runs then have no advisor.
 
-A step's own provider or model (an override) is tried first; while it's held by a usage limit or a
-budget, its job's other accounts stand in for it, in their order. So to give one step a smaller, cheaper
-model than its job uses, pick it under **Model** on that step. A sign-in problem on an override
-waits for you to sign in instead. `newest:<prefix>` as a model follows the newest listed model with
+A step's own model (**Try this model first**) goes in front of its class's chain, and the chain
+takes over whenever it can't be used, unless the step has **Only this model** on. So to give one step a
+smaller, cheaper model than its kind uses, pick another **Model class** on that step, or a model to
+try first. `newest:<prefix>` as a model follows the newest listed model with
 that prefix. Use only accounts you are entitled to use under the vendor's terms.
 
 From the command line, `ns call models.routing` shows every job's chain, and `ns call
@@ -3160,7 +3229,7 @@ turns the job off).
   for images **nothing (off)**. A job that used Most work's chain gets its own, keeping Most work's
   later steps. "For **advisor**, use …" offers **no advisor** instead of the same as most work, and
   picking a model gives it a chain of just that step.
-- "When … can't be used (a usage limit, a budget or sign-in), switch to … while it costs under $… a
+- "When … can't be used (a usage limit, a budget, sign-in or an outage), switch to … while it costs under $… a
   day, then switch back / stay there": Most work's second step. The cap and switch-back you set
   here apply to that account's later steps in every job's chain. With no second step, Plan says work
   waits, and you add one in Per job.
@@ -3278,7 +3347,7 @@ boundary); job choices and chains stay global.
   limits** below). Night Shift only displays it: a low or empty balance never pauses the account.
 
 The list shows each account with what holds it (**Paused: usage limit**, **Over its budget**,
-**Signed out**) or what it has cost today, and for a subscription account its latest usage, e.g.
+**Not answering**, **Signed out**) or what it has cost today, and for a subscription account its latest usage, e.g.
 `5h 62% · wk 41%`. An account's page has:
 
 - **Check sign-in**, **Test (asks one question)** (asks only this account) and **Clear usage-limit
@@ -3541,7 +3610,7 @@ tiles; pick a tile to change it in the panel beside them:
   are used in the order listed, each with its default model (not for a job turned off, nor for
   the Advisor, which the project then simply doesn't have). When all its accounts are paused,
   signed out or over budget, work waits; it never moves to an account outside the project. A
-  step whose **Model** names an account outside the project is an **error** in the pipeline
+  step whose **Try this model first** names an account outside the project is an **error** in the pipeline
   check, so the pipeline can't start. A listed account that was later removed shows **missing**
   and still limits the project (saving asks you to **Take out of project**). The account's panel
   ("account in <project>") has **Take out of project**. Calls with no project stay global:

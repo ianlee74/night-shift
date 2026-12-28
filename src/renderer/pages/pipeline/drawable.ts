@@ -14,7 +14,7 @@ import { subsOf, type Pipeline } from "./types.js";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Fields the drawing reads, by the shape it needs them in. Others pass as they are: they aren't drawn. */
-const TEXT = ["name", "description", "customizationNote", "kind", "method", "mode", "prompt", "model", "function", "connector", "tool", "else", "color", "session"];
+const TEXT = ["name", "description", "customizationNote", "kind", "method", "mode", "prompt", "modelClass", "model", "function", "connector", "tool", "else", "color", "session"];
 const NUMBER = ["x", "y", "everySec", "intervalSec", "perRun"];
 const LIST = ["outputs", "at", "days", "monthDays", "months"];
 

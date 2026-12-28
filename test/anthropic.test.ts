@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { afterEach, describe, expect, it } from "vitest";
+import { providerOutage } from "../src/core/step-errors.js";
 import anthropic, { apiSchema, capabilitiesOf } from "../src/providers/anthropic.js";
 import { CLAUDE_MD_NOTE, setSpawn } from "../src/providers/claude-code.js";
 import type { ProviderImpl } from "../src/sdk/index.js";
@@ -144,6 +145,8 @@ describe("Anthropic API provider", () => {
     const e = await q.ask({ prompt: "x", jsonSchema: { type: "object", properties: {} }, model: "m" }).catch((x) => x);
     expect(e.code).toBeUndefined();
     expect(e.message).toMatch(/answered 500: oops/);
+    expect(providerOutage(e)).toBe(true);
+    expect(await q.status!()).toMatchObject({ ok: false, unavailable: true });
   });
 
   it("says so when the service can't be reached", async () => {
@@ -153,6 +156,7 @@ describe("Anthropic API provider", () => {
     const p = await make(url);
     const e = await p.ask({ prompt: "x", jsonSchema: { type: "object", properties: {} }, model: "m" }).catch((x) => x);
     expect(e.message).toMatch(/couldn't be reached/);
+    expect(providerOutage(e)).toBe(true);
     expect(e.message).not.toContain("sk-ant-test");
   });
 
@@ -309,6 +313,7 @@ describe("agent runs through Claude Code", () => {
     const err = (code: string, text = "") => ({ type: "assistant", error: code, message: { id: code, model: "<synthetic>", content: [{ type: "text", text }] } });
     expect((await run(() => [init, err("billing_error", "Your credit balance is too low"), ok])).err).toMatchObject({ code: "usage_limit" });
     expect((await run(() => [init, err("overloaded"), ok])).err).toMatchObject({ code: "usage_limit" });
+    expect((await run(() => [init, err("server_error", "API Error: 500"), { ...ok, is_error: true, result: "API Error: 500" }])).err).toMatchObject({ code: "unavailable" });
     const other = (await run(() => [init, err("invalid_request", "file 401.txt not found"), ok])).err;
     expect(other).toBeInstanceOf(Error);
     expect(other.code).toBeUndefined();

@@ -117,7 +117,7 @@ takes it today.
 
 ## AI and models
 
-- Every place AI is used (an AI Decide step, an AI Work step, an agent run) has a **model** choice: a specific
+- Every place AI is used (an AI Decide step, an AI Work step, an agent run) has a **model class** (a job in Settings → AI, with its fallbacks) and a **model** choice tried before it: a specific
   provider and model, or **Auto** (the default), where the app picks using today's routing (SPEC §4, model
   routing), failover and usage-limit handling.
 - The AI gateway, providers, failover, the MCP bridge and grants carry over unchanged. Grants

@@ -318,8 +318,8 @@ and six parts it makes, each a class that reaches the engine as `e`:
   state `$restarts`, and the third in a row during a step asks, whatever its kind. A step without a
   worktree first has leftover processes in its own workspace folder stopped. Approved writes that
   were `executing` are marked failed and never repeated.
-- **Held before it starts:** a build whose run is held at routing (every account paused, signed out
-  or over budget) leaves its saved session record, Retry from… marker and notes count as they were,
+- **Held before it starts:** a build whose run is held at routing (every account paused, signed out,
+  not answering or over budget) leaves its saved session record, Retry from… marker and notes count as they were,
   so when the hold ends it starts (or resumes) exactly as it was going to. A resume of a session the
   provider can't find starts it fresh with the step's own prompt and any pending message
   (`freshPrompt`), never the resume nudge alone.
@@ -337,6 +337,10 @@ and six parts it makes, each a class that reaches the engine as `e`:
   - `Gateway.markError` drops `unavailable` for an `ENOTFOUND` on a connection with no working call or
     check since its config was saved (`Runs.workedSince`). `runFunction` marks what a module function
     throws; errors already read, and an AI provider's, are left as they are (`settleError`).
+  - An AI provider that's down (`providerOutage`: a `status` of 500 or more, code `unavailable`, or a network
+    error; not a time limit) gives a `ProviderBlocked` with code `unavailable` (`heldBy`). `failed` runs the step again at once
+    when the provider had served the call, else when its hold ends, with the same 2-hour end and `outage:<branch>`
+    state. A run that worked for over 10 minutes before it was cut off starts that time anew.
   - Git at the remote: `runRemote` (no prompts, English messages) and `remoteError` in `github/exec.ts`.
   - MCP: `statusIn` reads an outage from a tool's error text; a server that exits during a write counts as no answer.
 - **Stopping a call:** `Principal.signal` ends a read (`untilStopped`) and reaches the connector as
@@ -361,7 +365,7 @@ and six parts it makes, each a class that reaches the engine as `e`:
   - `error`, `error_step` and `error_branches` are set before the line is followed: on the item, and for
     the branch in the `$errors` state, which `startBranches` hands on and `itemFields` reads for the
     branch whose step is executing.
-  - A provider that is blocked (`usage_limit`, `signed_out`, paused, or over a budget) is not a
+  - A provider that is blocked (`usage_limit`, `signed_out`, `unavailable`, paused, or over a budget) is not a
     failure. The step is held and tried again later.
 - **Needs you** holds one branch:
   - an Ask me (your choice is the output; your note becomes `{{feedback}}`);
@@ -596,9 +600,25 @@ for a day per provider (`models.list --refresh`).
 - **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
   `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`,
   `advisor`.
+- **A step's class** (`modelClass` on AI steps and AI triggers, no default so `graphHash` is
+  unchanged): the task kind its own calls are made as (`Engine.taskOf`), which picks the chain and is
+  what the call is recorded under. Left out: `defaultClass` in `src/shared/plan.ts` (AI Work and AI
+  triggers `build`, AI Decide `understand`, AI Decision Maker `decide`). An AI Decide step with grants is an
+  agent run: it's `build` when no account in `understand`'s chain can do those (`AiGateway.runsAgents`; one that's
+  only held counts, and is waited for).
+  `decide` is refused elsewhere (`classFits`). `Engine.check` reports it, and a class that is
+  turned off or an opt-in one with no chain. Module functions have no class. `image` on a step that
+  asks or runs an agent takes the image chain, then `build`'s; models tagged only
+  `image-generation` are skipped for such calls.
+- **`make_image`** (`src/core/image-tool.ts`): an own tool like `ask_advisor`, for agent runs whose
+  tools include Write or Edit, when `image` has its own chain with a provider that has
+  `generateImage` (`AiGateway.makesImages`). `{prompt, file?, shape?}` calls `AiGateway.image` on the
+  image chain (task `image`) and writes the file under the run's folder (or scratch): no path out of
+  it, links included, no dot folders, and never over a file the run's own calls didn't make. At most
+  `IMAGE_MAX_CALLS` (10) per run. `ImageRequest.signal` ends it with the step.
 - **The advisor** (`advisor`, opt-in: `OPT_IN_TASKS` in `src/core/ai.ts`): it never falls back to
   `default`'s chain, so with no chain of its own `chain("advisor")` is empty. When it has one, every
-  agent run (`Engine.aiRun`) opens the MCP bridge (even with no grants) with an extra own tool,
+  agent run (`Engine.aiRun`; not one whose class is `advisor`) opens the MCP bridge (even with no grants) with an extra own tool,
   `ask_advisor {question, context?}` (`BridgeSession.extra`), and its system prompt says when to use
   it. A call is an `askFull` on the advisor chain with no step override, task `advisor`, logged on the
   item's timeline; at most `ADVISOR_MAX_CALLS` (5) per run.
@@ -608,13 +628,13 @@ for a day per provider (`models.list --refresh`).
   turns the kind off. `models.routing` returns what's saved (`routing`) and what each kind uses
   (`chains`); `models.set-routing` sets one.
 - **Candidates are tried in order**, and the first available one is used:
-  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model` (an override). Its
-     job's other accounts follow it as fallbacks, used only while it's held by a usage limit or a
-     budget (not a sign-in problem, which waits for you). A provider test (`provider.test`) asks
-     only that provider.
+  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model` (an override). The
+     job's chain follows it (minus the same provider and model) and takes over for any reason a
+     chain step is skipped, sign-in included. `modelOnly` (`RouteReq.only`) leaves the chain out; so
+     does a provider test (`provider.test`).
   2. Otherwise the module's preference, then the job's chain.
 - **A candidate is skipped** when:
-  - its provider is missing, paused, signed out or over a provider budget;
+  - its provider is missing, paused, signed out, not answering or over a provider budget;
   - it can't do the call (no `run`, no `generateImage`, or `canAsk` refuses the schema);
   - its model is no longer listed;
   - it would stand in for a held one and its `maxDailyUsd` is used up (below).
@@ -818,7 +838,8 @@ All optional and off by default (`src/core/budgets.ts`; Settings → Budgets; `n
   subscription's API-equivalent cost counts only when a budget's `includeEquivalent` is on. Calls
   with no known cost are counted and shown, never guessed.
 - There is no per-item or per-step cost ceiling.
-- `ns limits` lists what holds AI work now: usage-limit pauses, sign-in problems and budgets.
+- `ns limits` lists what holds AI work now: usage-limit pauses, sign-in problems, providers that aren't
+  answering and budgets.
 
 ### Standing in (failover)
 
@@ -828,14 +849,20 @@ when a provider config with one is saved, e.g. imported: each entry goes right a
 step in every chain it applied to, then the list is cleared. The first time, a step without a model
 also gets the one its provider's Default model / Model for questions / Default image model picked.)
 - **When it applies:** a step is used when every earlier one was skipped. If an earlier one was
-  held (usage limit, provider budget or sign-in), the step stands in for the first held one:
+  held (usage limit, provider budget, sign-in or an outage), the step stands in for the first held one:
   its `maxDailyUsd` applies (today's spend on its provider standing in for that one), and the call
   is recorded as failover. If nothing is left the step waits without using a retry.
 - **Recorded:** every call made on a stand-in has `failover_from` set (the first held provider,
   whose spend counts against the step's cap), including later turns of a session kept there; the
   reason reads "Beta, failing over because Alpha …". Usage can be split by "failover".
   `ns limits` shows, for each provider, the accounts after it in some chain.
-- **Sessions in flight:** a step whose run hit a limit is retried within a minute. If the new route
+- **Outages:** `noteOutage` keeps, in memory, until when an account is left alone: `OUTAGE_FIRST_MS`, then
+  `OUTAGE_RECHECK_MS` when the next look fails too. A call that works, or saving the account, ends it; calls
+  failing together count once. `pastOutages` routes a question or an image again within the call, one try per
+  account. When every choice is held, the block's code is `unavailable` only if all of them are outages: any other
+  hold has no end. A `status()` with `unavailable` counts as an outage, not a sign-in problem.
+- **Sessions in flight:** a step whose run hit a limit is retried within a minute, and one whose provider went
+  down at once. If the new route
   is a different provider:
   - Same type and the same `sessionScope()` (Claude Code with the same config folder, Codex with the same account folder, e.g.
     subscription → API key on this machine): the same session resumes.

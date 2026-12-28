@@ -42,7 +42,7 @@ Never, in normal use. If a step fails, for example because the AI provider is do
 
 - **Use Slack too, or instead.** Add a trigger that watches your Slack connection, choose the channel, turn on **When the bot is mentioned**, and draw its line to **React with 👀**. Nothing else changes, because every reply and reaction goes back to where the question came from. Delete the Discord trigger if you don't want it.
 - **Use another source.** Any trigger whose items can be replied to works the same way, such as GitHub issues with a `question` label. Only Slack and Discord take reactions: for any other source, delete **React with 👀** and **Take the 👀 away**, and draw the trigger's line to **About Night Shift's work?**.
-- **Use a cheaper model.** **Write the answer** uses the model of the **Building** job (Settings → AI), which is often a large one. Open the step and pick a small one under **Model**, such as Claude Haiku: the answer needs only the facts it is given.
+- **Use a cheaper model.** **Write the answer** uses the model of the **Building** job (Settings → AI), which is often a large one. Open the step and pick a small one, such as Claude Haiku, under **Try this model first**, or pick a **Model class** that uses one: the answer needs only the facts it is given.
 - **Use another emoji.** Change **Emoji** on both 👀 steps, to the same one.
 - **Approve replies first.** Add an **Ask me** step between **Write the answer** and **Reply with the answer**.
 - **Look further back.** Change **Finished in the last (days)** on **Look up the work**.

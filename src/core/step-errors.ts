@@ -34,6 +34,19 @@ export function outageOf(e: unknown): "not-sent" | "no-answer" | null {
   return null;
 }
 
+/**
+ * An AI provider's outage: it answered with a server error, or couldn't be reached. Not a call that ran
+ * into a time limit: that question or run may just take long, on any account, and was maybe billed.
+ */
+export function providerOutage(e: unknown): boolean {
+  for (let x = e as { name?: string; code?: unknown; status?: unknown; cause?: unknown } | undefined, n = 0; x && typeof x === "object" && n < 5; x = x.cause as typeof x, n++) {
+    if (x.name === "TimeoutError" || x.code === "UND_ERR_HEADERS_TIMEOUT" || x.code === "UND_ERR_BODY_TIMEOUT") return false;
+    if (x.code === "unavailable" || (typeof x.status === "number" && x.status >= 500)) return true;
+    if (typeof x.code === "string" && (NOT_SENT.has(x.code) || NO_ANSWER.has(x.code))) return true;
+  }
+  return false;
+}
+
 /** Errors already read, or that aren't a connection's (an AI provider's): what they mean isn't worked out again further up. */
 const settled = new WeakSet<object>();
 export function settleError(e: unknown): unknown {

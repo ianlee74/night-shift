@@ -2,6 +2,7 @@
 //   HANG        hang after init (for cancel and restart); a resumed session doesn't hang
 //   HANG_EARLY  hang after init, before the session is saved, the first time only
 //   LIMIT       report a usage limit (resets at FAKE_CLAUDE_RESET, epoch seconds)
+//   APIDOWN     report the API answering 500
 //   CALL:<tool>:<json>   call a tool on the run's MCP server (one per line)
 //   ASK:<json>  (ask mode) answer with this JSON instead of {kind:"code"}
 // Every invocation appends {args, env} to FAKE_CLAUDE_LOG. Sessions are files in FAKE_CLAUDE_SESSIONS.
@@ -50,6 +51,10 @@ async function main() {
       out({ type: "result", is_error: true, api_error_status: 429, result: "You've hit your usage limit", session_id: "x" });
       return;
     }
+    if (prompt.includes("APIDOWN")) {
+      out({ type: "result", is_error: true, api_error_status: 500, result: "Internal server error", session_id: "x" });
+      return;
+    }
     const answer = asked(prompt) ?? { kind: "code" };
     out({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(answer), structured_output: answer, session_id: "ask-1", total_cost_usd: 0.002, usage, modelUsage: { "fake-model": {} } });
     return;
@@ -82,6 +87,10 @@ async function main() {
   if (prompt.includes("LIMIT")) {
     out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: Number(process.env.FAKE_CLAUDE_RESET) } });
     out({ type: "result", subtype: "error", is_error: true, result: "usage limit reached", session_id: id });
+    process.exit(1);
+  }
+  if (prompt.includes("APIDOWN")) {
+    out({ type: "result", subtype: "success", is_error: true, api_error_status: 500, result: "Internal server error", session_id: id });
     process.exit(1);
   }
   const results = [];

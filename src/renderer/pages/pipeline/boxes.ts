@@ -1,3 +1,4 @@
+import { jobLabel } from "../../../shared/plan.js";
 import { fmtInterval } from "../../../shared/schedule.js";
 import { canDisable, glyphOf, offOutputs, outputsOf, STEP_KINDS, subColor, subsOf, type Pipeline, type Step, type Trigger } from "./types.js";
 
@@ -62,7 +63,7 @@ export function boxes(p: Pipeline): Box[] {
         : s.kind === "action"
           ? `Action · ${s.function ?? (s.connector ? `${s.connector}/${s.tool ?? "?"}` : "?")}`
           : kindLabel(s.kind);
-  const tsub = (t: Trigger) => (t.kind === "ai" ? `AI trigger · ${t.model && t.model !== "auto" ? t.model : "auto"}` : t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
+  const tsub = (t: Trigger) => (t.kind === "ai" ? `AI trigger · ${t.model && t.model !== "auto" ? t.model : t.modelClass ? jobLabel(t.modelClass) : "auto"}` : t.kind === "schedule" ? `Schedule${t.connector ? ` · ${t.connector}/${t.tool ?? "?"}` : ""}` : `Trigger · ${t.connector ?? "?"}`);
   const icon = (kind: string, trigger: boolean) => {
     const g = glyphOf(kind, trigger);
     return { glyph: g.glyph, kind: g.label };

@@ -58,7 +58,9 @@ export interface Step {
   outputs?: string[];
   writes?: Record<string, unknown>;
   reads?: string[];
+  modelClass?: string;
   model?: string;
+  modelOnly?: boolean;
   grants?: Grant[];
   mode?: "text" | "agent";
   workspace?: { type: "folder" } | { type: "git"; connector: string; repo?: string; branchPrefix?: string; branch?: string } | { type: "repo"; connector: string; repo?: string };
@@ -103,7 +105,9 @@ export interface Trigger {
   kind: "connector" | "schedule" | "ai";
   connector?: string;
   prompt?: string;
+  modelClass?: string;
   model?: string;
+  modelOnly?: boolean;
   perRun?: number;
   query?: unknown;
   intervalSec?: number;
