@@ -187,7 +187,9 @@ request a feature** button. Pressing it downloads the update if needed (the butt
 first when steps are running, then installs and restarts Night Shift. Running steps pick up
 again after the restart; an action that may have changed something asks you first (see
 [Errors, questions and restarts](#errors-questions-and-restarts)). If the update fails, the
-button stays and you can press it again; its tooltip says what went wrong. Only the installed app updates, never a development build.
+button stays and you can press it again; its tooltip says what went wrong. Nothing downloads or
+installs until you choose to, unless you turn on **Update automatically** (Settings → App, off by
+default). Only the installed app updates, never a development build.
 
 **Backups before an update.** Before any update installs (**Update Now**, the startup prompt, an
 automatic install, or on quit), Night Shift saves a copy of its database, which holds every
@@ -197,16 +199,16 @@ project, pipeline, connection and setting, as
 newest. Secrets (`secrets.json`) aren't copied. If a backup fails, it is logged and the update
 still installs. To go back after a bad update:
 
-1. Quit Night Shift. If an update is waiting it installs on quit, so first turn **Update
-   automatically** off (Settings → App), or restore after it finishes.
+1. Quit Night Shift. If you turned on **Update automatically** (Settings → App), a waiting update
+   installs on quit, so first turn it off, or restore after it finishes.
 2. To go back to an older version, install that version's `Night-Shift-Setup.exe` from the
    project's Releases page. Pick the backup whose file name has the same version.
 3. In the Night Shift folder, move `night-shift.db` aside and delete `night-shift.db-wal` and
    `night-shift.db-shm` if they are there.
 4. Copy the backup from `update-backups` into the folder and rename it `night-shift.db`.
 5. Start Night Shift. Work done since the backup is gone. Secrets and connections' sign-ins stay
-   as they are now. To stop the newer version installing again straight away, turn **Update
-   automatically** off in Settings → App; Night Shift still offers the update with **Update Now**.
+   as they are now. Night Shift still offers the newer version with **Update Now**. If you turned
+   on **Update automatically**, turn it off in Settings → App to stop it installing again straight away.
 
 If you close Night Shift while an update is waiting and it wasn't installed, the next start
 asks **Update Night Shift?**: **Update now** installs it and restarts; **Later** keeps
@@ -3864,7 +3866,7 @@ steps pick the skills they may use under **Skills it may use** (see
 - **Theme:** Dark, Light or Follow Windows.
 - **Global pause:** **Pause all work** / **Resume all**.
 - **Starting and updates:** **Start Night Shift when I sign in to this PC** (it starts minimized
-  and runs nothing until a pipeline is started) and **Update automatically**. On: it downloads in
+  and runs nothing until a pipeline is started) and **Update automatically** (off by default). On: it downloads in
   the background and installs when nothing is running. Off: it checks only, and nothing
   downloads until you press **Update Now** in the title bar. While it is on, an update that is
   downloaded but not yet installed installs the next time Night Shift quits, after a backup (see

@@ -196,7 +196,7 @@ function Running({ status }: { status: AppStatus | null }) {
         </div>
         <div>
           <Toggle
-            on={update.data?.auto ?? true}
+            on={update.data?.auto ?? false}
             disabled={!update.data || act.busy}
             onChange={(auto) => void act.attempt(() => call<{ auto: boolean }>("update.set", { auto })).then((r) => r.ok && update.setData(r.value))}
             label="Update automatically"

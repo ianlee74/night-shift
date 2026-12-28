@@ -493,7 +493,7 @@ app.whenReady().then(() => {
     enabled: async () => {
       const r = await callHost("update.settings", {});
       if (!r.ok) return null;
-      return (r.result as { auto?: boolean })?.auto !== false;
+      return (r.result as { auto?: boolean })?.auto === true;
     },
     current: app.getVersion(),
     memory: {

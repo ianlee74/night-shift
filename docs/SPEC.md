@@ -1378,7 +1378,7 @@ resolver:
   whether `update.auto` is on) and every hour. `check()` returns a `CheckResult`
   (`up-to-date` / `available` / `error` / `unavailable`) taken from the updater's events, shares
   one in-flight check, and skips the feed while downloading or installing. Background errors are
-  only logged. `update.auto` gates the background download and the idle
+  only logged. `update.auto` (off by default) gates the background download and the idle
   install (only when nothing is running). Update Now in the title bar runs
   `quitAndInstall(silent, runAfter)` right away, after a confirm when steps are running.
   Settings → About's Update now (`ns:update` `update-now`, `updateNow()`) checks, then does the
@@ -1387,8 +1387,8 @@ resolver:
   or once the running version is not older). If it is still pending at the next start, the first
   `update-available` shows the startup prompt (Update now / Later, waiting for the window to be
   restored after a `--hidden` start); Later stores `declined` so that version doesn't prompt
-  again. A downloaded update still installs silently on quit (`autoInstallOnAppQuit`), which only
-  happens when a download finished.
+  again. With `update.auto` on, a downloaded update installs silently on quit
+  (`autoInstallOnAppQuit`, set in `beforeQuit()`); when it is off, or the engine can't say, it doesn't.
   Before any install the controller calls its `backup()` dependency
   (`writeUpdateBackup`, `src/main/update-backup.ts`): `VACUUM INTO` a `.tmp` file in
   `<home>/update-backups/`, renamed to `night-shift-v<version>-<YYYYMMDD>-<HHMMSS>.db` (UTC, `-n`

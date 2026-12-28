@@ -7,7 +7,7 @@ import { UpdateController, type UpdateDeps } from "./update-state.js";
  * hour, whether or not **Update automatically** is on (Settings → App has Check for updates, and
  * About has Update now, which checks and installs straight away). A found version is remembered in `update.json`; if Night Shift
  * quits before installing it, the next start asks Update now or Later. When Update automatically
- * is on, the update downloads in the background and installs while nothing is running (checked
+ * is on (it is off by default), the update downloads in the background and installs while nothing is running (checked
  * every five minutes), then restarts. When it is off, nothing downloads or installs until Update
  * Now in the title bar (or the startup prompt) is used, which installs immediately. Before any
  * install (including install on quit) the database is copied to `update-backups/`. Development

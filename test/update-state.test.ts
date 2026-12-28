@@ -484,6 +484,20 @@ describe("UpdateController backups", () => {
     expect(s.d.backup).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't install on quit when the engine can't say, or hasn't yet said, that Update automatically is on", async () => {
+    let answer: Promise<boolean | null> = Promise.resolve(true);
+    const s = setup({ enabled: () => answer as Promise<boolean> });
+    ready(s);
+    answer = Promise.resolve(null);
+    await s.c.beforeQuit();
+    expect(s.u.autoInstallOnAppQuit).toBe(false);
+    s.u.autoInstallOnAppQuit = true;
+    answer = new Promise(() => {});
+    void s.c.beforeQuit();
+    expect(s.u.autoInstallOnAppQuit).toBe(false);
+    expect(s.d.backup).not.toHaveBeenCalled();
+  });
+
   it("stops the engine before the installer starts", async () => {
     const order: string[] = [];
     const s = setup({ stopEngine: async () => void order.push("stopped") });
