@@ -54,10 +54,10 @@ export function AccountsView({ initial }: { initial?: string }) {
   if (!list.data) return <Loading />;
   const types = (mods.data?.types ?? []).filter((t) => t.kind === "provider");
   const current = draft ?? list.data.find((p) => p.id === sel) ?? list.data[0] ?? null;
-  const problemOf = (id: string) => (problems.data ?? []).find((p) => p.key === `provider:${id}` || p.key === `limit:${id}`)?.text;
+  const problemOf = (id: string) => (problems.data ?? []).find((p) => p.key === `provider:${id}` || p.key === `limit:${id}` || p.key === `outage:${id}`)?.text;
   const line = (p: Provider) => {
     const t = today.data?.[p.id];
-    if (t?.held) return { text: t.held.code === "usage_limit" ? "Paused: usage limit" : t.held.code === "budget" ? "Over its budget" : "Signed out", bad: true };
+    if (t?.held) return { text: t.held.code === "usage_limit" ? "Paused: usage limit" : t.held.code === "budget" ? "Over its budget" : t.held.code === "unavailable" ? "Not answering" : "Signed out", bad: true };
     const m = limits.data?.[p.id];
     const w = m && m.kind === "subscription" ? mainWindows(m) : null;
     const pct = (x?: { usedPct?: number }) => (x?.usedPct !== undefined ? `${x.usedPct}%` : null);

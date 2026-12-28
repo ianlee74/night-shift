@@ -25,7 +25,7 @@ export interface Job {
 /** The jobs in the order Settings → AI shows them. */
 export const JOBS: Job[] = [
   { task: "default", label: "Most work", help: "The Assistant, the pipeline designer, and every job set to Same as most work." },
-  { task: "build", label: "Building", help: "AI Work steps, AI triggers, and AI Decide steps that read connections. Agent runs only offer models that can run as an agent." },
+  { task: "build", label: "Building", help: "AI Work steps and AI triggers, and AI Decide steps that read connections when no model for Reading new items can run as an agent. Agent runs only offer models that can run as an agent." },
   { task: "understand", label: "Reading new items", help: "AI Decide steps (method AI) and module functions' questions." },
   { task: "decide", label: "Decisions", help: "Yes/no and pick-one questions: AI Decision Maker steps and module functions." },
   { task: "summarize", label: "Summaries", help: "Summaries, such as handing a session over to another account." },
@@ -42,8 +42,12 @@ type Classed = { kind: string; method?: string; mode?: string; grants?: unknown[
 /** A step whose AI calls follow its Model class: AI Work, AI Decide and AI Decision Maker (a module function's don't). */
 export const classed = (s: Classed): boolean => s.kind === "build" || (s.kind === "decision" && (s.method === "ai" || s.method === "decider" || s.method === undefined));
 
-/** The job a step is done as when it has no Model class of its own. One that reads connections is an agent run. */
-export const defaultClass = (s: Classed): string => (s.kind === "decision" && s.method === "decider" ? "decide" : s.kind === "decision" && !s.grants?.length ? "understand" : "build");
+/**
+ * The job a step is done as when it has no Model class of its own. An AI Decide step that reads
+ * connections is an agent run: `runs` says whether a job's chain has an account for those.
+ */
+export const defaultClass = (s: Classed, runs: (task: string) => boolean = () => true): string =>
+  s.kind !== "decision" ? "build" : s.method === "decider" ? "decide" : s.grants?.length && !runs("understand") ? "build" : "understand";
 
 /**
  * Whether a step or trigger may have this class. Decisions is only for AI Decision Maker steps: its

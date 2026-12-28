@@ -9,7 +9,7 @@ import { MemorySecrets } from "../src/core/gateway.js";
 import { PipelineConfig } from "../src/core/graph.js";
 import { imagePath } from "../src/core/image-tool.js";
 import { Registry } from "../src/core/modules.js";
-import { chainDoes } from "../src/shared/plan.js";
+import { chainDoes, defaultClass } from "../src/shared/plan.js";
 import { defineConnector, defineProvider, type ImageRequest, type ProviderRunRequest } from "../src/sdk/index.js";
 
 /** A step's Model class (whose chain does it), its own model in front of that chain, and the make_image tool. */
@@ -130,6 +130,51 @@ describe("Model class", () => {
     const t = setup(DECIDE, { understand: [{ provider: "big", model: "u" }], build: [{ provider: "big", model: "b" }] });
     await t.settle();
     expect(calls).toEqual([{ provider: "big", kind: "ask", model: "u" }]);
+  });
+
+  describe("an AI Decide step that reads connections", () => {
+    const READS = { ...DECIDE, grants: [{ connector: "notes" }] };
+    const build = [{ provider: "main", model: "b" }];
+
+    it("goes by Reading new items, past accounts that can't run agents", async () => {
+      const t = setup(READS, { understand: [{ provider: "paint", model: "p" }, { provider: "big", model: "u" }], build });
+      await t.settle();
+      expect(calls).toEqual([{ provider: "big", kind: "run", model: "u" }]);
+      expect(t.ai()[0]).toMatchObject({ task: "understand", ok: 1 });
+    });
+
+    it.each([
+      ["none of its accounts can run agents", [{ provider: "paint", model: "p" }]],
+      ["it's turned off", []],
+    ])("goes by Building when %s", async (_n, understand) => {
+      const t = setup(READS, { understand, build });
+      await t.settle();
+      expect(calls).toEqual([{ provider: "main", kind: "run", model: "b" }]);
+      expect(t.ai()[0]).toMatchObject({ task: "build" });
+    });
+
+    it("waits for an account that can but is held, rather than going by Building", async () => {
+      const t = setup(READS, { understand: [{ provider: "big", model: "u" }], build });
+      t.s.setSetting("provider.paused.big", Date.now() + 3_600_000);
+      await t.settle();
+      expect(calls).toEqual([]);
+      expect(t.e.runs.branches(t.item().id)[0]).toMatchObject({ status: "ready", attempts: 0 });
+    });
+
+    it("a class of its own wins, and AI Work that reads connections stays with Building", async () => {
+      const chains = { understand: [{ provider: "big", model: "u" }], build, quick: [{ provider: "big", model: "q" }] };
+      await setup({ ...READS, modelClass: "quick" }, chains).settle();
+      await setup({ ...TEXT, grants: READS.grants }, chains).settle();
+      expect(calls.map((c) => c.model).slice(0, 2)).toEqual(["q", "b"]);
+    });
+
+    it("the editor names the same class", () => {
+      expect(defaultClass(READS)).toBe("understand");
+      expect(defaultClass(READS, () => false)).toBe("build");
+      expect(defaultClass(DECIDE, () => false)).toBe("understand");
+      expect(defaultClass({ ...READS, method: "decider" })).toBe("decide");
+      expect(defaultClass({ ...TEXT, grants: READS.grants })).toBe("build");
+    });
   });
 
   it("Decisions is only for an AI Decision Maker", () => {

@@ -118,7 +118,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `outputs` (Outputs; list of string; default `[]`): (no description)
 - `writes` (Writes; names with values; default `{}`): (no description)
 - `reads` (Reads; list of string; default `[]`): (no description)
-- `modelClass` (Model class; one of `"default"`, `"build"`, `"understand"`, `"decide"`, `"summarize"`, `"advisor"`, `"image"`, `"quick"`, `"deliver"`, `"monitor"`): AI steps: the job (Settings → AI) whose models, with their fallbacks, do the step. Left out: build for AI Work and any step with grants, understand for AI Decide, decide for an AI Decision Maker (only it may use decide).
+- `modelClass` (Model class; one of `"default"`, `"build"`, `"understand"`, `"decide"`, `"summarize"`, `"advisor"`, `"image"`, `"quick"`, `"deliver"`, `"monitor"`): AI steps: the job (Settings → AI) whose models, with their fallbacks, do the step. Left out: build for AI Work, understand for AI Decide (with grants, build when no account of understand can do agent runs), decide for an AI Decision Maker (only it may use decide).
 - `model` (Model; text; default `"auto"`): A model to try before the class's: provider or provider/model. auto: none.
 - `modelOnly` (Model only; true or false): Use only `model`, never the class's.
 - `grants` (Grants; list of objects; default `[]`): (no description)

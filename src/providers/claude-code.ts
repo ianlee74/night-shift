@@ -281,6 +281,13 @@ interface Cfg {
   maxTurns?: number;
 }
 
+/**
+ * Whether Claude Code's error says Anthropic's service is down or can't be reached: a server error, or no
+ * connection. Read only from its own "API Error" line, never from what a tool or MCP server printed.
+ */
+export const apiDown = (text: string, status?: number | null): boolean =>
+  (typeof status === "number" && status >= 500) || /\bAPI Error:?\s*\(?(?:repeated )?5\d\d\b|\bAPI Error:?\s*(?:the )?(?:socket )?connection (?:error|was closed)|\bunable to connect to (?:the )?API\b/i.test(text);
+
 const USAGE_LIMIT_TEXT = /usage limit|limit reached|out of extra usage|rate limit/i;
 
 /**
@@ -448,8 +455,11 @@ export default defineProvider({
     }
 
     function classify(text: string, apiStatus?: number | null, resetsAt?: string): ProviderError | null {
+      const down = () => Object.assign(perr("unavailable", `Claude Code: ${text.slice(0, 300)}`), apiStatus ? { status: apiStatus } : {});
+      if (apiStatus && apiStatus >= 500) return down();
       if (apiStatus === 429 || USAGE_LIMIT_TEXT.test(text)) return perr("usage_limit", `Claude Code usage limit: ${text.slice(0, 200)}`, resetsAt);
       if (apiStatus === 401 || SIGNED_OUT_TEXT.test(text)) return perr("signed_out", `Claude Code isn't signed in: ${text.slice(0, 200)}`);
+      if (apiDown(text)) return down();
       return null;
     }
 

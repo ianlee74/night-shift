@@ -1,5 +1,5 @@
 import { defineProvider, type Capability, type ModelInfo, type Usage } from "../sdk/index.js";
-import { billed, callJson } from "./http.js";
+import { billed, callJson, notOk } from "./http.js";
 
 /**
  * OpenAI by API key: structured answers through the Responses API (`text.format` json_schema),
@@ -163,7 +163,7 @@ export default defineProvider({
           const r = await api<any>("/models");
           return { ok: true, detail: `${(r?.data ?? []).length} models available` };
         } catch (e) {
-          return { ok: false, detail: (e as Error).message };
+          return notOk(e);
         }
       },
     };

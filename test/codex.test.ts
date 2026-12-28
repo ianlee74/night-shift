@@ -249,6 +249,21 @@ describe("Codex provider", () => {
     expect(t.engine.ai.pausedUntil("cx")).toBe(reset);
   }, 30_000);
 
+  it("an outage reported by Codex holds the account, for a question and for a run, without spending a retry", async () => {
+    const t = await setup();
+    await expect(t.engine.ai.ask(undefined, { prompt: "APIDOWN", schema: (z) => z.object({ kind: z.string() }) }, {})).rejects.toMatchObject({ code: "unavailable" });
+    expect(t.invocations()).toHaveLength(1);
+    t.engine.ai.reset("cx");
+    const id = t.item("APIDOWN");
+    t.engine.tick();
+    await t.engine.idle();
+    expect(t.invocations()).toHaveLength(2);
+    expect(t.branch(id)).toMatchObject({ status: "ready", attempts: 0 });
+    // The account is left alone: a question isn't sent to it.
+    await expect(t.engine.ai.ask(undefined, { prompt: "x", schema: (z) => z.object({ kind: z.string() }) }, {})).rejects.toMatchObject({ code: "unavailable" });
+    expect(t.invocations()).toHaveLength(2);
+  }, 30_000);
+
   it("after a restart, the run resumes the same Codex thread and counts only the new turn's usage", async () => {
     const t = await setup();
     const id = t.item("HANG");
