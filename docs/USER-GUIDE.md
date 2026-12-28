@@ -3044,7 +3044,9 @@ Settings → **Connectors** lists them; **Add** opens a gallery of guided setups
 Night Shift connect?"). Each setup is saved as you go and ends with **Test** (a real check) and,
 for connectors that can send, a test message. A connector's page has **Run setup again**,
 **Test**, **Remove…** and **All settings** (every setting, its secrets and **Show tools**: each
-tool and whether it reads or writes).
+tool and whether it reads or writes). **Used by** lists the pipelines, in every project, that use
+the connector in a trigger, a step, a step's AI tools or a step's repo, each with its project; click
+one to open it. Stopped pipelines are listed too.
 
 | Type | What it does |
 |---|---|
@@ -3102,6 +3104,10 @@ source** and get an emoji with **React to source**. To set one up:
    channel also needs the bot added to it, or Discord doesn't show it to the bot at all: **Edit
    Channel → Permissions → Add members or roles**, choose the bot, and allow those same four.
 3. Press **Test**: it says which bot it's signed in as and how many servers it's in.
+
+When a trigger watches several channels and the bot can't read one of them (it was deleted, or the bot
+lost its access), the others are still checked, and Needs attention says which one and why until it can be
+read again or you take it off the trigger.
 
 A reply answers the message that asked and pings only the person who wrote it; other mentions in it
 are switched off, and links get no preview. Discord takes 2,000 characters a message, so a longer reply is cut.
@@ -3195,7 +3201,9 @@ the Most work chain, and **Turn off** turns a job off (nothing does it; a call f
 The Advisor has **Remove** instead of both: runs then have no advisor.
 
 A step's own model (**Try this model first**) goes in front of its class's chain, and the chain
-takes over whenever it can't be used, unless the step has **Only this model** on. `newest:<prefix>` as a model follows the newest listed model with
+takes over whenever it can't be used, unless the step has **Only this model** on. So to give one step a
+smaller, cheaper model than its kind uses, pick another **Model class** on that step, or a model to
+try first. `newest:<prefix>` as a model follows the newest listed model with
 that prefix. Use only accounts you are entitled to use under the vendor's terms.
 
 From the command line, `ns call models.routing` shows every job's chain, and `ns call
@@ -3611,7 +3619,8 @@ tiles; pick a tile to change it in the panel beside them:
   repos come from. A pipeline step or trigger using any other connection fails ("The project … can't
   use …"), and the pipeline check lists it as an error. Replies to you on your own channel are not
   limited. A code connection's (GitHub, Azure DevOps) tile says how many repos the project has from it ("no repos yet:
-  pick them" when none). Pick it to choose **Repos in <project>**: tick the repos its pipelines may
+  pick them" when none). Pick any connection to see **Used by**: this project's pipelines that use it
+  now; click one to open it. For a code connection, also choose **Repos in <project>**: tick the repos its pipelines may
   use from the list of repos the account can reach (**Filter, or type any owner/name**; a typed
   `owner/name` that isn't listed gets **+ Add owner/name**). Ticked repos appear under **Code**,
   with **Open PR** access, where you set their access, checkout and base branch. Unticking the last

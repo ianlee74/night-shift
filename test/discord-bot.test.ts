@@ -160,6 +160,25 @@ describe("the Discord bot", () => {
     expect(schema.properties.channels.items.suggest).toBe("discordChannel");
   });
 
+  it("still checks the other channels when it can't read one, and says which", async () => {
+    const { d, c } = await setup();
+    const BOTS = "300000000000000003";
+    const check = (...channels: string[]) => c.intake!.poll({ channels }, null);
+    d.more = [{ id: BOTS, name: "bots", type: 0 }];
+    d.say(`<@${BOT.id}> what's next?`, { mentions: [BOT] });
+    const all = await check(BOTS, "#night-shift");
+    expect(all.items).toHaveLength(1);
+    expect(all.problem).toBeUndefined();
+    d.closed.add(BOTS);
+    const some = await check(BOTS, "#nope", "300000000000000008", "#night-shift");
+    expect(some.items).toHaveLength(1);
+    expect(some.problem).toMatch(/^#bots can't be read: Discord answered 403: .* in that channel\. D can't find a Discord channel named #nope\. .*\. The channel with ID 300000000000000008 can't be read: Discord answered 404: 404: Not Found\. The other channels are still checked\.$/);
+    // None left to read, or trouble that isn't one channel's: the check fails.
+    await expect(check(BOTS, "#nope")).rejects.toThrow(/#bots can't be read.*named #nope/);
+    d.limitNext = 100;
+    await expect(check("#night-shift", BOTS)).rejects.toThrow(/rate limit/);
+  });
+
   it("says what's wrong: no token, a token Discord refuses, an unknown channel, no server", async () => {
     const none = await setup({}, {});
     await expect(poll(none.c)).rejects.toThrow(/needs its botToken secret/);

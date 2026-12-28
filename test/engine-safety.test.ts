@@ -262,6 +262,18 @@ describe("a trigger", () => {
     expect([...t.e.attention.keys()]).toEqual([]);
   });
 
+  it("takes in what it could read, and says what it couldn't until a check that reads it all", async () => {
+    const t = engineWith({ steps: [act("a")], edges: line("a") });
+    t.src.problem = "#bots can't be read.";
+    await t.settle();
+    expect(t.calls).toEqual(["a"]);
+    expect(t.e.attention.get("trigger:p:in")?.text).toBe("P: in: #bots can't be read.");
+    t.src.problem = undefined;
+    t.clock.now += 61_000;
+    await t.settle(1);
+    expect(t.e.attention.has("trigger:p:in")).toBe(false);
+  });
+
   it("leaves no warning when it is removed while a check that fails is under way", async () => {
     const t = engineWith({ steps: [act("a")], edges: line("a") });
     let fail = () => {};

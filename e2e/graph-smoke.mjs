@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
 import { checkProjectIcons } from "./project-icons.mjs";
+import { checkUsedBy } from "./used-by.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE = path.join(root, "test", "fixtures", "fake-claude.mjs");
@@ -86,6 +87,8 @@ try {
   if (!only) {
     await checkProjectIcons({ page, call, shots, consoleErrors, project: "demo", pipeline: "notes" });
     console.log("project icons: ok");
+    await checkUsedBy({ page, call, shots, dir });
+    console.log("used by: ok");
   }
   await call("pipeline.start", { id: "notes" });
 

@@ -1,5 +1,5 @@
 import { stringify as stringifyYaml } from "yaml";
-import { connectorsOf } from "./backup.js";
+import { connectionsOf } from "../shared/workspace.js";
 import type { PipelineConfig } from "./graph.js";
 import type { Registry } from "./modules.js";
 import { exportable } from "./samples.js";
@@ -101,7 +101,7 @@ export function exportProject(
   }
 
   const ids = new Set<string>();
-  for (const p of pipelines) for (const c of connectorsOf(p as any)) ids.add(c);
+  for (const p of pipelines) for (const c of connectionsOf(p as any)) ids.add(c);
   for (const c of ws?.connectors ?? []) ids.add(c);
   for (const r of ws?.repos ?? []) ids.add(r.connector);
   const connectors: any[] = [];
@@ -315,7 +315,7 @@ export function projectDocOf(raw: any): Record<string, any> {
 const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
 /** The connection ids a pipeline file entry uses. */
-const usesOf = (p: any): string[] => [...connectorsOf({ triggers: arr(p.triggers), steps: arr(p.steps).map((st: any) => ({ ...st, grants: arr(st.grants) })) } as any)];
+const usesOf = (p: any): string[] => [...connectionsOf({ triggers: arr(p.triggers), steps: arr(p.steps).map((st: any) => ({ ...st, grants: arr(st.grants) })) } as any)];
 
 const runsProgram = (c: any) => !!programOf(String(c.type), c.config);
 

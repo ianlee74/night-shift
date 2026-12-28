@@ -153,9 +153,13 @@ export class Intake {
     this.e.publish("trigger.checked", { pipeline: p.id, trigger: t.id, checking: true });
     return this.e.track(
       (t.kind === "ai" ? this.fireAi(p, t, now) : t.kind === "schedule" ? this.fireSchedule(p, t, now) : this.pollConnector(p, t, cursor, now))
-        .then(() => {
-          this.e.attention.delete(`trigger:${key}`);
+        .then((problem) => {
           this.scheduleRetry.delete(key);
+          const k = `trigger:${key}`;
+          if (!problem || !this.nowOf(p, t)) return void this.e.attention.delete(k);
+          const text = `${p.name}: ${t.name ?? t.id}: ${problem}`;
+          if (this.e.attention.get(k)?.text !== text) this.e.log(`trigger ${key}: ${problem}`);
+          this.e.attention.set(k, { at: this.e.clock(), text });
         })
         .catch((e) => {
           // Removed while it was checking: its warning would never go, as only its own next check clears it.
@@ -300,7 +304,8 @@ export class Intake {
     return { p: cur, t: ct, changed: reads(ct) !== reads(t), stopped: !!p.running && !cur.running };
   }
 
-  private async pollConnector(p: PipelineConfig, t: Trigger, cursor: string | null, now: number) {
+  /** Checks a connection's source and takes in what it found. Gives back what the check couldn't read, if only part of it failed. */
+  private async pollConnector(p: PipelineConfig, t: Trigger, cursor: string | null, now: number): Promise<string | void> {
     const impl = await this.e.gateway.instance(t.connector!, p.id);
     if (!impl.intake) throw new Error(`connection "${t.connector}" has no intake`);
     const once = () => this.e.gateway.onePassIntake(t.connector!, p.id);
@@ -344,6 +349,7 @@ export class Intake {
     if (whole && r.complete === true) this.e.store.noteMissing(p.id, t.connector!, t.id, new Set(r.items.map((i) => i.ref)));
     // With some left, the next check starts where this one did, so it finds them again if they still match.
     this.e.runs.setTriggerState(p.id, t.id, left ? cursor : r.cursor, now);
+    return r.problem;
   }
 
   /**

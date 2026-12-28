@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useCall } from "../../lib";
 import type { Workspace } from "../../../shared/workspace";
+import { UsedByPipelines } from "./UsedByPipelines";
 import { matches, type Project, type Connector, type RepoChoices, type Pick, CONFIG, withRepo } from "./project-model";
 
 /** A code host's repos, ticked for the project. */
@@ -51,6 +52,7 @@ export function CodeHostRepos(props: { p: Project; c: Connector; ws: Workspace; 
         Tick the repos this project's pipelines may use. They reach only these, each as far as its access says (pick its tile under Code to change that, its local checkout or its base
         branch). {mine.length ? "" : "With none ticked, every step and trigger on this connection fails."}
       </p>
+      <UsedByPipelines connector={c.id} project={props.p.id} />
       <h3 className="pj-sub">
         Repos in {props.p.name} ({mine.length})
       </h3>
