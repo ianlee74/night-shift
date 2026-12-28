@@ -5,8 +5,8 @@ import { retryAfter } from "../connectors/http.js";
 import { defineProvider, type Capability, type ModelInfo, type ProviderRunRequest, type RunResult, type Usage } from "../sdk/index.js";
 import { childEnv } from "./child-env.js";
 import { runAgent } from "./child.js";
-import { agentCall, agentEnv, CLAUDE_ENV, eventsOf, homeOf, limitOf, mainModel, passEnvField, resultProblem } from "./claude-code.js";
-import { billed, pause, perr } from "./http.js";
+import { agentCall, agentEnv, apiDown, CLAUDE_ENV, eventsOf, homeOf, limitOf, mainModel, passEnvField, resultProblem } from "./claude-code.js";
+import { billed, notOk, pause, perr } from "./http.js";
 import { ANTHROPIC_PRICES_COPY, readAnthropicPrices, withClaudePrices } from "./price-pages.js";
 import { checkPrograms, findClaude, installText, programInfo, resolveEnv } from "./programs.js";
 
@@ -114,15 +114,16 @@ export class ApiFailure extends Error {
     readonly errorType?: string,
     readonly errorCode?: string,
     readonly retryAfterHeader?: string | null,
+    cause?: unknown,
   ) {
-    super(message);
+    super(message, cause === undefined ? undefined : { cause });
   }
 }
 
 /** Turns the HTTP helper's error into the codes routing understands. Never includes the key. */
 export function mapError(name: string, e: unknown): Error {
   if (e instanceof ApiFailure) {
-    if (e.status === 0) return new Error(`${name} couldn't be reached: ${e.message}`);
+    if (e.status === 0) return new Error(`${name} couldn't be reached: ${e.message}`, { cause: e.cause });
     const msg = e.message;
     if (e.status === 401 || e.errorType === "authentication_error") return perr("signed_out", `${name} refused the API key`);
     if (e.status === 402 || e.errorType === "billing_error") return perr("usage_limit", `${name}: ${msg}`);
@@ -131,7 +132,7 @@ export function mapError(name: string, e: unknown): Error {
       const ra = retryAfter(e.retryAfterHeader ?? null, 0);
       return perr("usage_limit", `${name}: ${e.status === 529 ? "overloaded" : "rate limited"}`, new Date(Date.now() + (ra > 0 ? ra : 60) * 1000).toISOString());
     }
-    return new Error(`${name} answered ${e.status}: ${msg}`);
+    return Object.assign(new Error(`${name} answered ${e.status}: ${msg}`), { status: e.status });
   }
   return e as Error;
 }
@@ -242,7 +243,7 @@ export default defineProvider({
             continue;
           }
           const why = timedOut ? `no answer within ${Math.round(o.timeoutMs / 60_000)} minutes` : String((e as Error).cause && ((e as any).cause.code ?? (e as any).cause.message) || (e as Error).message);
-          throw new ApiFailure(0, why);
+          throw new ApiFailure(0, why, undefined, undefined, undefined, e);
         }
         let body: any;
         try {
@@ -294,6 +295,7 @@ export default defineProvider({
       if (code === "usage_limit") return perr("usage_limit", `${ctx.name}: ${typed}${text ? `: ${text.slice(0, 200)}` : ""}`, resetsAt ?? new Date(Date.now() + 60_000).toISOString());
       if (SIGNED_OUT.test(text)) return perr("signed_out", `${ctx.name} refused the API key: ${text.slice(0, 200)}`);
       if (LIMITED.test(text)) return perr("usage_limit", `${ctx.name}: ${text.slice(0, 200)}`, resetsAt ?? new Date(Date.now() + 60_000).toISOString());
+      if (typed === "server_error" || apiDown(text)) return perr("unavailable", `${ctx.name}: ${text.slice(0, 300) || "server error"}`);
       return null;
     }
 
@@ -471,8 +473,7 @@ export default defineProvider({
           const [cc] = await checkPrograms({ only: ["claude-code"] });
           return { ok: true, detail: cc?.found ? "API key accepted" : `API key accepted; agent runs need Claude Code, which isn't installed (${programInfo("claude-code").installUrl})` };
         } catch (e) {
-          const err = mapError(ctx.name, e) as Error & { code?: string };
-          return { ok: false, detail: err.message };
+          return notOk(mapError(ctx.name, e));
         }
       },
     };

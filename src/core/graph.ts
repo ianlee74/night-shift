@@ -109,7 +109,7 @@ export const Step = z
     writes: Fields.default({}),
     /** Code steps: the fields given to the code. */
     reads: z.array(fieldName).default([]),
-    modelClass: ModelClass.optional().describe("AI steps: the job (Settings → AI) whose models, with their fallbacks, do the step. Left out: build for AI Work and any step with grants, understand for AI Decide, decide for an AI Decision Maker (only it may use decide)."),
+    modelClass: ModelClass.optional().describe("AI steps: the job (Settings → AI) whose models, with their fallbacks, do the step. Left out: build for AI Work, understand for AI Decide (with grants, build when no account of understand can do agent runs), decide for an AI Decision Maker (only it may use decide)."),
     model: z.string().min(1).default("auto").describe("A model to try before the class's: provider or provider/model. auto: none."),
     modelOnly: z.boolean().optional().describe("Use only `model`, never the class's."),
     /** Connections the AI may read while it works (read only: only actions write). */

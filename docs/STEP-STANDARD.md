@@ -33,6 +33,12 @@ wait, use no retry, and go on by themselves. Every step now does the same.
   minutes, for up to 2 hours. Then it counts as a failure and takes `error` at once.
 - An AI provider that is paused, signed out, out of quota or over budget holds the step for as long
   as that lasts.
+- An AI provider that's down (a 5xx answer, no connection) is left alone for a minute, then 5 minutes at a
+  time while it stays so, and the job's chain goes on without it: a question or an image within the same
+  call, an agent run by running the step again at once, which hands its session over. With no other account
+  the step waits, for up to 2 hours as for any service. A held account among the others (a limit, a budget, a
+  sign-in) is waited for as long as that lasts. `providerOutage` is the one place that decides. A question or run that
+  hits its own time limit isn't an outage: it may take as long on any account, and was maybe billed.
 - None of these uses a retry, and the item says what it's waiting for.
 - A connector gives its errors a `status` (the HTTP code) or keeps the error's `code`, so the gateway
   can tell an outage from a refusal. `markCallError` is the one place that decides. It also reads what
@@ -192,6 +198,7 @@ Every step kind and built-in function was compared with the rules when this was 
 | 3 | A write was sent again when its MCP server quit in the middle of it. | actions |
 | 6 | Stopping a step didn't end a connector's read. | monitors, functions |
 | 8 | Two failures that don't meet in a Join shared one `{{error}}`. | every step |
+| 2 | An AI provider that was down used up the retries, though the job's chain had other accounts, or counted as signed out. | every AI call |
 | 11 | Cancel left behind a write whose answer was lost. | `create_pr`, `assign`, `update_issue`, `set_issue_type`, issue links, `git-push` |
 
 ## Known gaps
@@ -201,6 +208,10 @@ Every step kind and built-in function was compared with the rules when this was 
 - **An MCP server's own errors** are plain text. Only what programs print for an outage is recognised
   (`ECONNREFUSED`, `503 Service Unavailable`); any other wording uses the retries. A write that wasn't
   reached uses them too, since the tool may have done part of its work.
+- **An agent run's outage** is known from Claude Code's or Codex's own words for it (`apiDown`, `codexDown`);
+  any other wording uses the retries.
+- **An AI account with a mistyped service address** looks like one that can't be reached, so its work goes to
+  the next account, or waits up to 2 hours.
 - **A connection that hasn't worked since it was last saved** (new, or just edited) and is first used during an
   outage where its address can't be looked up seems mistyped, so it uses the retries.
 - **A pull request someone else opens** from the item's branch within 10 minutes of a try with no answer

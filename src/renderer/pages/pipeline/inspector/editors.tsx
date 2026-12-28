@@ -95,8 +95,6 @@ export function ModelFields({ at, ctx, use, onChange }: { at: { kind: string; me
   const project = ctx.pipeline.project;
   const routing = useCall<{ routing: Record<string, Chain>; chains: Record<string, Chain> }>("models.routing", { project }, ["config.changed"]);
   const chains = routing.data?.chains;
-  const own = defaultClass(at);
-  const task = at.modelClass ?? own;
   const off = (t: string) => routing.data?.routing[t]?.length === 0;
   const optIn = (t: string) => !!JOBS.find((j) => j.task === t)?.optIn;
   /** Why a class can't do this step, in a few words. */
@@ -109,6 +107,9 @@ export function ModelFields({ at, ctx, use, onChange }: { at: { kind: string; me
     const all = t === "image" ? [...chain, ...(chains.build ?? [])] : chain;
     return chainDoes(all, ctx.models, MODEL_FITS[use]) ? "" : use === "agent" ? "no model that can run as an agent" : "no model that can answer";
   };
+  // Until the chains are read, the usual one.
+  const own = defaultClass(at, (t) => !chains || (!!chains[t]?.length && !problem(t)));
+  const task = at.modelClass ?? own;
   const jobs = JOBS.filter((j) => j.task === at.modelClass || (classFits(j.task, at) && (!j.unused || !!routing.data?.routing[j.task]?.length)));
   const names = (chains?.[task] ?? []).map((c) => `${ctx.models?.[c.provider]?.name ?? c.provider}${c.model ? ` / ${c.model}` : ""}`);
   const bad = !classFits(task, at) ? "only for AI Decision Maker steps" : problem(task);

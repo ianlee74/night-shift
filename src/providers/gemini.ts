@@ -1,5 +1,5 @@
 import { defineProvider, type Capability, type ImageResult, type ModelInfo, type ProviderError, type Usage } from "../sdk/index.js";
-import { billed, callJson } from "./http.js";
+import { billed, callJson, notOk } from "./http.js";
 import { GEMINI_PRICES_COPY, readGeminiPrices, withGeminiPrices } from "./price-pages.js";
 
 /**
@@ -274,7 +274,7 @@ export default defineProvider({
         try {
           return { ok: true, detail: `${(await listed()).length} models available` };
         } catch (e) {
-          return { ok: false, detail: (e as Error).message };
+          return notOk(e);
         }
       },
     };

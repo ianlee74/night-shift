@@ -1,5 +1,5 @@
 import { defineProvider, type ModelInfo, type Usage } from "../sdk/index.js";
-import { billed, callJson } from "./http.js";
+import { billed, callJson, notOk } from "./http.js";
 import { readTypeSafeModels, TYPESAFE_MODELS_COPY, type TypeSafeModels } from "./price-pages.js";
 
 /**
@@ -201,7 +201,7 @@ export default defineProvider({
           const left = await readCredit();
           return { ok: true, detail: `${n} models available`, ...(left === undefined ? {} : { limits: [{ kind: "credit" as const, remainingUsd: left, state: left <= 0 ? ("limited" as const) : ("ok" as const) }] }) };
         } catch (e) {
-          return { ok: false, detail: (e as Error).message };
+          return notOk(e);
         }
       },
     };

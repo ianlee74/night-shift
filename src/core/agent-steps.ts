@@ -297,7 +297,7 @@ export class AgentSteps {
     step: Step,
     sr: number,
     signal: AbortSignal,
-    o: { prompt: string; plain?: string; followUp?: boolean; notes?: number; system: string; cwd: string; rework: boolean; retry?: boolean; tools?: string[]; scratch?: string; repos?: RepoSet; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
+    o: { prompt: string; task?: string; plain?: string; followUp?: boolean; notes?: number; system: string; cwd: string; rework: boolean; retry?: boolean; tools?: string[]; scratch?: string; repos?: RepoSet; fresh?: boolean; project?: ProjectConfig; env?: Record<string, string>; hide?: string[] },
   ) {
     // Before anything is saved: a missing skill fails the step without leaving a session behind.
     const skills = this.e.builds.stepSkills(step);
@@ -349,7 +349,7 @@ export class AgentSteps {
     // AI steps only ever read: their grants are read grants, whatever the file says.
     const grantee: Grantee = { id: step.id, name: step.name, grants: step.grants.map((g) => ({ connector: g.connector, access: "read" as const })) };
     const wanted = [...new Set(grantee.grants.map((g) => g.connector))];
-    const task = this.e.taskOf(step, "build");
+    const task = this.e.taskOf(step, o.task ?? "build");
     // A step done by the Advisor job's model has nobody more capable to ask.
     const advisor = task === "advisor" ? null : this.advisorTool(w, step, sr);
     const images = mayWrite(o.tools ?? DEFAULT_RUN_TOOLS) && (await this.e.ai.makesImages(this.e.projectOf(w.pipeline)?.id)) ? this.imageTool(w, step, sr, signal, o.scratch ?? cwd) : null;

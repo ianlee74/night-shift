@@ -404,7 +404,11 @@ export const myProvider = {
 - **Errors:** throw an `Error` with a `code` so routing reacts.
   - `usage_limit`, with `resetsAt` when known: the provider pauses until then.
   - `signed_out`: the provider needs a sign-in or a key.
-  - In both cases the next choice in the routing list is used, and the step is held, not failed.
+  - `unavailable`: the provider is down or can't be reached. You don't need the code on an error with a
+    `status` of 500 or more, or on a network error (or one with it as its `cause`): those are read the
+    same way. Leave it off a call that hit your own time limit. In `status()`, return
+    `{ ok: false, unavailable: true }`, so an outage isn't shown as a lost sign-in.
+  - In each case the next choice in the routing list is used, and the step is held, not failed.
   - A call that failed but was billed (an answer cut off or not usable) can put `usage`, and the
     `model` that answered, on the error, so budgets and Reports count it.
 - **Optional methods:**
