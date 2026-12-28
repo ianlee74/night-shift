@@ -9,7 +9,7 @@ import type { McpServer, ConnectorImpl, Link, UndoCall, ProposedAction, Function
 import { reposIn } from "../shared/github-search.js";
 import { refStringMatches } from "../shared/reference.js";
 import { lastSlot, nextSlot } from "../shared/schedule.js";
-import { AiGateway, type CallMeta, type RouteReq, ProviderBlocked } from "./ai.js";
+import { AiGateway, OPT_IN_TASKS, type CallMeta, type RouteReq, ProviderBlocked } from "./ai.js";
 import { Backups, runBackup, projectFiles } from "./backup.js";
 import { Bridges } from "./bridge.js";
 import type { ProjectConfig, RepoAccess } from "./config.js";
@@ -30,6 +30,7 @@ import { type RuleEnv, testRule, fillTemplate, fillValue, pick } from "./rules.j
 import { Runs, type BranchRow } from "./runs.js";
 import { runSandboxed, scriptFile, runSandboxedScript } from "./sandbox.js";
 import { contractOf, STEP_LIMIT_MS, repeatable } from "./step-contract.js";
+import { classed, classFits, jobLabel } from "../shared/plan.js";
 import { cant, marksOf, outageOf, markCallError, settleError, OUTAGE_MAX_MS, OUTAGE_FIRST_MS, OUTAGE_RECHECK_MS } from "./step-errors.js";
 import { Store, scrub, type WorkRow, FINAL, type Stage, type NeedsRow } from "./store.js";
 import { moduleTemplate } from "./template-upgrade.js";
@@ -458,6 +459,26 @@ export class Engine {
       }
     // A pipeline in a project with a workspace may use only the project's connections.
     const project = opts.project ?? (p.project ? this.store.getConfig("project", p.project) : undefined);
+    // A Model class nothing does: the step would fail each time. (With a model of its own to try, it has one.)
+    for (const x of [...p.triggers.filter((t) => t.kind === "ai"), ...p.steps.filter(classed)]) {
+      if (!x.modelClass) continue;
+      const label = jobLabel(x.modelClass);
+      if (!classFits(x.modelClass, x)) {
+        problems.push({ level: "error", at: x.id, message: `${x.name ?? x.id} uses the Model class ${label}, which is only for AI Decision Maker steps. Pick another class.` });
+        continue;
+      }
+      if (x.model && x.model !== "auto") continue;
+      const why = this.ai.isOff(x.modelClass)
+        ? "is turned off"
+        : !OPT_IN_TASKS.includes(x.modelClass)
+          ? ""
+          : !this.ai.chain(x.modelClass).length
+            ? "has no model yet"
+            : !this.ai.chain(x.modelClass).some((c) => providerAllowed(project, c.provider))
+              ? `has none of the project ${project?.name}'s AI accounts`
+              : "";
+      if (why) problems.push({ level: "error", at: x.id, message: `${x.name ?? x.id} uses the Model class ${label}, which ${why}. Set it up in Settings → AI, or pick another class.` });
+    }
     if (project?.workspace) {
       const boxes: { id: string; connectors: (string | undefined)[] }[] = [
         ...p.triggers.map((t) => ({ id: t.id, connectors: [t.connector] })),
@@ -1015,18 +1036,24 @@ export class Engine {
     return { pipeline: w.pipeline, worker: step.id, stage: step.kind, workId: w.id, task, stepRun: sr };
   }
 
-  /** The AI route a step's model setting asks for: "auto", "provider" or "provider/model". */
-  routeOf(step: Step, task: string): RouteReq {
-    return this.routeOfModel(step.model, task);
+  /** The job an AI step's own calls are made as: its Model class, else its kind's. Code steps have no class. */
+  taskOf(step: Step, task: string): string {
+    return classed(step) ? (step.modelClass ?? task) : task;
   }
 
-  routeOfModel(m: string | undefined, task: string): RouteReq {
+  /** The AI route a step's model setting asks for: "auto", "provider" or "provider/model", tried before the job's chain. */
+  routeOf(step: Pick<Step, "model" | "modelOnly">, task: string): RouteReq {
+    return this.routeOfModel(step.model, task, step.modelOnly);
+  }
+
+  routeOfModel(m: string | undefined, task: string, only?: boolean): RouteReq {
     if (!m || m === "auto") return {};
     const [provider, ...rest] = m.split("/");
     const model = rest.join("/");
-    if (!model) return { provider };
+    const alone = only ? { only: true } : {};
+    if (!model) return { provider, ...alone };
     const choice = [{ provider: provider!, model }];
-    return { overrides: [{ [task]: choice, default: choice }] };
+    return { overrides: [{ [task]: choice, default: choice }], ...alone };
   }
 
   /** The login the connection is signed in as, for `{{me}}`. The connection instance keeps it, so it is fetched once. */
@@ -1139,7 +1166,8 @@ export class Engine {
       const question = fillTemplate(step.prompt ?? "", env.path).trim() || "Which way should this item go?";
       const context = this.untrusted(w);
       this.runs.noteInput(sr, { question, choices: outs, context });
-      const r = await this.ai.decide(this.routeOf(step, "decide"), { question, choices: outs, context, signal }, this.meta(w, step, sr, "decide"));
+      const task = this.taskOf(step, "decide");
+      const r = await this.ai.decide(this.routeOf(step, task), { question, choices: outs, context, signal }, this.meta(w, step, sr, task));
       return { kind: "output", output: r.choice, result: r, ...(r.confidence !== undefined ? { note: `Confidence ${Math.round(r.confidence * 100)}%` } : {}) };
     }
     const prompt = `${fillTemplate(step.prompt ?? "", env.path)}\n\n${this.untrusted(w)}`;
@@ -1161,7 +1189,8 @@ export class Engine {
    * those connections (no files, no shell) and ends with the answer as JSON.
    */
   async answer_(w: WorkRow, step: Step, sr: number, signal: AbortSignal, o: { prompt: string; schema: z.ZodObject; system: string; task: string }): Promise<unknown> {
-    if (!step.grants.length) return (await this.ai.askFull(this.routeOf(step, o.task), { prompt: o.prompt, schema: o.schema, system: o.system, signal }, this.meta(w, step, sr, o.task))).value;
+    const task = this.taskOf(step, o.task);
+    if (!step.grants.length) return (await this.ai.askFull(this.routeOf(step, task), { prompt: o.prompt, schema: o.schema, system: o.system, signal }, this.meta(w, step, sr, task))).value;
     const shape = JSON.stringify(z.toJSONSchema(o.schema));
     const cwd = path.join(this.d.home, "workspaces", String(w.id), step.id);
     fs.mkdirSync(cwd, { recursive: true });
@@ -2554,6 +2583,7 @@ function nextAt(now: number, hhmm: string) {
 }
 
 export { ANSWERS_EVERY_MS, replyChoice } from "./source-posts.js";
+export { IMAGE_TOOL, IMAGE_MAX_CALLS } from "./image-tool.js";
 export { ADVISOR_TOOL, ADVISOR_MAX_CALLS, GO_ON, GIT_BUILD_TOOLS } from "./agent-steps.js";
 export { scopeQuery, nextCheck, isDue, ALIGN_MAX_MS, isDueSoon, BLOCKED_RECHECK_MS, BLOCKED_PER_POLL } from "./intake.js";
 export { readAgentFields, type AskQuestion, READ_REPO_TOOLS } from "./engine-common.js";

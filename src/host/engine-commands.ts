@@ -1038,8 +1038,8 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "models.routing": {
       access: "read",
-      summary: "Each job's chain (task kind → ordered provider/model steps, with a stand-in's daily cap and switch-back). `routing` is what's saved; `chains` is what each job uses now (its own, else the default).",
-      run: () => ({ tasks: [...TASK_KINDS], routing: e.ai.routing(), chains: Object.fromEntries(TASK_KINDS.map((t) => [t, e.ai.chain(t)])) }),
+      summary: "Each job's chain (task kind → ordered provider/model steps, with a stand-in's daily cap and switch-back). `routing` is what's saved; `chains` is what each job uses now (its own, else the default); with a project's id, only the accounts it may use.",
+      run: (a: { project?: string } = {}) => ({ tasks: [...TASK_KINDS], routing: e.ai.routing(), chains: Object.fromEntries(TASK_KINDS.map((t) => [t, e.ai.chainFor(t, a?.project)])) }),
     },
     "models.set-routing": {
       access: "write",

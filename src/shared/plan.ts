@@ -25,16 +25,42 @@ export interface Job {
 /** The jobs in the order Settings → AI shows them. */
 export const JOBS: Job[] = [
   { task: "default", label: "Most work", help: "The Assistant, the pipeline designer, and every job set to Same as most work." },
-  { task: "build", label: "Building", help: "AI Work steps. Agent runs only offer models that can run as an agent." },
+  { task: "build", label: "Building", help: "AI Work steps, AI triggers, and AI Decide steps that read connections. Agent runs only offer models that can run as an agent." },
   { task: "understand", label: "Reading new items", help: "AI Decide steps (method AI) and module functions' questions." },
   { task: "decide", label: "Decisions", help: "Yes/no and pick-one questions: AI Decision Maker steps and module functions." },
   { task: "summarize", label: "Summaries", help: "Summaries, such as handing a session over to another account." },
   { task: "advisor", label: "Advisor", help: "The most capable model, which AI runs ask for advice to confirm an approach or solve what they can't. Not set: runs have no advisor.", optIn: true },
-  { task: "image", label: "Images", help: "Making images. Pick a model that makes images." },
+  { task: "image", label: "Images", help: "Steps whose Model class is Images, and the make image tool agent runs get when a model here generates pictures." },
   { task: "quick", label: "Quick answers", help: "Small structured answers, such as writing step descriptions." },
   { task: "deliver", label: "Delivering", help: "No built-in step uses it yet.", unused: true },
   { task: "monitor", label: "Monitoring", help: "No built-in step uses it yet.", unused: true },
 ];
+
+/** What the class of a step's own AI calls is read from. */
+type Classed = { kind: string; method?: string; mode?: string; grants?: unknown[] };
+
+/** A step whose AI calls follow its Model class: AI Work, AI Decide and AI Decision Maker (a module function's don't). */
+export const classed = (s: Classed): boolean => s.kind === "build" || (s.kind === "decision" && (s.method === "ai" || s.method === "decider" || s.method === undefined));
+
+/** The job a step is done as when it has no Model class of its own. One that reads connections is an agent run. */
+export const defaultClass = (s: Classed): string => (s.kind === "decision" && s.method === "decider" ? "decide" : s.kind === "decision" && !s.grants?.length ? "understand" : "build");
+
+/**
+ * Whether a step or trigger may have this class. Decisions is only for AI Decision Maker steps: its
+ * models are often classifiers, which need the question put the way that step puts it.
+ */
+export const classFits = (task: string, s: Classed): boolean => task !== "decide" || (s.kind === "decision" && s.method === "decider");
+
+/** Whether a chain has a model that can do the step (`fits`, from its tags). Unknown (a list not read yet, a model no list has) counts as yes. */
+export function chainDoes(chain: Pick<Step, "provider" | "model">[], models: Record<string, { models: { id: string; capabilities: string[] }[] }> | null | undefined, fits: (caps: string[]) => boolean): boolean {
+  return chain.some((c) => {
+    const listed = models?.[c.provider]?.models;
+    if (!listed?.length) return true;
+    if (!c.model) return listed.some((m) => fits(m.capabilities));
+    const m = listed.find((x) => x.id === c.model);
+    return !m || fits(m.capabilities);
+  });
+}
 
 export const jobLabel = (task: string) => JOBS.find((j) => j.task === task)?.label ?? task;
 

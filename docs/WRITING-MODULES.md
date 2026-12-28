@@ -416,7 +416,8 @@ export const myProvider = {
     skills goes only to such providers, and its request carries `skills`: for each, `name`
     (`plugin:skill`), `description`, `dir` (the skill's folder, with its `SKILL.md`) and
     `pluginDir` (a staged Claude Code plugin holding only the run's skills). Load only those.
-  - `generateImage`.
+  - `generateImage(req)`: makes pictures for the Images job. Pass `req.signal` on, so stopping the
+    step ends the request.
   - `openSession({sessionId, cwd})`: opens a run's session for the owner to continue by hand
     (Claude Code: `claude --resume`; Codex: `codex resume`), resolving when they close it. Used by
     Open in Claude Code / Open in Codex on an Ask me.

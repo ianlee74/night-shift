@@ -22,8 +22,11 @@ import type { Store } from "./store.js";
  * first candidate that's available and able (not paused or signed out, has the needed call, still
  * lists the model) is used, and the call records which one and why. A step reached because earlier
  * ones were held (limit, budget, sign-in) stands in for the first held one: the call is marked as
- * failover for it, and the step's daily cap applies. An override that's held falls back to the
- * job's chain the same way.
+ * failover for it, and the step's daily cap applies. An override that can't be used (held, unable,
+ * its model gone) falls back to the job's chain the same way, unless it's asked for alone (`only`).
+ *
+ * The Images job is used two ways: to make a picture, and by steps set to it, which ask or run an
+ * agent. A step like that passes over the chain's image generators, then goes on to Building's chain.
  *
  * A project that lists AI accounts (workspace.providers) filters the candidates first: accounts it
  * can't use are dropped (not held, so no failover marks), and nothing falls back outside it. If the
@@ -150,7 +153,7 @@ export interface CallMeta {
 /** One step of a job's chain (see chains.ts). */
 export type Choice = ChainStep;
 
-/** A candidate: a chain step, or (`fallback`) one of the job's steps after an override, used only while the override is held. */
+/** A candidate: a chain step, or (`fallback`) one of the job's steps after an override, used when the override can't be. */
 interface Cand extends ChainStep {
   fallback?: boolean;
 }
@@ -169,7 +172,7 @@ export interface RouteReq {
   /** Owner overrides by task kind, from the worker, then the pipeline. */
   overrides?: (Record<string, Choice[]> | undefined)[];
   pref?: ModelPref | string;
-  /** Only the provider or overrides named: no falling back to the job's chain (a provider test). */
+  /** Only the provider or overrides named: no falling back to the job's chain (a step's Only this model, a provider test). */
   only?: boolean;
 }
 
@@ -777,10 +780,10 @@ export class AiGateway {
   }
 
   /** `candidates`, limited to the project's AI accounts (see the routing note at the top). */
-  private restrict(task: string, r: RouteReq, meta: CallMeta): Restricted {
+  private restrict(kind: CallKind, task: string, r: RouteReq, meta: CallMeta): Restricted {
     const project = this.projectOf(meta);
     const allowed = allowedProviders(project);
-    const list = this.candidates(task, r);
+    const list = this.candidates(task, r, kind);
     if (!allowed || !project) return { list };
     const name = (id: string) => this.store.getConfig("provider", id)?.name ?? id;
     const ok = (c: Cand) => allowed.includes(c.provider);
@@ -798,14 +801,14 @@ export class AiGateway {
   }
 
   /** The ranked candidates for a call, before availability checks. */
-  candidates(task: string, r: RouteReq = {}): Cand[] {
+  candidates(task: string, r: RouteReq = {}, kind?: CallKind): Cand[] {
     const providers = new Set(this.store.listConfig("provider").map((p) => p.id));
-    // An override (a step's provider or model) falls back to the job's other accounts while it's held.
-    const withFallback = (explicit: Choice[]): Cand[] => {
-      if (r.only) return explicit;
-      const named = new Set(explicit.map((c) => c.provider));
-      return [...explicit, ...this.chain(task).filter((c) => !named.has(c.provider)).map((c) => ({ ...c, fallback: true }))];
-    };
+    const without = (list: Choice[], had: Choice[]) => list.filter((c) => !had.some((h) => h.provider === c.provider && (h.model ?? "") === (c.model ?? "")));
+    const own = this.chain(task);
+    // A step set to Images whose chain only makes pictures still needs a model to do its work.
+    const app = task === "image" && kind && kind !== "image" && !this.isOff(task) ? [...own, ...without(this.chain("build"), own)] : own;
+    // An override (a step's provider or model) goes in front of the job's chain.
+    const withFallback = (explicit: Choice[]): Cand[] => (r.only ? explicit : [...explicit, ...without(app, explicit).map((c) => ({ ...c, fallback: true }))]);
     for (const o of r.overrides ?? []) {
       const list = o?.[task] ?? o?.default;
       if (list?.length) return withFallback(list);
@@ -814,7 +817,6 @@ export class AiGateway {
     if (this.isOff(task)) return [];
     const pref = typeof r.pref === "string" ? { model: r.pref } : r.pref;
     if (r.provider) return withFallback([{ provider: r.provider, ...(pref?.model && (!pref.provider || pref.provider === r.provider) ? { model: pref.model } : {}) }]);
-    const app = this.chain(task);
     const mod: Choice[] = [];
     for (const p of [...(pref?.prefer ?? []), ...(pref && (pref.provider || pref.model) ? [{ provider: pref.provider, model: pref.model }] : [])]) {
       const provider = p.provider ?? app[0]?.provider;
@@ -840,7 +842,7 @@ export class AiGateway {
   private async route(kind: CallKind, task: string, r: RouteReq, meta: CallMeta, jsonSchema?: object, skills = false): Promise<Picked & { reason: string }> {
     const scope = this.scopeBlocked(meta.pipeline, meta.project) ?? (kind === "run" ? null : this.reserved({ pipeline: meta.pipeline, project: this.projectIdOf(meta) }));
     if (scope) throw scope;
-    const { list, note, project } = this.restrict(task, r, meta);
+    const { list, note, project } = this.restrict(kind, task, r, meta);
     if (!list.length) {
       if (this.isOff(task)) throw new Error(`"${task}" is turned off in Settings → AI`);
       if (project && allowedProviders(project)) throw new Error(`No AI account of the project ${project.name} can do "${task}": none of its accounts is set up, or the job has none of them. Check the project's AI accounts in Projects → Settings and the job's choice in Settings → AI.`);
@@ -850,8 +852,8 @@ export class AiGateway {
     const skipped: Skip[] = [];
     const why = () => skipped.map((s) => s.text).join("; ");
     for (const ch of list) {
-      // An override's fallbacks are for a limit or budget only: a sign-in problem waits for you.
-      if (ch.fallback && !skipped.some((s) => s.block && s.block.code !== "signed_out")) continue;
+      // Held already as an earlier step (an override's account with another model): say so once.
+      if (skipped.some((s) => s.block && s.provider === ch.provider)) continue;
       const heldBy = skipped.find((s) => s.block && s.provider)?.provider;
       if (heldBy && heldBy !== ch.provider && ch.maxDailyUsd !== undefined) {
         const spent = this.store.spend({ from: periodStart("day", this.clock()), provider: ch.provider, failoverFrom: heldBy }).usd;
@@ -912,7 +914,28 @@ export class AiGateway {
       skipped.push({ text: `${cfg.name}: ${m.skip}` });
       return null;
     }
+    if (kind !== "image" && m.model && this.onlyMakesImages(cfg.id, m.model)) {
+      skipped.push({ text: `${cfg.name}: ${m.model} only makes images` });
+      return null;
+    }
     return { cfg, impl, model: m.model };
+  }
+
+  /** A model listed (or tagged by the owner) as making images and nothing else. */
+  private onlyMakesImages(provider: string, model: string): boolean {
+    const caps = this.tags()[`${provider}/${model}`] ?? this.cached(provider)?.models.find((m) => m.id === model)?.capabilities ?? [];
+    return caps.includes("image-generation") && !caps.some((c) => c === "ask" || c === "agent" || c === "decide");
+  }
+
+  /** Whether the Images job was given an account that can make pictures (one the project may use). */
+  async makesImages(project?: string): Promise<boolean> {
+    // Without a chain of its own the job is on Most work's, whose models weren't picked for this.
+    if (!this.routing().image?.length) return false;
+    for (const c of this.chainFor("image", project)) {
+      const cfg = this.store.getConfig("provider", c.provider);
+      if (cfg && (await this.instance(cfg).catch(() => null))?.generateImage) return true;
+    }
+    return false;
   }
 
   /** Accounts that come after this one in some job's chain, so stand in for it (for `ns limits`). */
@@ -1022,7 +1045,7 @@ export class AiGateway {
     if (!entries.length) throw new Error("decide needs at least one choice");
     const names = entries.map(([k]) => k) as [string, ...string[]];
     const prompt = [`Question: ${o.question}`, o.context ? `Context:\n${o.context}` : "", "Choices:", ...entries.map(([k, d]) => `- ${k}${d ? `: ${d}` : ""}`)].filter(Boolean).join("\n");
-    const r = await this.askFull(route, { prompt, system: DECIDER_SYSTEM, schema: z.object({ choice: z.enum(names).describe(o.question) }), signal: o.signal }, { ...meta, task: "decide" });
+    const r = await this.askFull(route, { prompt, system: DECIDER_SYSTEM, schema: z.object({ choice: z.enum(names).describe(o.question) }), signal: o.signal }, { ...meta, task: meta.task ?? "decide" });
     const v = r.value as { choice: string };
     return { choice: v.choice, ...(r.confidence?.choice !== undefined ? { confidence: r.confidence.choice } : {}) };
   }
@@ -1032,19 +1055,24 @@ export class AiGateway {
     const { cfg, impl, model, reason, failoverFrom, call } = await this.start("image", "image", route, meta, expect);
     const project = call.project;
     const started = this.clock();
+    const { signal, ...asked } = req;
+    const request = { provider: cfg.id, ...asked, model: model ?? null };
     try {
+      signal?.throwIfAborted();
       const r = await impl.generateImage!({ ...req, ...(model ? { model } : {}) });
       this.inflight.delete(call);
       const used = r.model ?? model;
-      this.record({ kind: "image", provider: cfg.id, model: used, reason, failoverFrom, ...meta, project, task: "image", usage: this.costed(cfg.id, used, { images: r.images.length, ...r.usage }), durationMs: this.clock() - started, ok: true });
+      this.record({ kind: "image", provider: cfg.id, model: used, reason, failoverFrom, ...meta, project, task: "image", usage: this.costed(cfg.id, used, { images: r.images.length, ...r.usage }), durationMs: this.clock() - started, ok: true, request, response: { images: r.images.map((i) => ({ mime: i.mime, bytes: Buffer.byteLength(i.base64, "base64") })), model: r.model ?? null, usage: r.usage ?? null } });
       return r;
-    } catch (e) {
+    } catch (err) {
       this.inflight.delete(call);
-      this.noteError(cfg.id, e);
+      // Stopped by us: it says nothing about the account.
+      const e = signal?.aborted ? Object.assign(new Error("Making the image was stopped."), { code: "aborted" }) : err;
+      if (e === err) this.noteError(cfg.id, e);
       served(e, cfg.id);
-      const paid = paidFor(e);
+      const paid = paidFor(err);
       const used = paid.model ?? model;
-      this.record({ kind: "image", provider: cfg.id, model: used, reason, failoverFrom, ...meta, project, task: "image", usage: this.costed(cfg.id, used, paid.usage), durationMs: this.clock() - started, ok: false, error: (e as Error).message });
+      this.record({ kind: "image", provider: cfg.id, model: used, reason, failoverFrom, ...meta, project, task: "image", usage: this.costed(cfg.id, used, paid.usage), durationMs: this.clock() - started, ok: false, error: (e as Error).message, request });
       throw e;
     }
   }
@@ -1059,7 +1087,7 @@ export class AiGateway {
       const task = meta.task ?? "build";
       let cands: Cand[] = [];
       try {
-        cands = this.restrict(task, rr, meta).list;
+        cands = this.restrict("run", task, rr, meta).list;
       } catch {
         // an override outside the project: route() below reports it
       }

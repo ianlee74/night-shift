@@ -145,7 +145,7 @@ export default defineProvider({
           ...(req.size ? { size: req.size } : {}),
           ...(req.quality ? { quality: req.quality } : {}),
           output_format: format,
-        });
+        }, req.signal);
         const images = (r?.data ?? []).filter((d: any) => typeof d?.b64_json === "string").map((d: any) => ({ base64: d.b64_json as string, mime: `image/${format}` }));
         if (!images.length) throw billed(new Error(`${ctx.name} returned no image`), { ...usage(r?.usage), costSource: "price" }, model);
         return { images, model, usage: { ...usage(r.usage), images: images.length, costSource: "price" } };

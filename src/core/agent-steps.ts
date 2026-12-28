@@ -11,6 +11,7 @@ import { writeShape, type StepOut, strays, NOTES, READ_REPO_TOOLS, type AiRecord
 import type { Grantee } from "./gateway.js";
 import { type GitWorkspace, hasWorktree, type RepoInfo, pickRepo, branchFromTemplate, branchName, prepareGitWorkspace, commitLeftovers, remoteHead, removeGitWorkspace } from "./git-workspace.js";
 import type { Step } from "./graph.js";
+import { IMAGE_NOTE, imageTool, mayWrite } from "./image-tool.js";
 import { repoSetNote, type RepoSet, joinTools, repoSetAccess, otherRepos, type OtherRepo, branchInOther, ADD_REPO_TOOL } from "./multi-repo.js";
 import { needAccess, worktreeRoot, branchPrefixOf, setupOf, runSetup, scratchAccess, runAccess } from "./projects.js";
 import { fillTemplate } from "./rules.js";
@@ -348,8 +349,11 @@ export class AgentSteps {
     // AI steps only ever read: their grants are read grants, whatever the file says.
     const grantee: Grantee = { id: step.id, name: step.name, grants: step.grants.map((g) => ({ connector: g.connector, access: "read" as const })) };
     const wanted = [...new Set(grantee.grants.map((g) => g.connector))];
-    const advisor = this.advisorTool(w, step, sr);
-    const own = joinTools([advisor, o.repos?.tool]);
+    const task = this.e.taskOf(step, "build");
+    // A step done by the Advisor job's model has nobody more capable to ask.
+    const advisor = task === "advisor" ? null : this.advisorTool(w, step, sr);
+    const images = mayWrite(o.tools ?? DEFAULT_RUN_TOOLS) && (await this.e.ai.makesImages(this.e.projectOf(w.pipeline)?.id)) ? this.imageTool(w, step, sr, signal, o.scratch ?? cwd) : null;
+    const own = joinTools([advisor, images, o.repos?.tool]);
     const launcher = wanted.length || own ? this.e.d.bridge?.() : null;
     if (wanted.length && !launcher) throw cant("Connections can't be used in this run: the MCP bridge isn't available");
     // A project's workspace: file changes only in the run's folder and its read-and-write folders, its folders added, its shell commands allowed.
@@ -368,6 +372,7 @@ export class AgentSteps {
       if (rt) (tools.push(...rt.tools), allowed.push(...rt.allowed), denied.push(...(rt.denied ?? [])));
     }
     if (advisor && launcher) notes.push(ADVISOR_NOTE);
+    if (images && launcher) notes.push(IMAGE_NOTE);
     const system = [o.system, ...new Set(notes)].filter(Boolean).join("\n\n");
     const mcpServers: Record<string, McpServer> = {};
     const calls: ToolCall[] = [];
@@ -390,7 +395,7 @@ export class AgentSteps {
     this.e.store.event(w.id, "run", `${step.name} ${resume ? "resumed" : "started"} an AI run (session ${sessionId}).`, { sessionId, resume });
     try {
       const r = await this.e.ai.run(
-        this.e.routeOf(step, "build"),
+        this.e.routeOf(step, task),
         {
           prompt,
           cwd,
@@ -413,7 +418,7 @@ export class AgentSteps {
           signal,
           onEvent: (e: RunEvent) => this.e.publish("run.event", { workId: w.id, sessionId, step: step.id, ...e }),
         },
-        this.e.meta(w, step, sr, "build"),
+        this.e.meta(w, step, sr, task),
       );
       st.set(key, { sessionId: r.sessionId ?? sessionId, status: "done", cwd, stepRun: sr } satisfies AiRecord);
       return { ...r, toolCalls: calls };
@@ -547,6 +552,16 @@ export class AgentSteps {
     } finally {
       if (this.addingRepo.get(w.id) === mine) this.addingRepo.delete(w.id);
     }
+  }
+
+  /** The make_image tool for an agent run that may write files, when the Images job has an image generator. Always the Images job's chain. */
+  private imageTool(w: WorkRow, step: Step, sr: number, signal: AbortSignal, root: string): OwnTools["own"] {
+    return imageTool({
+      root,
+      signal,
+      make: (req) => this.e.ai.image({}, req, this.e.meta(w, step, sr, "image")),
+      log: (text) => this.e.store.event(w.id, "log", `${step.name}: ${text}`),
+    });
   }
 
   /**

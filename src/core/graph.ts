@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { JOBS } from "../shared/plan.js";
 
 /**
  * Pipelines as graphs. A pipeline is triggers, steps and edges: each step does one thing and has
@@ -68,6 +69,9 @@ export const Rule = z.object({
 });
 export type Rule = z.infer<typeof Rule>;
 
+/** The jobs an AI step or trigger can be done as: every one in Settings → AI. */
+const ModelClass = z.enum(JOBS.map((j) => j.task) as [string, ...string[]]);
+
 export const Grant = z.object({
   connector: id.describe("A connection the AI may read."),
   access: z.literal("read").default("read"),
@@ -105,8 +109,9 @@ export const Step = z
     writes: Fields.default({}),
     /** Code steps: the fields given to the code. */
     reads: z.array(fieldName).default([]),
-    /** "auto" lets the app choose; otherwise "provider" or "provider/model". */
-    model: z.string().min(1).default("auto"),
+    modelClass: ModelClass.optional().describe("AI steps: the job (Settings → AI) whose models, with their fallbacks, do the step. Left out: build for AI Work and any step with grants, understand for AI Decide, decide for an AI Decision Maker (only it may use decide)."),
+    model: z.string().min(1).default("auto").describe("A model to try before the class's: provider or provider/model. auto: none."),
+    modelOnly: z.boolean().optional().describe("Use only `model`, never the class's."),
     /** Connections the AI may read while it works (read only: only actions write). */
     grants: z.array(Grant).default([]),
 
@@ -193,7 +198,9 @@ export const Trigger = z
     connector: id.optional(),
     /** AI triggers: the prompt, the model and the most items one firing makes. */
     prompt: z.string().max(40_000).optional().describe("AI triggers: what to make each time. {{date}}, {{day}} and {{time}} fill in when it runs."),
-    model: z.string().min(1).optional().describe("AI triggers: auto (left out) lets the app choose; otherwise provider or provider/model."),
+    modelClass: ModelClass.optional().describe("AI triggers: as on a step. Left out: build."),
+    model: z.string().min(1).optional().describe("AI triggers: as on a step."),
+    modelOnly: z.boolean().optional().describe("AI triggers: as on a step."),
     perRun: z.number().int().min(1).max(50).optional().describe("AI triggers: the most items one firing makes. Left out: 5."),
     /** Connector triggers: what to watch, in the connector's own shape. */
     query: z.unknown().optional(),

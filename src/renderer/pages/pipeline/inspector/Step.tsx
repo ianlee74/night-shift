@@ -4,7 +4,7 @@ import { money, ms } from "../../../lib";
 import { carryOutput, idProblem } from "../refs";
 import { canDisable, offOutputs, outputsOf, STEP_KINDS, type Edge, type Step } from "../types";
 import type { InspectorCtx } from "./ctx";
-import { CustomizationNoteField, IdInput, List, ModelSelect, needsAgent, useFieldsBefore, Writes, type ModelUse } from "./editors";
+import { CustomizationNoteField, IdInput, List, ModelFields, needsAgent, useFieldsBefore, Writes, type ModelUse } from "./editors";
 import { Wiring } from "./Wiring";
 import type { KindProps } from "./kind";
 import { ActionFields } from "./Action";
@@ -132,16 +132,10 @@ export function StepInspector({ step, onChange, onRename, onDelete, onRelease, c
                     })}
                   </div>
                 </FieldGroup>
-                <Field label="Model" help={needsAgent(s) ? "Auto lets the app choose. Lists the models of every AI provider that can work as an agent." : "Auto lets the app choose. Lists the language models of every AI provider."}>
-                  <ModelSelect value={s.model ?? "auto"} models={ctx.models} use={modelUse} onChange={(model) => set({ model })} />
-                </Field>
+                <ModelFields at={s} ctx={ctx} use={modelUse} onChange={set} />
               </>
             )}
-            {decider && (
-              <Field label="Model" help="Auto uses the Decisions job's chain (Settings → AI). Lists decision makers, such as TypeSafe.ai's Jev, and models that can answer one.">
-                <ModelSelect value={s.model ?? "auto"} models={ctx.models} use="decide" onChange={(model) => set({ model })} />
-              </Field>
-            )}
+            {decider && <ModelFields at={s} ctx={ctx} use="decide" onChange={set} />}
             <Toggle on={!!s.pauseBefore} onChange={(pauseBefore) => set({ pauseBefore })} label="Pause before this step (items wait until you let them go on)" />
             {canDisable(s) && (
               <>

@@ -65,17 +65,19 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `name` (Name; text): (no description)
 - `description` (Description; text (can be long)): What the trigger watches for and why, in a sentence or two; shown when you hover over it on the canvas.
 - `customizationNote` (Customization note; text): The owner's note on how this was customized from the original sample, to double-check at an upgrade. Shown by an icon on the canvas and in the upgrade review; it changes nothing that runs. Don't write one on a new step or trigger unless asked; keep one that is there as it is.
-- `kind` (Kind; one of `"connector"` (connector), `"schedule"` (schedule), `"ai"` (ai); required): (no description)
+- `kind` (Kind; one of `"connector"`, `"schedule"`, `"ai"`; required): (no description)
 - `connector` (Connector; text): (no description)
 - `prompt` (Prompt; text (can be long)): AI triggers: what to make each time. {{date}}, {{day}} and {{time}} fill in when it runs.
-- `model` (Model; text): AI triggers: auto (left out) lets the app choose; otherwise provider or provider/model.
+- `modelClass` (Model class; one of `"default"`, `"build"`, `"understand"`, `"decide"`, `"summarize"`, `"advisor"`, `"image"`, `"quick"`, `"deliver"`, `"monitor"`): AI triggers: as on a step. Left out: build.
+- `model` (Model; text): AI triggers: as on a step.
+- `modelOnly` (Model only; true or false): AI triggers: as on a step.
 - `perRun` (Per run; whole number, at least 1, at most 50): AI triggers: the most items one firing makes. Left out: 5.
 - `query` (Query; any value): (no description)
 - `intervalSec` (Interval sec; whole number, at least 5; default `300`): Connection triggers: seconds between checks (at least 5; default 300).
-- `changedItems` (Changed items; one of `"ignore"` (ignore), `"new"` (new), `"append"` (append)): (no description)
-- `whenBack` (When back; one of `"new"` (new), `"ignore"` (ignore)): GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore.
+- `changedItems` (Changed items; one of `"ignore"`, `"new"`, `"append"`): (no description)
+- `whenBack` (When back; one of `"new"`, `"ignore"`): GitHub and Azure DevOps: an item it took that leaves its search and comes back. new (the default): run it again as a new item; ignore.
 - `hidePrevious` (Hide previous; true or false): GitHub: when an item runs again, first hide the comments the last run posted on it (minimized as outdated).
-- `untrusted` (Untrusted; one of `"skip"` (skip), `"ask"` (ask), `"take"` (take)): GitHub: an item by someone who can't write to the repo, with no label from someone who can. skip: leave it, and take it later if a trusted person labels it. ask: take it but hold it until you say Take it. take: take it. Left out: skip on a public repo, take on a private one.
+- `untrusted` (Untrusted; one of `"skip"`, `"ask"`, `"take"`): GitHub: an item by someone who can't write to the repo, with no label from someone who can. skip: leave it, and take it later if a trusted person labels it. ask: take it but hold it until you say Take it. take: take it. Left out: skip on a public repo, take on a private one.
 - `everySec` (Every sec; whole number, at least 60): Schedules: run every this many seconds (at least 60). Wins over at.
 - `at` (At; list of string; default `[]`): Schedules: times of day (HH:MM, local time) to run.
 - `days` (Days; any of `"mon"` (mon), `"tue"` (tue), `"wed"` (wed), `"thu"` (thu), `"fri"` (fri), `"sat"` (sat), `"sun"` (sun); default `[]`): Schedules with at: weekdays to run on; empty means every day.
@@ -89,7 +91,7 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `title` (Title; text): Template for the item's title.
 - `save` (Save; names with values; default `{}`): (no description)
 - `repeat` (Repeat; object; default `{"mode":"cooldown","cooldownMin":60}`): (no description)
-  - `mode` (Mode; one of `"cooldown"` (cooldown), `"needs-you"` (needs-you); default `"cooldown"`): (no description)
+  - `mode` (Mode; one of `"cooldown"`, `"needs-you"`; default `"cooldown"`): (no description)
   - `cooldownMin` (Cooldown min; whole number, at least 1; default `60`): (no description)
 - `writes` (Writes; names with values; default `{}`): (no description)
 - `x` (X; number): (no description)
@@ -100,10 +102,10 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 ### Step
 - `id` (Id; text; required): Short id edges and visits() use.
 - `name` (Name; text; required): The name on the canvas.
-- `kind` (Kind; one of `"decision"` (decision), `"build"` (build), `"action"` (action), `"monitor"` (monitor), `"ask"` (ask), `"join"` (join), `"wait"` (wait); required): (no description)
+- `kind` (Kind; one of `"decision"`, `"build"`, `"action"`, `"monitor"`, `"ask"`, `"join"`, `"wait"`; required): (no description)
 - `description` (Description; text (can be long)): What the step does, in a sentence; shown when you hover over it on the canvas. Left out: AI writes one after the save.
 - `customizationNote` (Customization note; text): The owner's note on how this was customized from the original sample, to double-check at an upgrade. Shown by an icon on the canvas and in the upgrade review; it changes nothing that runs. Don't write one on a new step or trigger unless asked; keep one that is there as it is.
-- `method` (Method; one of `"ai"` (ai), `"decider"` (decider), `"rule"` (rule), `"code"` (code)): Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code.
+- `method` (Method; one of `"ai"`, `"decider"`, `"rule"`, `"code"`): Decide: how it decides. ai: an LLM answers a prompt; decider: an AI decision maker (a classifier such as Jev) picks an output; rule; code.
 - `prompt` (Prompt; text (can be long)): (no description)
 - `rules` (Rules; list of objects; default `[]`): (no description)
   - `if` (If; text; required): The rule, e.g. severity in ['high', 'critical'].
@@ -116,11 +118,13 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `outputs` (Outputs; list of string; default `[]`): (no description)
 - `writes` (Writes; names with values; default `{}`): (no description)
 - `reads` (Reads; list of string; default `[]`): (no description)
-- `model` (Model; text; default `"auto"`): (no description)
+- `modelClass` (Model class; one of `"default"`, `"build"`, `"understand"`, `"decide"`, `"summarize"`, `"advisor"`, `"image"`, `"quick"`, `"deliver"`, `"monitor"`): AI steps: the job (Settings → AI) whose models, with their fallbacks, do the step. Left out: build for AI Work and any step with grants, understand for AI Decide, decide for an AI Decision Maker (only it may use decide).
+- `model` (Model; text; default `"auto"`): A model to try before the class's: provider or provider/model. auto: none.
+- `modelOnly` (Model only; true or false): Use only `model`, never the class's.
 - `grants` (Grants; list of objects; default `[]`): (no description)
   - `connector` (Connector; text; required): A connection the AI may read.
   - `access` (Access; text; default `"read"`): (no description)
-- `mode` (Mode; one of `"text"` (text), `"agent"` (agent)): AI Work: one AI answer, or an agent run in a workspace.
+- `mode` (Mode; one of `"text"`, `"agent"`): AI Work: one AI answer, or an agent run in a workspace.
 - `workspace` (Workspace; any value): (no description)
 - `tools` (Tools; list of string): AI Work agents: the tools it may use.
 - `skills` (Skills; list of string): AI Work agents: plugin skills it may use, from Settings → Plugins: plugin@marketplace:skill, plugin@marketplace (all its skills), or all.
@@ -140,8 +144,8 @@ Rules (`if:` in rule Decide steps, monitors, trigger filters) compare fields: `s
 - `questions` (Questions; text): Ask me: a field of type questions (written by an AI step) whose questions show as option buttons.
 - `onSource` (On source; true or false): Ask me: also ask in a comment on the item's source (GitHub issues). It can be answered there, by anyone who can write to the repo, or in Needs you; an answer given in Needs you is posted there too.
 - `goOn` (Go on; text): Ask me: the output taken by itself, after a 5 second countdown, once every question is answered.
-- `join` (Join; one of `"active"` (active), `"all"` (all); default `"active"`): active: wait for the branches still running. all: every incoming line must arrive.
-- `onFailure` (On failure; one of `"stop"` (stop), `"continue"` (continue)): Join: when a branch on its way here fails. stop (the default): the other branches stop too, and the failed step's error output is followed once. continue: the others finish, and the Join goes on with what arrives.
+- `join` (Join; one of `"active"`, `"all"`; default `"active"`): active: wait for the branches still running. all: every incoming line must arrive.
+- `onFailure` (On failure; one of `"stop"`, `"continue"`): Join: when a branch on its way here fails. stop (the default): the other branches stop too, and the failed step's error output is followed once. continue: the others finish, and the Join goes on with what arrives.
 - `waitSec` (Wait sec; whole number, at least 1): (no description)
 - `until` (Until; text): Wait: a time, or a {{field}} holding one.
 - `disabled` (Disabled; true or false): Turned off: items skip this step (one output of its own) or wait in Needs you for you to pick an output.
@@ -241,7 +245,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `list_issues` (reads): Lists issues in a repo, optionally with a label.
   - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
   - `label` (Label; text): Only issues with this label, e.g. bug. Leave empty for all.
-  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`): Which issues to list: open ones, closed ones or all. Open by default.
+  - `state` (State; one of `"open"`, `"closed"`, `"all"`; default `"open"`): Which issues to list: open ones, closed ones or all. Open by default.
 - `search_issues` (reads): Searches open issues in a repo with the trigger search's qualifiers (e.g. 'label:bug crash').
   - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
   - `query` (Query; text; required): What to search for, with the trigger search's qualifiers, e.g. label:bug crash.
@@ -292,7 +296,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` or `@me` is the connection's own login. Leave empty for the connection's own login.
 - `close_issue` (writes): Closes an issue as completed or not planned.
   - `ref` (Ref; text; required): The issue, e.g. owner/repo#123.
-  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
+  - `reason` (Reason; one of `"completed"`, `"not_planned"`; default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
 - `create_issue` (writes): Opens an issue, optionally of a type (Bug, Task, Feature…).
   - `repo` (Repo; text): The repo, as owner/name. Leave empty for the connection's default repo.
   - `title` (Title; text; required): The issue's title, e.g. "Login fails on Safari".
@@ -322,12 +326,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `merge_pr` (writes): Merges a pull request when GitHub says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch (never a fork's, or one with newer commits). With sha, only if the head is still that commit.
   - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
   - `sha` (Head commit; text): Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
+  - `method` (Method; one of `"merge"`, `"squash"`, `"rebase"`): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `mark_pr_ready` (writes): Marks a draft pull request ready for review (no change when it isn't a draft).
   - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `enable_auto_merge` (writes): Turns on GitHub's auto-merge for a pull request, so GitHub merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.
   - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
+  - `method` (Method; one of `"merge"`, `"squash"`, `"rebase"`): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `disable_auto_merge` (writes): Turns GitHub's auto-merge off for a pull request.
   - `ref` (Ref; text; required): The pull request, e.g. owner/repo#123.
 - `update_pr_branch` (writes): Brings a pull request's branch up to date with its base: GitHub merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).
@@ -407,7 +411,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `list_issues` (reads): Lists work items in a repo's project, optionally with a label.
   - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
   - `label` (Label; text): Only work items with this label, e.g. bug. Leave empty for all.
-  - `state` (State; one of `"open"` (open), `"closed"` (closed), `"all"` (all); default `"open"`): Which work items to list: open ones, closed ones or all. Open by default.
+  - `state` (State; one of `"open"`, `"closed"`, `"all"`; default `"open"`): Which work items to list: open ones, closed ones or all. Open by default.
 - `search_issues` (reads): Searches open work items in a repo's project with the trigger search's qualifiers (e.g. 'label:bug crash').
   - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
   - `query` (Query; text; required): What to search for, with the trigger search's qualifiers, e.g. label:bug crash.
@@ -458,7 +462,7 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
   - `logins` (Logins; list of string): The people to remove, by login, e.g. octocat. `{{me}}` or `@me` is the connection's own login. Leave empty for the connection's own login.
 - `close_issue` (writes): Closes an work item as completed or not planned.
   - `ref` (Ref; text; required): The work item, e.g. project/repo#123.
-  - `reason` (Reason; one of `"completed"` (completed), `"not_planned"` (not_planned); default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
+  - `reason` (Reason; one of `"completed"`, `"not_planned"`; default `"completed"`): Why it's closed: completed, or not planned (won't be done). Completed by default.
 - `create_issue` (writes): Opens an work item, optionally of a type (Bug, Task, Feature…).
   - `repo` (Repo; text): The repo, as project/repo. Leave empty for the connection's default repo.
   - `title` (Title; text; required): The work item's title, e.g. "Login fails on Safari".
@@ -488,12 +492,12 @@ Tools (an action's or monitor's `tool`, a schedule trigger's read `tool`; `input
 - `merge_pr` (writes): Merges a pull request when Azure DevOps says it can (checks, reviews and policies as the repo requires) and it targets the default branch, then deletes its branch (never a fork's, or one with newer commits). With sha, only if the head is still that commit.
   - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
   - `sha` (Head commit; text): Merge only if the pull request's head is still this commit, e.g. 4f9c2ab. Leave empty to merge whatever is there.
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
+  - `method` (Method; one of `"merge"`, `"squash"`, `"rebase"`): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `mark_pr_ready` (writes): Marks a draft pull request ready for review (no change when it isn't a draft).
   - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `enable_auto_merge` (writes): Turns on Azure DevOps's auto-merge for a pull request, so Azure DevOps merges it by itself once the checks and reviews the repo requires allow, with the connection's merge method. enabled is false when it can't: reason not_allowed (the repo doesn't allow auto-merge), clean (it can merge now: use merge_pr) or draft.
   - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
-  - `method` (Method; one of `"merge"` (merge), `"squash"` (squash), `"rebase"` (rebase)): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
+  - `method` (Method; one of `"merge"`, `"squash"`, `"rebase"`): How to merge: a merge commit, squash into one commit, or rebase. Leave empty for the connection's own setting.
 - `disable_auto_merge` (writes): Turns Azure DevOps's auto-merge off for a pull request.
   - `ref` (Ref; text; required): The pull request, e.g. project/repo#123.
 - `update_pr_branch` (writes): Brings a pull request's branch up to date with its base: Azure DevOps merges the base in, with no worktree and no force push. updated is false and conflict true when they conflict (an agent or a person has to merge them).

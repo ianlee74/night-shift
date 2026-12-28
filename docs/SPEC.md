@@ -596,9 +596,23 @@ for a day per provider (`models.list --refresh`).
 - **Task kinds ("jobs" in Settings → AI):** `default` (Most work), `understand` (AI Decide steps,
   `ctx.ai.ask`), `build`, `quick`, `deliver`, `monitor`, `summarize`, `decide`, `image`,
   `advisor`.
+- **A step's class** (`modelClass` on AI steps and AI triggers, no default so `graphHash` is
+  unchanged): the task kind its own calls are made as (`Engine.taskOf`), which picks the chain and is
+  what the call is recorded under. Left out: `defaultClass` in `src/shared/plan.ts` (AI Work, AI
+  triggers and any step with grants `build`, AI Decide `understand`, AI Decision Maker `decide`).
+  `decide` is refused elsewhere (`classFits`). `Engine.check` reports it, and a class that is
+  turned off or an opt-in one with no chain. Module functions have no class. `image` on a step that
+  asks or runs an agent takes the image chain, then `build`'s; models tagged only
+  `image-generation` are skipped for such calls.
+- **`make_image`** (`src/core/image-tool.ts`): an own tool like `ask_advisor`, for agent runs whose
+  tools include Write or Edit, when `image` has its own chain with a provider that has
+  `generateImage` (`AiGateway.makesImages`). `{prompt, file?, shape?}` calls `AiGateway.image` on the
+  image chain (task `image`) and writes the file under the run's folder (or scratch): no path out of
+  it, links included, no dot folders, and never over a file the run's own calls didn't make. At most
+  `IMAGE_MAX_CALLS` (10) per run. `ImageRequest.signal` ends it with the step.
 - **The advisor** (`advisor`, opt-in: `OPT_IN_TASKS` in `src/core/ai.ts`): it never falls back to
   `default`'s chain, so with no chain of its own `chain("advisor")` is empty. When it has one, every
-  agent run (`Engine.aiRun`) opens the MCP bridge (even with no grants) with an extra own tool,
+  agent run (`Engine.aiRun`; not one whose class is `advisor`) opens the MCP bridge (even with no grants) with an extra own tool,
   `ask_advisor {question, context?}` (`BridgeSession.extra`), and its system prompt says when to use
   it. A call is an `askFull` on the advisor chain with no step override, task `advisor`, logged on the
   item's timeline; at most `ADVISOR_MAX_CALLS` (5) per run.
@@ -608,10 +622,10 @@ for a day per provider (`models.list --refresh`).
   turns the kind off. `models.routing` returns what's saved (`routing`) and what each kind uses
   (`chains`); `models.set-routing` sets one.
 - **Candidates are tried in order**, and the first available one is used:
-  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model` (an override). Its
-     job's other accounts follow it as fallbacks, used only while it's held by a usage limit or a
-     budget (not a sign-in problem, which waits for you). A provider test (`provider.test`) asks
-     only that provider.
+  1. The step's `model`, when it isn't `auto`: `provider` or `provider/model` (an override). The
+     job's chain follows it (minus the same provider and model) and takes over for any reason a
+     chain step is skipped, sign-in included. `modelOnly` (`RouteReq.only`) leaves the chain out; so
+     does a provider test (`provider.test`).
   2. Otherwise the module's preference, then the job's chain.
 - **A candidate is skipped** when:
   - its provider is missing, paused, signed out or over a provider budget;

@@ -243,7 +243,7 @@ export default defineProvider({
             ...(mime ? { responseFormat: { image: { mimeType: mime } } } : {}),
           },
         };
-        const done = await Promise.allSettled(Array.from({ length: Math.max(1, req.n ?? 1) }, () => generate(model, body)));
+        const done = await Promise.allSettled(Array.from({ length: Math.max(1, req.n ?? 1) }, () => generate(model, body, req.signal)));
         const replies = done.flatMap((d) => (d.status === "fulfilled" ? [d.value] : []));
         const images = replies.flatMap((r) =>
           (r?.candidates?.[0]?.content?.parts ?? []).flatMap((p) => (!p.thought && p.inlineData?.data ? [{ base64: p.inlineData.data, mime: p.inlineData.mimeType ?? "image/png" }] : [])),

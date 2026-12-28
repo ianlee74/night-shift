@@ -768,6 +768,8 @@ export interface ImageRequest {
   quality?: string;
   n?: number;
   format?: "png" | "jpeg" | "webp";
+  /** Aborted when the step that asked is stopped. */
+  signal?: AbortSignal;
 }
 export interface ImageResult {
   images: { base64: string; mime: string }[];
