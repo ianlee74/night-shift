@@ -143,6 +143,8 @@ describe("the Status chatbot sample", () => {
     expect(await t.call("ask.list")).toEqual([]);
     const step = t.s.getConfig("pipeline", "status-chatbot")!.steps.find((x) => x.id === "answer")!;
     expect([step.mode, step.grants ?? [], step.tools ?? null]).toEqual(["text", [], null]);
+    // Written by the Quick answers models, not Building's.
+    expect(t.s.db.prepare("SELECT worker, task FROM ai_calls WHERE pipeline = 'status-chatbot' ORDER BY id").all()).toEqual([{ worker: "about-work", task: "decide" }, { worker: "answer", task: "quick" }]);
   });
 
   it("offers the bot's channels, and works with one picked from the list", async () => {
