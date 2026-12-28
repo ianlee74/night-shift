@@ -703,7 +703,7 @@ The starting points:
     about what this project's pipelines have done, are doing or have queued. A Decide step sends
     anything that isn't about that work to a fixed "I can only answer questions about…" reply. For
     the rest, **Look up Night Shift's work** gathers the facts and an AI Work step with no tools or
-    connections answers from them alone. The message carries 👀 from when it's picked up until the reply is
+    connections answers from them alone, on your **Quick answers** model. The message carries 👀 from when it's picked up until the reply is
     posted. It can't start, change or cancel anything. Replies aren't
     held for your OK, so everyone who can read the channel sees titles and links from the project. To
     use Slack too, or instead, add a Slack trigger with **When the bot is mentioned** on and draw its line to
@@ -3181,7 +3181,8 @@ Each kind of AI work is a **job** (in a pipeline file and the `ns` commands, a t
   set: runs have no advisor**, and nothing asks it. Pick a model stronger than the ones doing the
   work, or the advice adds cost without adding much.
 - **Quick answers** (`quick`): small structured answers, such as writing step descriptions (see
-  [Describe a step](#the-canvas)).
+  [Describe a step](#the-canvas)), and steps whose **Model class** is Quick answers, such as the one that
+  writes the Status chatbot sample's replies.
 - **Delivering** (`deliver`) and **Monitoring** (`monitor`): no built-in step uses them yet;
   they're under "more kinds of work".
 

@@ -5,7 +5,7 @@ sample:
   description: "Mention your bot in Discord with a question and it replies with what Night Shift has done, is doing or has queued in this project. It answers from a read-only look at the project's work and politely declines anything else. Replies go out on their own, without waiting for you."
   team: everyone
   order: 25
-  version: 4
+  version: 5
   advanced: false
   inputs:
     - id: discord
@@ -79,6 +79,7 @@ pipelines:
         description: AI answers the question from what was looked up and nothing else. It has no tools and no connections, so it can't look elsewhere or change anything.
         kind: build
         mode: text
+        modelClass: quick
         prompt: |-
           You are the Night Shift status bot, answering a question in a chat. Night Shift works through items (issues, pull requests, tickets, files) in pipelines.
 
