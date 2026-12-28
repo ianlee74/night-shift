@@ -30,7 +30,8 @@ function kindOf(name: string, raw: JsonSchema): string {
   const s = unwrap(raw);
   const w = widgetOf(name, raw);
   const choices = choicesOf(raw);
-  if (choices) return `one of ${choices.map((c) => `${code(c.value)} (${c.label})`).join(", ")}`;
+  // A label that only repeats the value says nothing.
+  if (choices) return `one of ${choices.map((c) => (c.label === c.value ? code(c.value) : `${code(c.value)} (${c.label})`)).join(", ")}`;
   if (w === "checks") return `any of ${choicesOf(unwrap(s.items!))!.map((c) => `${code(c.value)} (${c.label})`).join(", ")}`;
   if (w === "list") return `list of ${unwrap(s.items!).type}`;
   if (w === "rows") return "list of objects";

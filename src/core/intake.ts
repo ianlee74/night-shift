@@ -845,7 +845,8 @@ export class Intake {
     });
     let rows: Record<string, unknown>[];
     try {
-      const r = await this.e.ai.askFull(this.e.routeOfModel(t.model, "build"), { prompt, schema, system }, { pipeline: p.id, worker: t.id, stage: "trigger", task: "build" });
+      const task = t.modelClass ?? "build";
+      const r = await this.e.ai.askFull(this.e.routeOfModel(t.model, task, t.modelOnly), { prompt, schema, system }, { pipeline: p.id, worker: t.id, stage: "trigger", task });
       rows = (r.value as { items: Record<string, unknown>[] }).items;
     } catch (e) {
       const block = this.e.heldBy(e as Error);

@@ -135,11 +135,12 @@ describe("routing on chains", () => {
     await expect(ask("quick")).rejects.toThrow(/failover to B has used today's \$1\.50/);
   });
 
-  it("an override that's signed out waits instead of falling back to the job's chain", async () => {
+  it("an override that's signed out falls back to the job's chain, unless it's asked for alone", async () => {
     const { e, cmd, ask } = setup();
     await cmd("models.set-routing", { task: "default", choices: [{ provider: "a" }, { provider: "b" }] });
     (e.ai as any).problems.set("a", { at: 0, text: "not signed in" });
-    await expect(ask("quick", { provider: "a" })).rejects.toThrow(/A: not signed in/);
+    expect(await ask("quick", { provider: "a" })).toMatchObject({ model: "b-default" });
+    await expect(ask("quick", { provider: "a", only: true })).rejects.toThrow(/A: not signed in/);
   });
 
   it("a provider test asks only that provider", async () => {

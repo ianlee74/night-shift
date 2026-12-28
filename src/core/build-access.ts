@@ -119,11 +119,12 @@ export class BuildAccess {
     const allowedTools = [...acc.allowed, ...(project?.workspace ? more.flatMap((d) => [`Read(${rulePath(d)}/**)`, ...(edits ? [`Edit(${rulePath(d)}/**)`] : [])]) : [])];
     const addDirs = [...acc.addDirs, ...more];
     const writeDirs = [...acc.writeDirs, ...(edits || !project?.workspace ? more : [])];
+    const task = this.e.taskOf(s.step, "build");
     const reply = this.e.ai
       .run(
-        this.e.routeOf(s.step, "build"),
+        this.e.routeOf(s.step, task),
         { prompt: msg, cwd: s.cwd, sessionId: s.session, resume: true, tools: acc.tools, allowedTools, ...(addDirs.length ? { addDirs, writeDirs } : {}), ...(scratch ? { scratchDir: scratch } : {}), ...(skills.length ? { skills } : {}), mcpServers: {}, transcriptPath: path.join(this.e.d.home, "transcripts", String(id), `${s.session}.jsonl`), dryRun: false, signal: ac.signal, onEvent: (e) => this.e.publish("run.event", { workId: id, sessionId: s.session, chat: true, ...e }) },
-        { pipeline: w.pipeline, worker: s.step.id, stage: "ask", workId: id, task: "build" },
+        { pipeline: w.pipeline, worker: s.step.id, stage: "ask", workId: id, task },
       )
       .then((r) => void this.e.store.event(id, "verify", `Reply: ${r.text.trim().slice(0, 4000) || "(no text)"}`))
       .catch((e) => {
