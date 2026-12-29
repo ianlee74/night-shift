@@ -2371,7 +2371,7 @@ export function engineCommands(d: EngineCommandDeps): CommandTable {
     },
     "discord.channels": {
       access: "read",
-      summary: "The text channels a Discord connector's bot can see, for picking one by name: id, name, server, and whether the bot can read its messages.",
+      summary: "The text channels a Discord connector's bot can see, for picking one by name: id, name, server, and whether the bot can read its messages and post in it.",
       run: async (a: { id: string }) => {
         const id = resolve("connector", a.id);
         if (s.getConfig("connector", id)?.type !== "discord") throw bad(`${a.id} isn't a Discord connector.`);

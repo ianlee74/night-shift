@@ -157,6 +157,8 @@ describe("Discord connector", () => {
     expect(ok.ok).toBe(true);
     expect(ok.detail).toMatch(/"Builds"/);
     expect(methods).toEqual(["GET"]);
+    vi.stubGlobal("fetch", async () => Response.json({ name: "Builds", guild_id: "5", channel_id: "3" }));
+    expect((await c.status!()).detail).toMatch(/"Builds", which posts to the channel https:\/\/discord\.com\/channels\/5\/3\. Nothing was posted/);
     vi.stubGlobal("fetch", async () => new Response(null, { status: 404 }));
     const gone = await c.status!();
     expect(gone.ok).toBe(false);

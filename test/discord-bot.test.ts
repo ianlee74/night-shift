@@ -139,6 +139,47 @@ describe("the Discord bot", () => {
     expect(d.posts[0].content).toHaveLength(2000);
   });
 
+  it("posts a notice as the bot to the channel chosen, by name or ID, pinging nobody, and says how to undo it", async () => {
+    const { d, c } = await setup();
+    for (const channel of ["#night-shift", CHANNEL]) {
+      const r = (await c.call("send", { channel, title: "Out now", text: "@everyone v2" })) as any;
+      expect(d.posts.at(-1)).toEqual({ content: "**Out now**\n@everyone v2", allowed_mentions: { parse: [] } });
+      expect(r).toMatchObject({ sent: true, channel: CHANNEL, undo: { tool: "delete_message", input: { channel: CHANNEL, messageId: r.messageId } } });
+      expect(d.messages).toHaveLength(1);
+      await c.call(r.undo.tool, r.undo.input);
+      expect(d.messages).toHaveLength(0);
+    }
+  });
+
+  it("uses the bot for a chosen channel and the webhook for none, and no retry when what it needs is missing", async () => {
+    const hook = "https://discord.com/api/webhooks/1/abc";
+    const { d, c } = await setup({}, { botToken: "tok", url: hook });
+    const real = globalThis.fetch;
+    const hooked: string[] = [];
+    vi.stubGlobal("fetch", async (u: any, init?: RequestInit) => {
+      if (String(u) !== hook) return real(u, init);
+      hooked.push(init?.method ?? "GET");
+      return init?.method === "POST" ? new Response(null, { status: 204 }) : Response.json({ name: "Hook", guild_id: GUILD, channel_id: "300000000000000002" });
+    });
+    try {
+      await c.call("send", { channel: CHANNEL, text: "x" });
+      expect([d.posts.length, hooked.length]).toEqual([1, 0]);
+      expect(await c.call("send", { text: "x" })).toEqual({ sent: true });
+      expect([d.posts.length, hooked.length]).toEqual([1, 1]);
+      // Test names the webhook's channel when the bot can see it, and links to it when it can't.
+      expect((await c.status!()).detail).toContain(`posts to the channel https://discord.com/channels/${GUILD}/300000000000000002.`);
+      d.more = [{ id: "300000000000000002", name: "releases", type: 0 }];
+      expect((await c.status!()).detail).toContain("which posts to #releases.");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await expect(c.call("send", { channel: "#nope", text: "x" })).rejects.toMatchObject({ retry: false, message: expect.stringMatching(/named #nope/) });
+    const bot = await setup();
+    await expect(bot.c.call("send", { text: "x" })).rejects.toMatchObject({ retry: false, message: expect.stringMatching(/Choose a Channel/) });
+    const webhook = await setup({}, { url: hook });
+    await expect(webhook.c.call("send", { channel: "#night-shift", text: "x" })).rejects.toMatchObject({ retry: false, message: expect.stringMatching(/botToken/) });
+  });
+
   it("lists the text channels it can see, and says which it can't read the messages of", async () => {
     const { d, c } = await setup();
     const history = String(1n << 16n);
@@ -152,7 +193,12 @@ describe("the Discord bot", () => {
     const list = (await c.call("list_channels", {})) as any[];
     expect(list.map((x) => [x.name, x.server, x.readable])).toEqual([["night-shift", "Acme", true], ["staff", "Acme", false], ["bots", "Acme", true], ["news", "Acme", true], ["muted", "Acme", false]]);
     expect(discordChannelOffers(list).map((x) => x.label)).toEqual(["#bots", "#news", "#night-shift", "#muted (the bot can't read it)", "#staff (the bot can't read it)"]);
-    expect(discordChannelOffers([...list, { id: "1", name: "bots", server: "Other", readable: true }]).slice(0, 2).map((x) => x.label)).toEqual(["#bots in Acme", "#bots in Other"]);
+    expect(discordChannelOffers([...list, { id: "1", name: "bots", server: "Other", readable: true, writable: true }]).slice(0, 2).map((x) => x.label)).toEqual(["#bots in Acme", "#bots in Other"]);
+    // Posting is its own permission.
+    d.more = [{ id: "300000000000000007", name: "read-only", type: 0, permission_overwrites: [{ id: GUILD, allow: "0", deny: String(1n << 11n) }] }];
+    const post = (await c.call("list_channels", {})) as any[];
+    expect(discordChannelOffers(post, "post").map((x) => x.label)).toEqual(["#night-shift", "#read-only (the bot can't post in it)"]);
+    expect(discordChannelOffers(post).map((x) => x.label)).toEqual(["#night-shift", "#read-only"]);
     // An administrator reads everything.
     d.guilds[0]!.permissions = "8";
     expect(((await c.call("list_channels", {})) as any[]).every((x) => x.readable)).toBe(true);

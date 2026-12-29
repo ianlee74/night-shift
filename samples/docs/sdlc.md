@@ -33,7 +33,7 @@ SDLC 4 then follows all the pull requests together. It merges none until every o
 
 ### When a release is published
 
-**SDLC 5 Release announcements** isn't handed issues. It checks the repo every five minutes for newly published stable releases (not pre-releases), takes one at a time, and has AI write a short, playful announcement from the release's title, version, link and notes. It groups similar changes, never invents any, and says so when the notes are too unclear to summarize. Then it posts the announcement through your Discord connection, to the channel its webhook belongs to.
+**SDLC 5 Release announcements** isn't handed issues. It checks the repo every five minutes for newly published stable releases (not pre-releases), takes one at a time, and has AI write a short, playful announcement from the release's title, version, link and notes. It groups similar changes, never invents any, and says so when the notes are too unclear to summarize. Then it posts the announcement through your Discord connection: as its bot, to the channel you choose, or to the channel its webhook belongs to when you choose none.
 
 It doesn't ask you first: publishing the release is the go-ahead. The post isn't retried, so a hiccup never posts it twice; a failure comes to **Needs you**. Its first check only records the releases already there, so adding it never announces old ones.
 
@@ -94,6 +94,6 @@ When SDLC 3 can't finish without another command, its question names the entry t
 
 If you upgrade pipelines you already have, upgrade **SDLC 3 Build**, **SDLC 4 Keep PRs mergeable** and **SDLC Reset** together: an older SDLC 4 follows only the issue's own pull request, and would merge it without the others. Upgrade **SDLC 1** and **SDLC 2** together, and add **SDLC Close split issues**, or split issues stay open. Upgrade **SDLC 2**, **SDLC 3** and **SDLC Reset** together too, so the account SDLC 2 assigns is unassigned again. Upgrading SDLC 2 and SDLC 3 also adds their **When cancelled** paths, which apply to items already running.
 
-**SDLC 5 Release announcements** also needs a Discord connection whose webhook posts to the channel you want, and **Name in announcements**: what the posts call your project. To see an announcement before it goes out, add an Ask me between **Write announcement** and **Post to Discord**.
+**SDLC 5 Release announcements** also needs a Discord connection, and **Name in announcements**: what the posts call your project. With a bot on the connection, choose the **Channel to announce in**; the bot must be allowed to view it and send messages there. Without one, leave that empty and use a connection whose webhook belongs to the channel you want. To change it later, set **Channel** on **Post to Discord**. To see an announcement before it goes out, add an Ask me between **Write announcement** and **Post to Discord**.
 
 You can start with SDLC 1 alone. An issue waits at its stage label until the next pipeline is there to take it.

@@ -100,7 +100,7 @@ const MAKES_NOTHING: Record<string, string> = {
   "azure-devops.delete_comment": "removes",
   "azure-devops.delete_branch": "removes",
   "webhook.send": "nothing takes work in from a webhook",
-  "discord.send": "a notice: Discord's intake never takes webhook messages",
+  "discord.send": "a notice: Discord's intake never takes messages by webhooks or bots",
   "email.send": "nothing takes work in from email",
   "freshdesk.delete_note": "removes",
   "slack.send": "a notice: Slack's intake never takes the bot's own messages",

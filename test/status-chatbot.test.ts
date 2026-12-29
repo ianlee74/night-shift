@@ -149,7 +149,7 @@ describe("the Status chatbot sample", () => {
 
   it("offers the bot's channels, and works with one picked from the list", async () => {
     const t = await bot(isWork(true), CHANNEL);
-    expect(await t.call("discord.channels", { id: "discord" })).toEqual([{ id: CHANNEL, name: "night-shift", server: "Acme", readable: true }]);
+    expect(await t.call("discord.channels", { id: "discord" })).toEqual([{ id: CHANNEL, name: "night-shift", server: "Acme", readable: true, writable: true }]);
     await expect(t.call("discord.channels", { id: "slack" })).rejects.toThrow(/isn't a Discord connector/);
     t.d.say(`<@${BOT.id}> hi`, { mentions: [BOT] });
     await t.settle();

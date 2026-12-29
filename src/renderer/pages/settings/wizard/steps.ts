@@ -218,8 +218,8 @@ export const WIZARDS: Record<string, WizardDef> = {
       {
         id: "webhook",
         label: "Webhook",
-        title: "The channel's webhook",
-        intro: "Night Shift posts notices to one Discord channel through that channel's webhook. Leave this empty if you only want a bot that answers people.",
+        title: "A channel's webhook (optional with a bot)",
+        intro: "The quickest way to post notices to one Discord channel. Leave this empty if you set up a bot on the next page: it can post to any channel it's in.",
         help: [
           "In Discord, open the channel's settings (the cog beside its name) → Integrations → Webhooks → New Webhook.",
           "Click the new webhook, then Copy Webhook URL, and paste it here.",
@@ -231,8 +231,8 @@ export const WIZARDS: Record<string, WizardDef> = {
       {
         id: "bot",
         label: "Bot",
-        title: "A bot people can @mention (optional)",
-        intro: "With a bot, messages that @mention it can start work, and Night Shift can reply to them. Leave this empty to only post notices.",
+        title: "A bot (optional)",
+        intro: "With a bot, each step that posts a notice can choose its channel, and messages that @mention the bot can start work and get a reply. Leave this empty to post only through the webhook.",
         help: [
           "Open discord.com/developers/applications → New Application, and name it what people should @mention, e.g. NightShift.",
           "On its Bot page, check that Username is that name too (it can differ), then press Reset Token, copy the token and paste it here.",
@@ -244,7 +244,7 @@ export const WIZARDS: Record<string, WizardDef> = {
       },
     ],
     test: "Asks Discord about the bot and the webhook, whichever you set up. Nothing is posted unless you press Send a test message.",
-    done: "For notices, choose it wherever a pipeline step sends one. For @mentions, pick it under Watch in a pipeline's trigger, with the channels to watch.",
+    done: "For notices, choose it wherever a pipeline step sends one, and with a bot, the Channel to post to. For @mentions, pick it under Watch in a pipeline's trigger, with the channels to watch.",
   },
 
   webhook: {

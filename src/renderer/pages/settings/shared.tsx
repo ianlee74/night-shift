@@ -174,7 +174,7 @@ export type { SlackChannel };
 
 /**
  * Offers a Slack or Discord connector's channels, by name, to the channel fields inside (`suggest:
- * "slackChannel"` or "discordChannel"), so nobody has to look up ids. Used by the connector settings
+ * "slackChannel"`, "discordChannel" or "discordPostChannel"), so nobody has to look up ids. Used by the connector settings
  * and the pipeline editor (trigger queries, action inputs). Other connectors, and one whose bot token
  * isn't saved yet, just render their fields. With `status`, a line after the fields says when the
  * channels are loading, couldn't be listed, or there are none.
@@ -185,7 +185,7 @@ export function ChannelOffers({ connector, type, reload = 0, status = false, chi
   const outer = useContext(Suggestions);
   const value = useMemo(() => {
     if (!kind || !list.data) return outer;
-    return kind === "slack" ? { ...outer, slackChannel: slackChannelOffers(list.data as SlackChannel[]) } : { ...outer, discordChannel: discordChannelOffers(list.data as DiscordChannel[]) };
+    return kind === "slack" ? { ...outer, slackChannel: slackChannelOffers(list.data as SlackChannel[]) } : { ...outer, discordChannel: discordChannelOffers(list.data as DiscordChannel[]), discordPostChannel: discordChannelOffers(list.data as DiscordChannel[], "post") };
   }, [kind, list.data, outer]);
   let note: ReactNode = null;
   if (status && kind) {
