@@ -639,7 +639,7 @@ The starting points:
     connection yet." and offers **Set one up in Settings → Connectors**, which closes the wizard
     (nothing was made) and opens Connectors;
   - a channel: type a name like `#support` (or a channel id); the connection's channels are
-    suggested. A Slack bot must be a member of the channel; a Discord bot must be able to read it;
+    suggested. A Slack bot must be a member of the channel; a Discord bot must be able to read it, or for a channel it posts in, to send messages there;
   - a repo: `owner/name` (Azure DevOps: `project/repo`), filled in when the project has only one
     repo on that connection. Otherwise it is suggested from the project's repos, or, when the project
     has no boundary, from what the connection's account can reach. A sample that asks for two repos
@@ -814,7 +814,8 @@ The starting points:
       comments that every part is done and closes it as completed. One with no sub-issues left (they
       were unlinked by hand) comes to you: **close it** or **leave it**.
     - `sdlc-release` (**SDLC 5 Release announcements**): asks for a **GitHub connection**, the **Repo**, a
-      **Discord connection** and **Name in announcements**. New stable releases of the repo (checked every
+      **Discord connection**, a **Channel to announce in** (optional: empty, the channel the connection's
+      webhook belongs to) and **Name in announcements**. New stable releases of the repo (checked every
       five minutes, pre-releases skipped, one at a time): an AI writes a short, playful announcement from
       the release's title, version, link and notes only, and it is posted through the Discord connection.
       It doesn't ask first (publishing the release is the go-ahead), and the post isn't retried.
@@ -2012,7 +2013,7 @@ An action leaves by `done` (Mark blocked: by `blocked` or `not blocked`). **Rule
 `created` or `similar exists`); list those under **Outputs**.
 
 What an action makes is recorded on the item, so **Cancel** can undo it (a GitHub issue is closed,
-a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Discord reply deleted or reaction removed, a Freshdesk note removed, a pushed
+a pull request closed, a comment deleted, a label it added taken off, a Slack reply or reaction removed, a Discord reply or a notice its bot posted deleted or reaction removed, a Freshdesk note removed, a pushed
 branch deleted, a folder write restored). A file someone has changed since is left as it is, and so is a
 branch that got newer commits than the item's own; the timeline says so. That includes a change whose answer never came back, or that
 Night Shift was stopped in the middle of: an edit, an assignment, a pull request, a pushed branch.
@@ -2020,9 +2021,10 @@ What can't be undone (a sent email, a merged pull request, a label removed) is l
 dialog and, after the cancel, on the timeline as **Not undone**.
 
 **Notices are actions.** To tell a channel or a person something, add an action that calls a
-`send` tool: `discord`, `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or
+`send` tool: `discord` (its **Channel**, posted by the connection's bot, or with none chosen the channel its
+webhook belongs to; see [Posting to Discord](#posting-to-discord)), `email` (to the connector's fixed recipients), `slack` (its `channel`, picked from the same channel list as a Slack trigger's **Channels**, or
 the connector's default channel), `webhook` (Teams, Slack or Discord incoming webhooks, any JSON
-endpoint). Its input is `{text, title?}` with templates, e.g.
+endpoint). Its input is `{text, title?}`, and `channel` for Discord and Slack, with templates, e.g.
 `{text: "Done: {{title}} {{url}}"}`. Draw it from whatever output should announce it. To keep a record
 inside Night Shift instead, use **Write to the project log**, which takes the same `{text, title?}`.
 
@@ -3065,7 +3067,7 @@ one to open it. Stopped pipelines are listed too.
 | `web-search` | Search the web and read pages: the AI provider's own search, Brave or Tavily, with allowed and blocked websites and per-item limits. With Brave or Tavily, pages on this PC or a private network are never read, also when a public name or a redirect leads there. |
 | `script` | Runs your program on each check and takes in the items it prints. No AI. |
 | `webhook` | Posts messages to Teams, Slack, Discord or any incoming webhook. An address on this PC or your network needs **Allow a local address**. |
-| `discord` | Two halves, either of which works alone. With a webhook `url`: posts notices to that webhook's channel (`send`, mentions off). With a `botToken`: messages that @mention the bot start work, and it can be replied to and get an emoji reaction (see [Discord bot](#discord-bot)). |
+| `discord` | Two halves, either of which works alone. With a webhook `url`: posts notices to that webhook's channel (`send`, mentions off). With a `botToken`: `send` posts to any **Channel** you choose that the bot can post in (see [Posting to Discord](#posting-to-discord)), messages that @mention the bot start work, and it can be replied to and get an emoji reaction (see [Discord bot](#discord-bot)). |
 | `email` | Sends email by SMTP (Gmail with an app password, Outlook, any server) to fixed recipients. |
 
 **Mentions in Slack messages.** Text a pipeline posts often repeats what a stranger wrote. **Mentions
@@ -3095,6 +3097,22 @@ in are then listed too, marked "(invite the bot to read it)". You can always typ
 (e.g. `C0123ABCD`) instead. A trigger can only read a channel the bot is in.
 
 Folder modules (Settings → **Modules**) can add more connector types.
+
+#### Posting to Discord
+
+An action that calls `send` on a Discord connection posts in one of two ways:
+
+- **As the bot, to the channel you choose.** With a `botToken`, set **Channel** on the step: it lists the
+  text channels the bot can see, the ones it can post in first, and is saved by the channel's id (a typed
+  name such as `#general` works too). One connection can post to a different channel in each step. The bot
+  needs **View Channels** and **Send Messages** there; a channel marked "(the bot can't post in it)" lacks
+  one of them. The post carries the bot's own name, and cancelling the item deletes it.
+- **Through a webhook, to one fixed channel.** With **Channel** empty, the notice goes to the channel the
+  connection's webhook (`url`) belongs to, under the **Post as** name if one is set. **Test** on the connection says which
+  channel that is: its name when the bot can see it, otherwise a link to it. Cancelling can't delete such a post.
+
+With a bot and no webhook, every `send` step needs a **Channel**, and **Send a test message** has none to
+post to. Either way mentions in a notice ping nobody, and Discord takes 2,000 characters a message, so a longer one is cut.
 
 #### Discord bot
 

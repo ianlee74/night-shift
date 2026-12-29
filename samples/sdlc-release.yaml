@@ -5,7 +5,7 @@ sample:
   description: "Part of the SDLC set. When a new stable release is published in the repo, AI writes a short, playful announcement from the release's title, version, link and notes, and posts it to Discord. Publishing the release is your go-ahead: the post doesn't wait for you."
   team: development
   order: 76
-  version: 1
+  version: 2
   group: sdlc
   inputs:
     - id: github
@@ -23,7 +23,13 @@ sample:
       kind: connection
       types: [ discord ]
       label: Discord connection
-      help: The Discord connection the announcement is posted through. It posts to the channel its webhook belongs to.
+      help: The Discord connection the announcement is posted through, with a bot or a webhook.
+    - id: channel
+      kind: channel
+      connection: discord
+      optional: true
+      label: Channel to announce in
+      help: "Where the bot posts the announcement. The bot must be allowed to view the channel and send messages in it. Leave it empty to post to the channel the connection's webhook belongs to."
     - id: product
       kind: text
       label: Name in announcements
@@ -75,10 +81,10 @@ pipelines:
       - id: send-post
         name: Post to Discord
         kind: action
-        description: "Posts the finished announcement to Discord, in the channel the chosen Discord connection's webhook belongs to."
+        description: "Posts the finished announcement to Discord: to the step's Channel as the bot, or with none chosen, to the channel the connection's webhook belongs to."
         connector: ${discord}
         tool: send
-        input: { text: "{{result}}" }
+        input: { channel: "${channel}", text: "{{result}}" }
         retries: []
         x: 520
         y: 0

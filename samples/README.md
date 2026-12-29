@@ -91,6 +91,7 @@ same change, also when only what a step does has changed, which no test can see.
 - **Inputs** (the questions), each with `id`, `kind`, `label`, `help`, and optionally `optional`:
   - `connection`: `types: [slack]`, or `codeHost: true` (GitHub or Azure DevOps). The answer is an existing connection's id.
   - `channel`: `connection: <input id>` naming a Slack or Discord connection input, whose channels are offered by name. The answer is `#name` or a channel id.
+  - `optional: true`: may be left empty. A setting that is only its `${id}` is then left out of the pipeline.
   - `repo`: `connection: <input id>` and `access: read|branch|push|pr|merge`, the access the pipeline needs. The answer is `owner/name`.
   - `checkout`: `repo: <input id>`. The answer is the absolute path of that repo's local checkout. It goes into the project beside the repo, so it need not appear in the pipeline.
   - `folder`: the absolute path of an existing folder.

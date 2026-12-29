@@ -584,12 +584,12 @@ Its tools depend on the connection's settings: list them with `ns connector tool
 
 ### `discord`: Discord
 
-Post notices to a Discord channel through its webhook; with a bot, take in messages that @mention it, reply and react.
+Post notices to Discord: with a bot to any channel it can post in, or through one channel's webhook. With a bot, also take in messages that @mention it, reply and react.
 
-Secrets (set in the app after import, never in the file): `url` (To post notices. The channel's webhook URL: Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL. Leave it empty if this connector only answers @mentions.), `botToken` (To take in @mentions and reply. The bot's token: discord.com/developers/applications → your application → Bot → Reset Token. Leave it empty if this connector only posts notices.).
+Secrets (set in the app after import, never in the file): `url` (To post notices without a bot, or where no channel is chosen. The channel's webhook URL: Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL. Leave it empty if a bot does the posting.), `botToken` (To post to any channel the bot is in, take in @mentions and reply. The bot's token: discord.com/developers/applications → your application → Bot → Reset Token. Leave it empty if this connector only posts through a webhook.).
 
 Settings (`config`):
-- `username` (Post as; text): Optional. The name shown on Night Shift's posts in the channel. Left empty, the webhook's own name is used.
+- `username` (Post as; text): Optional, for the webhook. The name shown on its posts. Left empty, the webhook's own name is used. The bot always posts under its own name.
 - `lookbackHours` (Look back (hours); number, at least 1, at most 336; default `24`): For the bot. How many hours back the watched channels are read for @mentions it hasn't answered, e.g. after Night Shift was closed.
 - `live` (Live updates; true or false; default `true`): For the bot. Hear about @mentions the moment they're posted, over a connection the bot keeps open to Discord (it then shows as online). Off: Night Shift only checks the channels at the trigger's interval.
 - `baseUrl` (Connect through; text): Optional, for the bot. A different address to reach Discord's API through, for testing or a proxy. Leave it empty to use Discord itself.
@@ -3744,6 +3744,7 @@ Questions:
 - `github` (connection): GitHub connection
 - `repo` (repo): Repo
 - `discord` (connection): Discord connection
+- `channel` (channel, optional): Channel to announce in
 - `product` (text): Name in announcements
 
 ```yaml
@@ -3754,7 +3755,7 @@ sample:
   description: "Part of the SDLC set. When a new stable release is published in the repo, AI writes a short, playful announcement from the release's title, version, link and notes, and posts it to Discord. Publishing the release is your go-ahead: the post doesn't wait for you."
   team: development
   order: 76
-  version: 1
+  version: 2
   group: sdlc
   inputs:
     - id: github
@@ -3772,7 +3773,13 @@ sample:
       kind: connection
       types: [ discord ]
       label: Discord connection
-      help: The Discord connection the announcement is posted through. It posts to the channel its webhook belongs to.
+      help: The Discord connection the announcement is posted through, with a bot or a webhook.
+    - id: channel
+      kind: channel
+      connection: discord
+      optional: true
+      label: Channel to announce in
+      help: "Where the bot posts the announcement. The bot must be allowed to view the channel and send messages in it. Leave it empty to post to the channel the connection's webhook belongs to."
     - id: product
       kind: text
       label: Name in announcements
@@ -3824,10 +3831,10 @@ pipelines:
       - id: send-post
         name: Post to Discord
         kind: action
-        description: "Posts the finished announcement to Discord, in the channel the chosen Discord connection's webhook belongs to."
+        description: "Posts the finished announcement to Discord: to the step's Channel as the bot, or with none chosen, to the channel the connection's webhook belongs to."
         connector: ${discord}
         tool: send
-        input: { text: "{{result}}" }
+        input: { channel: "${channel}", text: "{{result}}" }
         retries: []
         x: 520
         y: 0

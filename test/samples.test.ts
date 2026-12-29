@@ -224,6 +224,17 @@ describe("fillSample", () => {
     // A text question with a default needs no answer.
     expect(fillSample(pr, { ...answersFor(pr), label: "" }, none).doc.pipelines[0].triggers[0].query.search).toBe(`repo:org/repo label:ready is:open`);
   });
+
+  it("leaves a setting out when the optional question it holds is left empty", () => {
+    const s = SAMPLES.find((x) => x.id === "sdlc-release")!;
+    const input = (channel: string) => {
+      const r = fillSample(s, { ...answersFor(s), channel }, { pipelineTaken: () => false, connectorTaken: () => false });
+      expect(r.errors).toEqual({});
+      return r.doc.pipelines[0].steps.find((x: { id: string }) => x.id === "send-post").input;
+    };
+    expect(input("")).toEqual({ text: "{{result}}" });
+    expect(input("#releases")).toEqual({ channel: "#releases", text: "{{result}}" });
+  });
 });
 
 describe("example.add", () => {

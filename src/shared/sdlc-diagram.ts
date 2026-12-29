@@ -129,7 +129,7 @@ const RELEASE: Column & { widths: number[] } = {
   boxes: [
     { title: "A stable release is published", body: ["Checked every five minutes;", "pre-releases are skipped"], steps: ["releases"] },
     { title: "AI writes the announcement", body: ["From the release's notes only,", "short and playful"], steps: ["announce"] },
-    { title: "Post to Discord", body: ["Through the Discord connection,", "without asking: the release is the OK"], steps: ["send-post"] },
+    { title: "Post to Discord", body: ["To your Discord channel,", "without asking: the release is the OK"], steps: ["send-post"] },
   ],
   widths: [360, 360, 400],
   asks: { lines: [], steps: [] },

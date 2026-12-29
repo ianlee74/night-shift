@@ -272,10 +272,10 @@ function substitute(v: unknown, values: Record<string, unknown>): unknown {
   if (typeof v === "string") {
     const whole = /^\$\{([A-Za-z][\w-]*)\}$/.exec(v);
     if (whole && whole[1]! in values) return values[whole[1]!];
-    return v.replace(PLACEHOLDER, (all, k: string) => (k in values ? String(values[k]) : all));
+    return v.replace(PLACEHOLDER, (all, k: string) => (k in values ? String(values[k] ?? "") : all));
   }
   if (Array.isArray(v)) return v.map((x) => substitute(x, values));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substitute(x, values)]));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substitute(x, values)]).filter(([, x]) => x !== undefined));
   return v;
 }
 
@@ -308,7 +308,8 @@ export function fillSample(sample: Sample, answers: Record<string, unknown>, tak
   const values: Record<string, unknown> = {};
   for (const i of sample.inputs) {
     const v = typeof answers[i.id] === "string" ? (answers[i.id] as string).trim() : "";
-    values[i.id] = v || i.default || "";
+    // An optional question left empty leaves out the setting it fills, rather than setting it to nothing.
+    values[i.id] = v || i.default || (i.optional ? undefined : "");
   }
   const { sample: _meta, ...rest } = substitute(sample.doc, values) as any;
   const doc = rest;
