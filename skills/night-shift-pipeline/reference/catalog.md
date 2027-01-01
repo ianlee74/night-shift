@@ -3755,7 +3755,7 @@ sample:
   description: "Part of the SDLC set. When a new stable release is published in the repo, AI writes a short, playful announcement from the release's title, version, link and notes, and posts it to Discord. Publishing the release is your go-ahead: the post doesn't wait for you."
   team: development
   order: 76
-  version: 2
+  version: 3
   group: sdlc
   inputs:
     - id: github
@@ -3812,7 +3812,9 @@ pipelines:
           together to keep the announcement minimal; do not reproduce every
           release-note bullet. Include the version and release link.
           Do not invent changes or consult commits, pull requests, or other sources.
-          If the notes are empty or too unclear to summarize, say:
+          If only some of the notes are understandable, summarize those and skip
+          the rest.
+          Only when the notes are empty or contain no understandable change, say:
           "A new release is out! 🎉 I couldn't figure out what's in it—check out
           the details here:" followed by the release link.
           Return only the announcement, ready to post.
