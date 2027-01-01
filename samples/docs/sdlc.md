@@ -33,7 +33,7 @@ SDLC 4 then follows all the pull requests together. It merges none until every o
 
 ### When a release is published
 
-**SDLC 5 Release announcements** isn't handed issues. It checks the repo every five minutes for newly published stable releases (not pre-releases), takes one at a time, and has AI write a short, playful announcement from the release's title, version, link and notes. It groups similar changes, never invents any, and says so when the notes are too unclear to summarize. Then it posts the announcement through your Discord connection: as its bot, to the channel you choose, or to the channel its webhook belongs to when you choose none.
+**SDLC 5 Release announcements** isn't handed issues. It checks the repo every five minutes for newly published stable releases (not pre-releases), takes one at a time, and has AI write a short, playful announcement from the release's title, version, link and notes. It groups similar changes, never invents any, skips notes it can't make sense of, and says so only when the notes are empty or hold no change it understands. Then it posts the announcement through your Discord connection: as its bot, to the channel you choose, or to the channel its webhook belongs to when you choose none.
 
 It doesn't ask you first: publishing the release is the go-ahead. The post isn't retried, so a hiccup never posts it twice; a failure comes to **Needs you**. Its first check only records the releases already there, so adding it never announces old ones.
 
